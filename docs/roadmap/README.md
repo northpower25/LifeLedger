@@ -11,13 +11,15 @@ English documentation is an open internationalization task.
 - [LifeWeaver AI and MCP](lifeweaver.md)
 - [Plugin and community ecosystem](plugins.md)
 - [External integrations and Home Assistant](integrations.md)
+- [Sprint review and derived sprint plan](../sprints/README.md)
 
 The overall roadmap defines shared gates and dependencies; the component
-roadmaps add scope, tests, proposals and open decisions. Significant changes
-require community review through an [RFC](../../rfc/) and lasting decisions
-through [ADRs](../../adr/); normative contracts belong in
-[`specifications/`](../../specifications/). Roadmap ordering is not a release
-commitment.
+roadmaps add scope, tests, proposals and open decisions. The sprint plan
+translates selected roadmap gates into bounded work packages, without adding
+release dates or implementation authorization. Significant changes require
+community review through an [RFC](../../rfc/); lasting decisions require
+[ADRs](../../adr/), and normative contracts belong in
+[`specifications/`](../../specifications/).
 
 The proposed platform framing, Identity & Consent layer, six plugin types,
 Marketplace and deployment scenarios are described in the
