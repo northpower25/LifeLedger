@@ -1,0 +1,664 @@
+# Backup & Restore Contract
+
+Version: 1.0
+
+Status: Approved For First Offline Slice
+
+Owner: Platform Core + VitaFabric
+
+Last Updated: YYYY-MM-DD
+
+---
+
+# Purpose
+
+This contract defines:
+
+- Backup creation
+- Backup encryption
+- Backup validation
+- Backup restoration
+- Disaster recovery
+- Recovery verification
+
+A backup is considered successful only if:
+
+```text
+Restore works successfully
+```
+
+Backup creation alone is insufficient. Restore capability is mandatory. 
+
+---
+
+# Scope
+
+Applies to:
+
+- LifeLedger
+- VitaFabric
+- Desktop Client
+- Future Mobile Clients
+- Future Sync Systems
+- Future Cloud Scenarios
+
+---
+
+# Design Principles
+
+## Local First
+
+Backups must work without cloud services.
+
+Required:
+
+```text
+Offline Backup
+Offline Restore
+```
+
+Cloud services are optional. 
+
+---
+
+## Encryption First
+
+Backups must never exist unencrypted.
+
+Forbidden:
+
+```text
+Plaintext ZIP
+Plaintext SQLite
+Plaintext JSON Export
+```
+
+Required:
+
+```text
+Encrypted Backup Package
+```
+
+---
+
+## Recovery First
+
+The platform must assume:
+
+```text
+Device Lost
+Disk Failure
+Corrupt Database
+User Error
+```
+
+Recovery is a primary capability.
+
+---
+
+# Backup Ownership
+
+Business Owner
+
+Profile Owner
+
+Technical Owner
+
+Platform Core
+
+Data Owner
+
+VitaFabric
+
+---
+
+# Backup Scope
+
+## Included Resources
+
+Patient
+
+DocumentReference
+
+MedicationStatement
+
+Audit References
+
+Consent References
+
+Provenance Metadata
+
+Settings
+
+Application Settings
+
+---
+
+## Excluded Resources
+
+Runtime Caches
+
+Temporary Files
+
+Session Tokens
+
+Authentication Sessions
+
+Dead Runtime State
+
+---
+
+# Backup Structure
+
+Logical Structure
+
+```text
+backup.llb
+│
+├── metadata.json
+├── vitafabric.enc
+├── documents.enc
+├── settings.enc
+├── checksums.json
+└── manifest.json
+```
+
+---
+
+# Backup Metadata
+
+Required Fields
+
+```json
+{
+  "backup_version": "1.0",
+  "created_at": "",
+  "schema_version": "",
+  "resource_count": 0,
+  "hash_algorithm": "SHA256"
+}
+```
+
+---
+
+# Encryption Requirements
+
+## Algorithm
+
+AES-256-GCM
+
+Required.
+
+---
+
+## Key Derivation
+
+Argon2id
+
+Required.
+
+---
+
+## Backup Passphrase
+
+Required.
+
+Must never be stored inside backup.
+
+Must never be recoverable from backup.
+
+Security requirements derive from platform security objectives. 【1-fdec83】
+
+---
+
+# Backup Passphrase Rules
+
+Minimum:
+
+```text
+14 characters
+```
+
+Recommended:
+
+```text
+20+ characters
+```
+
+---
+
+Must not contain:
+
+```text
+username
+patient name
+email
+```
+
+---
+
+# Integrity Verification
+
+Every backup must contain:
+
+```text
+SHA256 checksums
+```
+
+Verification required:
+
+Before Restore
+
+---
+
+Restore must stop if:
+
+```text
+Hash mismatch
+Corrupt archive
+Missing file
+```
+
+---
+
+# Backup Versions
+
+Backup Version
+
+```text
+backup_version
+```
+
+Schema Version
+
+```text
+schema_version
+```
+
+Contract Version
+
+```text
+contract_version
+```
+
+All required.
+
+---
+
+# Compatibility Rules
+
+Restore supported for:
+
+```text
+same version
+
+older backup
+→ newer software
+```
+
+---
+
+Not guaranteed:
+
+```text
+newer backup
+→ older software
+```
+
+---
+
+# Restore Workflow
+
+## Step 1
+
+Open Backup
+
+---
+
+## Step 2
+
+Verify Manifest
+
+---
+
+## Step 3
+
+Verify Checksums
+
+---
+
+## Step 4
+
+Verify Encryption
+
+---
+
+## Step 5
+
+Decrypt
+
+---
+
+## Step 6
+
+Verify Data Contract
+
+---
+
+## Step 7
+
+Restore Resources
+
+---
+
+## Step 8
+
+Run Consistency Validation
+
+---
+
+## Step 9
+
+Generate Restore Audit Event
+
+---
+
+# Restore Validation Rules
+
+Patient references valid
+
+Document references valid
+
+Medication references valid
+
+Timeline rebuild successful
+
+Provenance preserved
+
+Audit references preserved
+
+---
+
+Restore rejected if any critical validation fails.
+
+---
+
+# Recovery Scenarios
+
+## Supported
+
+User Migration
+
+New Device
+
+Disk Failure
+
+Database Corruption
+
+Application Reinstallation
+
+System Rebuild
+
+---
+
+## Unsupported
+
+Unknown Backup Format
+
+Unknown Encryption Format
+
+Unrecoverable Corruption
+
+Missing Passphrase
+
+---
+
+# Audit Requirements
+
+Mandatory Events
+
+```text
+BACKUP_CREATED
+BACKUP_VERIFIED
+BACKUP_FAILED
+
+RESTORE_STARTED
+RESTORE_COMPLETED
+RESTORE_FAILED
+```
+
+---
+
+Audit Entry
+
+```text
+timestamp
+user
+event
+result
+backup_version
+```
+
+No patient content allowed.
+
+---
+
+# Consent Requirements
+
+Restore process requires:
+
+```text
+Authenticated User
+```
+
+Restore does NOT automatically grant:
+
+```text
+Consent
+Capabilities
+Access Permissions
+```
+
+Identity rules remain enforced after restore. 
+
+---
+
+# Event Bus Integration
+
+Publish
+
+```text
+BACKUP_CREATED
+BACKUP_FAILED
+
+RESTORE_STARTED
+RESTORE_COMPLETED
+RESTORE_FAILED
+```
+
+Events must follow platform event contracts. 
+
+---
+
+# Storage Provider Rules
+
+Future storage adapters:
+
+```text
+SQLite
+PostgreSQL
+Nextcloud
+OneDrive
+S3
+```
+
+must only ever receive:
+
+```text
+encrypted backup payload
+```
+
+Adapters must never receive:
+
+```text
+plaintext health data
+decryption keys
+```
+
+Storage encryption remains VitaFabric responsibility. 
+
+---
+
+# Zero Knowledge Preparation
+
+Future sync support must assume:
+
+```text
+provider has encrypted data
+provider has no keys
+```
+
+Not required for V1.
+
+Reserved for future.
+
+
+
+---
+
+# Synthetic Test Dataset
+
+Minimum Fixture
+
+```text
+10 Patients
+
+20 Documents
+
+20 Medication Statements
+```
+
+Synthetic only.
+
+No real health data.
+
+---
+
+# Mandatory Positive Tests
+
+Create Backup
+
+Validate Backup
+
+Restore Backup
+
+Restore To New Device
+
+Restore After Reinstall
+
+Restore Timeline
+
+Restore Documents
+
+Restore Medications
+
+---
+
+# Mandatory Negative Tests
+
+Wrong Passphrase
+
+Corrupt Archive
+
+Missing File
+
+Modified Checksum
+
+Modified Manifest
+
+Unsupported Version
+
+Interrupted Restore
+
+---
+
+# Disaster Recovery Tests
+
+Must Test
+
+```text
+Deleted Database
+
+Deleted Application
+
+Deleted User Profile
+
+Device Migration
+```
+
+---
+
+# Performance Targets
+
+Backup
+
+```text
+<60 seconds
+```
+
+for default test dataset.
+
+Restore
+
+```text
+<60 seconds
+```
+
+for default test dataset.
+
+---
+
+# Security Requirements
+
+Required
+
+```text
+AES-256-GCM
+
+Argon2id
+
+Hash Validation
+
+Integrity Checks
+
+Audit Logging
+```
+
+Forbidden
+
+```text
+Plaintext Backup
+
+Shared Encryption Keys
+
+Hardcoded Secrets
+
+Silent Restore Failures
+```
+
+---
+
+# Definition Of Done
+
+Backup & Restore implementation is compliant when:
+
+- Backup works offline
+- Restore works offline
+- Encryption works
+- Argon2id works
+- Validation works
+- Integrity verification works
+- Audit works
+- Synthetic recovery tests pass
+- New-device migration succeeds
+- Corruption detection succeeds
