@@ -1,0 +1,37 @@
+# Sprintplanung
+
+Die Sprintnummern beschreiben eine mögliche Reihenfolge von Arbeitspaketen, keine
+Termine, Releasezusagen oder Aussage über bereits erledigte Arbeit. Der
+[Implementation Contract](../implementation/first-offline-slice.md) ist für den
+ersten Windows-Offline-Slice maßgeblich; die Roadmaps bleiben Vorschläge und
+erteilen allein keine Umsetzungsfreigabe.
+
+## Bestand und Prüfung
+
+- [Sprint 01 – Vertical Slice Stabilisierung](sprint_01_vertical_slice.md)
+- [Sprint 02 – FHIR Foundation](sprint_02_fhir_foundation.md)
+- [Sprint 03 – Security & Identity](sprint_03_security_identity.md)
+- [Sprint 04 – Document Intelligence](sprint_04_document_intelligence.md)
+- [Prüfung der Sprints 01–04](review_sprints_01-04.md)
+
+Die ersten vier Dokumente stammen aus einer früheren, breiteren Planung. Ihre
+Abweichungen und Gültigkeitsgrenzen sind im Review benannt.
+
+## Abgeleitete Folge-Sprints
+
+| Sprint | Schwerpunkt | Voraussetzung / Grenze |
+| --- | --- | --- |
+| [05](sprint_05_windows_acceptance.md) | Installierte Windows-App und Offline-Abnahme | Aktueller Drei-Ressourcen-Slice; ausschließlich synthetische Daten |
+| [06](sprint_06_local_lifecycle.md) | Lokale Datenqualität, Fehlerpfade und Schema-Upgrades | Sprint 05 abgeschlossen; keine Löschsemantik ohne Entscheidung |
+| [07](sprint_07_vitafabric_contracts.md) | Versionierte VitaFabric-/FHIR-Verträge | Ressourcenumfang und Profile vor Implementierung entscheiden |
+| [08](sprint_08_extensions_foundation.md) | Erweiterungsgrenzen und synthetischer Konformitätsnachweis | Freigegebene Verträge, Isolation und Capability Enforcement |
+| [09](sprint_09_nextcloud_integration.md) | Optionale Integration, Nextcloud vor Home Assistant | Sprint 08 und eigene Consent-/Datenflussfreigabe |
+| [10](sprint_10_lifeweaver_ai_mcp.md) | Optionale LifeWeaver-/MCP-Vorbereitung | Eigene Risiko-, Zweckbestimmungs- und Datenfreigabeprüfung |
+| [11](sprint_11_release_readiness.md) | Freigabe- und Betriebsbereitschaft | Abgeschlossene Kern-Gates; keine echte Datenfreigabe ohne explizite Entscheidung |
+| [12](sprint_12_client_expansion.md) | Entscheidung und Ausbau weiterer Clients | Stabiler lokaler Kern; pro Schritt nur eine Zielplattform |
+
+Sprints 08–10 sind ausdrücklich spätere Vorschläge, keine Implementierungsfreigabe.
+Sync/Relay, Zero-Knowledge-Sync, Managed Cloud, Familienfunktionen,
+Marketplace und weitere FHIR-Ressourcen benötigen eigene Entscheidungen und
+kleinere Folge-Backlogs. Keine optionale Funktion darf den lokalen Kern
+voraussetzen oder ersetzen.
