@@ -1,33 +1,205 @@
-# Sprint 01
+# Sprint 01 - Vertical Slice Stabilisierung
 
 ## Ziel
 
-Vertical Slice stabilisieren
+Herstellung eines vollständig funktionsfähigen lokalen Windows-Vertical-Slices.
 
-## Epics
+Zielworkflow:
 
-- Patientenverwaltung
-- Dokumentenimport
-- Dokumentviewer
-- Medikation
-- Backup
+Benutzer
+↓
+Patient
+↓
+Dokument
+↓
+Medikation
+↓
+Timeline
+↓
+Backup
+↓
+Restore
 
-## Definition of Done
+## Sprint Outcome
 
-[...]
+Nach Abschluss dieses Sprints muss ein neuer Benutzer ohne Neustart der Anwendung:
 
-## User Stories
+- einen Patienten anlegen
+- ein Dokument importieren
+- das Dokument anzeigen
+- eine Medikation erfassen
+- die Timeline nutzen
+- ein Backup erstellen
+- ein Backup wiederherstellen
 
-[...]
+können.
 
-## Technische Tasks
+---
 
-[...]
+# Epic 1.1 Patientenverwaltung
 
-## Testfälle
+## User Story
 
-[...]
+Als Benutzer möchte ich einen Patienten anlegen können,
+damit Gesundheitsdaten erfasst werden können.
 
 ## Akzeptanzkriterien
 
-[...]
+- Patient wird gespeichert
+- Patient erscheint sofort in UI
+- Kein Neustart erforderlich
+- Patient kann ausgewählt werden
+
+## Technische Aufgaben
+
+- Analyse Patient Create Workflow
+- Repository Refresh
+- UI State Refresh
+- Event Trigger erzeugen
+
+## Tests
+
+- Patient erstellen
+- UI neu laden
+- Patient sichtbar
+- Neustart nicht erforderlich
+
+## Status
+
+- [ ] Offen
+- [ ] In Arbeit
+- [ ] Fertig
+
+---
+
+# Epic 1.2 Dokumentenimport
+
+## User Story
+
+Als Benutzer möchte ich Dokumente einem Patienten zuordnen.
+
+## Akzeptanzkriterien
+
+- PDF auswählbar
+- PDF importierbar
+- Patientenzuordnung funktioniert
+- Kein Neustart erforderlich
+
+## Technische Aufgaben
+
+- Buganalyse
+- Patient Context Refresh
+- Dokument Repository Refresh
+
+## Tests
+
+- Neues PDF importieren
+- Direkt sichtbar
+- Direkt in Timeline verfügbar
+
+## Status
+
+- [ ] Offen
+- [ ] In Arbeit
+- [ ] Fertig
+
+---
+
+# Epic 1.3 Dokumentviewer
+
+## User Story
+
+Als Benutzer möchte ich importierte Dokumente erneut öffnen.
+
+## Akzeptanzkriterien
+
+- Dokument aus Timeline auswählbar
+- Viewer öffnet
+- PDF lesbar
+
+## Technische Aufgaben
+
+- Viewer Komponente
+- Timeline Integration
+- PDF Rendering
+
+## Tests
+
+- PDF öffnen
+- Mehrseitige Dokumente
+- Zoom
+- Scrollen
+
+## Status
+
+- [ ] Offen
+- [ ] In Arbeit
+- [ ] Fertig
+
+---
+
+# Epic 1.4 Medikation
+
+## User Story
+
+Als Benutzer möchte ich Medikamente erfassen.
+
+## Akzeptanzkriterien
+
+- Medikation sofort nach Patientenanlage möglich
+- Kein Neustart notwendig
+
+## Technische Aufgaben
+
+- Analyse Bug
+- State Management korrigieren
+
+## Tests
+
+- Patient
+- Medikation
+- Timeline
+
+## Status
+
+- [ ] Offen
+- [ ] In Arbeit
+- [ ] Fertig
+
+---
+
+# Epic 1.5 Backup & Restore
+
+## Akzeptanzkriterien
+
+- Backup erstellen
+- Backup verschlüsseln
+- Wiederherstellung möglich
+
+## Tests
+
+- Restore auf leerer Installation
+- Daten vollständig vorhanden
+
+## Status
+
+- [ ] Offen
+- [ ] In Arbeit
+- [ ] Fertig
+
+---
+
+# Sprint-Abnahme
+
+- [ ] Alle Epics abgeschlossen
+- [ ] Manuelle Tests erfolgreich
+- [ ] Keine bekannten Blocker
+- [ ] Dokumentation aktualisiert
+
+# Sprint Retrospektive
+
+Was lief gut?
+
+Was lief schlecht?
+
+Welche technischen Schulden entstehen?
