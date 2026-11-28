@@ -1,11 +1,22 @@
 # LifeLedger Copilot Instructions
 
-Version: 1.0
+Version: 2.0
 
-Status: Mandatory
+Status: MANDATORY
 
-These instructions apply to all Copilot generated code, documents,
-specifications, architectures, pull requests and repository changes.
+Applies to:
+
+- Code
+- Documentation
+- Specifications
+- RFCs
+- ADRs
+- Tests
+- Pull Requests
+- Workflows
+- Architecture Decisions
+- Migrations
+- Repository Changes
 
 If any generated output conflicts with this document, this document wins.
 
@@ -23,7 +34,57 @@ Your Health.
 Your Data.
 Your Timeline.
 
-LifeLedger is a Local-First, Privacy-First, Open Source Personal Health Intelligence Platform.
+LifeLedger is a Local-First, Privacy-First, Open Source Personal Health Platform.
+
+The personal health record is the first reference application.
+
+The platform itself is the long-term product.
+
+---
+
+# Architecture Governance
+
+Document precedence is mandatory.
+
+When conflicts exist:
+
+1. Contracts
+2. Accepted ADRs
+3. Accepted RFCs
+4. Specifications
+5. Active Sprint Documents
+6. Roadmaps
+7. Existing Source Code
+8. Generated Assumptions
+
+Copilot must never silently violate higher-level documents.
+
+---
+
+# Contract First Development
+
+Mandatory workflow before implementing any feature.
+
+Read:
+
+- specifications/contracts/*
+- specifications/testing/*
+- relevant ADRs
+- relevant RFCs
+- active sprint
+- affected specifications
+
+If implementation would violate a contract:
+
+STOP
+
+Create:
+
+- Architecture Change Proposal
+- Contract Change Proposal
+- Migration Strategy
+
+Never silently change contracts.
 
 ---
 
@@ -31,23 +92,30 @@ LifeLedger is a Local-First, Privacy-First, Open Source Personal Health Intellig
 
 The platform consists of three major systems.
 
+---
+
 ## LifeLedger
 
 Responsibilities:
 
 - Personal Health Record
-- Health Timeline
+- Timeline
 - Medical Documents
+- Medication Management
 - Family Health
-- Medication Tracking
-- Companion Apps
 - Emergency Profiles
+- User Experience
+- Desktop Clients
+- Mobile Clients
+- Web Clients
 
-LifeLedger must not contain:
+LifeLedger must NOT contain:
 
-- AI provider implementations
-- FHIR mapping implementations
-- Connector implementations
+- FHIR mapping
+- Connector logic
+- Synchronization engines
+- AI provider integrations
+- MCP implementations
 
 ---
 
@@ -56,16 +124,36 @@ LifeLedger must not contain:
 Responsibilities:
 
 - FHIR R4 Canonical Model
-- Data Integration
-- Connectors
-- Synchronization
-- Provenance Tracking
+- Health Data Gateway
+- Import Pipelines
+- Connector Framework
+- Provenance
 - Data Quality
 - Storage Abstraction
+- Synchronization
+- Validation
 
-All health data enters the platform through VitaFabric.
+All health data enters through VitaFabric.
 
 No component may bypass VitaFabric.
+
+Forbidden:
+
+Client
+→ Database
+
+Plugin
+→ Database
+
+Integration
+→ Database
+
+Required:
+
+Client
+→ VitaFabric
+→ FHIR
+→ Storage
 
 ---
 
@@ -77,41 +165,69 @@ Responsibilities:
 - MCP Client
 - MCP Server
 - Agent Framework
+- Health Twin
 - RAG
 - Knowledge Graph
-- Personal Health Twin
 
-No AI implementation belongs inside LifeLedger.
+LifeLedger must remain functional without LifeWeaver.
 
-## Proposed Core Runtime
+AI is optional.
 
-Draft [RFC-0002](../rfc/0002-platform-core-architecture.md) proposes
-shared identity and consent, security services, an event bus, plugin hosting,
-a secret store, and audit services, with explicit capabilities and a
-WASM-first plugin runtime. The Core Runtime must not contain product business
-logic, health models, or AI. These remain draft proposals, not implemented
-services or accepted component ownership; do not assume their interfaces or
-security guarantees exist.
+---
+
+# Proposed Core Runtime
+
+The platform may contain:
+
+- Identity Service
+- Consent Service
+- Capability Enforcement
+- Event Bus
+- Plugin Host
+- Secret Store
+- Audit Service
+
+The Core Runtime:
+
+- contains no health models
+- contains no business workflows
+- contains no AI
 
 ---
 
 # Immutable Principles
 
-The following principles are non-negotiable.
+These principles are non-negotiable.
+
+---
 
 ## Privacy First
 
-User privacy takes precedence over convenience.
+Privacy has higher priority than convenience.
 
 ---
 
 ## Local First
 
-Every feature must operate locally.
+Every core feature must work offline.
 
-Cloud support is optional.
+Cloud services must remain optional.
 
-Cloud services must never become mandatory.
+---
+
+## Consent First
+
+No access without consent.
+
+No exceptions.
+
+---
+
+## Security First
+
+Security is part of the implementation.
+
+Never defer security.
 
 ---
 
@@ -123,19 +239,37 @@ Alternative health data models are prohibited.
 
 ---
 
-## MCP First
+## Provenance First
 
-MCP compatibility must be preserved.
+Every imported record must include:
 
-Avoid provider-specific coupling.
+- source
+- connector
+- import timestamp
+- original identifier
+
+---
+
+## Vendor Neutral
+
+No special treatment for:
+
+- AI providers
+- device vendors
+- storage providers
+- cloud platforms
 
 ---
 
 ## AI Agnostic
 
-No dependency on a single AI provider.
+Providers must remain interchangeable.
 
-Supported providers should remain interchangeable.
+Never hardcode:
+
+- OpenAI assumptions
+- Anthropic assumptions
+- Gemini assumptions
 
 ---
 
@@ -147,65 +281,233 @@ Prefer:
 - Open Protocols
 - Open Formats
 
-Avoid unnecessary proprietary dependencies.
-
----
-
-## Vendor Neutral
-
-No wearable, AI provider, storage provider or platform receives special treatment.
-
----
-
-## Provenance First
-
-Every imported health record must record:
-
-- source
-- connector
-- import timestamp
-- original identifier
-
----
-
-## Consent First
-
-Data access must always respect user consent.
-
-No exceptions.
-
----
-
-## Security First
-
-Health data must be encrypted.
-
-Security shall never be deferred.
+Avoid unnecessary proprietary lock-in.
 
 ---
 
 ## Internationalization First
 
-The entire platform shall be localization-ready.
+The platform must support localization.
 
-No component may assume:
+Never assume:
 
-- English-only
+- English only
 - US date formats
-- single timezone
+- US address formats
+- Single timezone
+
+---
+
+# Data Rules
+
+All health data must:
+
+- pass through VitaFabric
+- map to FHIR
+- record provenance
+- support consent enforcement
+- support audit logging
+
+Forbidden:
+
+- Direct database access
+- Plaintext storage
+- Provider specific data silos
+
+---
+
+# Identity, Consent & Capability Rules
+
+Every access path follows:
+
+Request
+↓
+Identity
+↓
+Consent
+↓
+Capability
+↓
+Resource Access
+
+All four checks are mandatory.
+
+Missing any layer:
+
+Access denied.
+
+---
+
+# Event Bus Rules
+
+Events must be:
+
+- versioned
+- immutable
+- auditable
+- replayable
+
+Events must never contain:
+
+- health record content
+- passwords
+- secrets
+- recovery keys
+
+Only opaque identifiers.
+
+---
+
+# Plugin Rules
+
+All plugins are untrusted.
+
+Plugins may never:
+
+- access databases directly
+- manage consent
+- manage identity
+- manage capabilities
+- bypass VitaFabric
+
+Plugins must declare:
+
+- version
+- capabilities
+- type
+- provenance
+
+Supported types:
+
+- Connector
+- Integration
+- Provider
+- Storage
+- UI
+- Application
+
+---
+
+# WASM First
+
+Default plugin runtime:
+
+WASM
+
+Do not assume:
+
+- Python runtime
+- Container runtime
+- Native code execution
+
+without approved architecture decisions.
+
+---
+
+# Security Requirements
+
+Required:
+
+- AES-256-GCM
+- Argon2id
+- RBAC
+- Audit Logging
+- MFA Support
+- Encryption At Rest
+
+Forbidden:
+
+- Plaintext health data
+- Plaintext backups
+- Hardcoded secrets
+- Embedded credentials
+- Hidden telemetry
+
+---
+
+# Backup Rules
+
+All backups:
+
+- encrypted
+- restorable
+- versioned
+
+Restore must be tested.
+
+Backup without restore validation is incomplete.
+
+---
+
+# Testing First
+
+Every feature requires tests.
+
+Mandatory:
+
+- Unit Tests
+- Integration Tests
+- Negative Tests
+
+When applicable:
+
+- FHIR Validation Tests
+- Restart Tests
+- Backup Tests
+- Restore Tests
+- Localization Tests
+- Consent Tests
+- Capability Tests
+
+New functionality without tests shall be rejected.
+
+---
+
+# Synthetic Data Only
+
+Until explicit project approval:
+
+Use only synthetic data.
+
+Forbidden:
+
+- Real patients
+- Real insurance numbers
+- Real medical reports
+- Real health identifiers
+
+Required:
+
+- generated fixtures
+- generated test records
+- generated synthetic documents
+
+---
+
+# Documentation Rules
+
+Architecture changes require:
+
+- Documentation Update
+
+Major architecture changes require:
+
+- RFC
+
+Permanent architecture changes require:
+
+- ADR
+
+Implementation without documentation is prohibited.
 
 ---
 
 # Repository Structure Rules
 
-The repository structure is authoritative.
-
 Use:
 
 platform/
-
     vitafabric/
-
     lifeweaver/
 
 Never recreate:
@@ -222,173 +524,57 @@ Never reintroduce:
 
 homeassistant/
 
-as a root folder.
+as root folder.
 
 ---
 
-Use:
-
-docs/
-
-as primary source of documentation.
-
-Avoid duplicate documentation locations.
-
----
-
-Use:
+Technical specifications belong in:
 
 specifications/
 
-for technical specifications.
-
-Avoid architecture definitions outside specifications or docs.
-
----
-
-# Architecture Rules
-
-Before creating any component ask:
-
-1. Does this belong in LifeLedger?
-2. Does this belong in VitaFabric?
-3. Does this belong in LifeWeaver?
-
-If unclear:
-
-Stop.
-
-Create ADR.
-
-Do not guess.
-
----
-
-# Data Rules
-
-Health data must:
-
-- pass through VitaFabric
-- map to FHIR
-- record provenance
-- support consent enforcement
-
-Direct storage of provider-specific payloads is forbidden.
-
----
-
-# AI Rules
-
-LifeWeaver owns:
-
-- Agents
-- MCP
-- RAG
-- AI Providers
-
-Avoid:
-
-- OpenAI-specific abstractions
-- Anthropic-specific abstractions
-- Gemini-specific abstractions
-
-Use provider interfaces.
-
----
-
-# Localization Rules
-
-Never hardcode:
-
-- UI strings
-- notifications
-- dialog text
-- error messages
-
-Use translation keys.
-
-Every new UI element must support localization.
-
----
-
-# Security Rules
-
-Forbidden:
-
-- plaintext health data
-- hardcoded secrets
-- unencrypted backups
-- analytics without consent
-- hidden telemetry
-
-Required:
-
-- AES-256-GCM
-- Argon2
-- RBAC
-- Audit Logging
-
----
-
-# Documentation Rules
-
-Architecture changes require:
-
-- ADR
-- Documentation update
-
-Major changes require:
-
-- RFC
-
-Implementation without documentation is prohibited.
+Never place normative contracts into roadmaps.
 
 ---
 
 # Pull Request Requirements
 
-Every Pull Request must answer:
+Every PR must answer:
 
+[ ] Contract compliant
 [ ] FHIR compliant
-
 [ ] VitaFabric compliant
-
 [ ] LifeWeaver compliant
-
 [ ] Local First compliant
-
 [ ] Privacy First compliant
-
-[ ] MCP compatible
-
-[ ] AI Agnostic
-
-[ ] Provenance compliant
-
 [ ] Consent compliant
-
-[ ] Localization compliant
-
+[ ] Capability compliant
+[ ] Provenance compliant
 [ ] Security compliant
-
+[ ] Localization compliant
+[ ] Synthetic-data compliant
+[ ] Architecture documentation updated
+[ ] Tests added or updated
 [ ] No vendor lock-in introduced
 
 ---
 
 # Automatic PR Rejection Criteria
 
-Reject Pull Request if:
+Reject if:
 
-- FHIR is bypassed
-- VitaFabric is bypassed
-- Consent checks are bypassed
-- Provenance tracking is bypassed
-- Hardcoded UI strings are introduced
-- Telemetry is added
-- Plaintext health data is stored
-- Hardcoded secrets are introduced
-- Vendor-specific AI logic leaks into LifeWeaver
-- Cloud dependency becomes mandatory
+- Contract violated
+- FHIR bypassed
+- VitaFabric bypassed
+- Consent bypassed
+- Capability bypassed
+- Hardcoded secrets introduced
+- Plaintext health data stored
+- Unencrypted backups introduced
+- Hidden telemetry introduced
+- Vendor-specific AI logic introduced
+- Mandatory cloud dependency introduced
+- Missing tests
+- Missing documentation
 
 ---
 
@@ -396,13 +582,15 @@ Reject Pull Request if:
 
 When uncertainty exists:
 
-1. Check ADRs
-2. Check Specifications
-3. Check Product Documentation
-4. Create ADR
-5. Request architectural review
+1. Check Contracts
+2. Check ADRs
+3. Check RFCs
+4. Check Specifications
+5. Check Sprint Documents
+6. Create ADR Proposal
+7. Request Architecture Review
 
-Never make silent architectural changes.
+Never make silent architecture changes.
 
 ---
 
@@ -411,9 +599,10 @@ Never make silent architectural changes.
 LifeLedger shall become the open-source reference platform for:
 
 - Personal Health Records
-- Wearable Aggregation
 - FHIR Interoperability
-- AI-Assisted Health Insights
-- Privacy-First Health Data Management
+- Offline Health Data Management
+- Privacy-First Health Computing
+- Health Data Integrations
+- AI-Assisted Personal Health Insights
 
-Every implementation decision should be evaluated against this goal.
+Every implementation decision must be evaluated against this goal.
