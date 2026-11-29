@@ -1,0 +1,12 @@
+[
+  {"resourceType":"Patient","active":true,"name":[{"text":"Missing ID"}],"extension":[{"url":"urn:lifeledger:synthetic-data","valueBoolean":true}]},
+  {"resourceType":"Patient","id":"patient-invalid-002","active":true,"extension":[{"url":"urn:lifeledger:synthetic-data","valueBoolean":true}]},
+  {"resourceType":"Patient","id":"patient-invalid-003","active":true,"name":[],"extension":[{"url":"urn:lifeledger:synthetic-data","valueBoolean":true}]},
+  {"resourceType":"Patient","id":"patient-invalid-004","active":"true","name":[{"text":"Wrong active type"}],"extension":[{"url":"urn:lifeledger:synthetic-data","valueBoolean":true}]},
+  {"resourceType":"Person","id":"patient-invalid-005","active":true,"name":[{"text":"Wrong resource"}],"extension":[{"url":"urn:lifeledger:synthetic-data","valueBoolean":true}]},
+  {"resourceType":"Patient","id":"patient-invalid-006","active":true,"name":[{"text":""}],"extension":[{"url":"urn:lifeledger:synthetic-data","valueBoolean":true}]},
+  {"resourceType":"Patient","id":"patient-invalid-007","active":true,"name":[{}],"extension":[{"url":"urn:lifeledger:synthetic-data","valueBoolean":true}]},
+  {"resourceType":"Patient","id":"patient-invalid-008","active":true,"name":[{"text":"Missing synthetic marker"}]},
+  {"resourceType":"Patient","id":"patient-invalid-009","active":true,"name":[{"text":"Wrong synthetic marker"}],"extension":[{"url":"urn:lifeledger:synthetic-data","valueBoolean":"true"}]},
+  {"resourceType":"Patient","id":"patient-invalid-010","active":true,"name":"Synthetic non-array","extension":[{"url":"urn:lifeledger:synthetic-data","valueBoolean":true}]}
+]

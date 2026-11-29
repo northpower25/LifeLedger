@@ -1,0 +1,12 @@
+[
+  {"resourceType":"Patient","id":"patient-valid-001","active":true,"name":[{"text":"Synthetic Alpha"}],"extension":[{"url":"urn:lifeledger:synthetic-data","valueBoolean":true}]},
+  {"resourceType":"Patient","id":"patient-valid-002","active":true,"name":[{"text":"Synthetic Beta"}],"extension":[{"url":"urn:lifeledger:synthetic-data","valueBoolean":true}]},
+  {"resourceType":"Patient","id":"patient-valid-003","active":true,"name":[{"text":"Synthetic Gamma"}],"extension":[{"url":"urn:lifeledger:synthetic-data","valueBoolean":true}]},
+  {"resourceType":"Patient","id":"patient-valid-004","active":true,"name":[{"text":"Synthetic Delta"}],"extension":[{"url":"urn:lifeledger:synthetic-data","valueBoolean":true}]},
+  {"resourceType":"Patient","id":"patient-valid-005","active":true,"name":[{"text":"Synthetic Epsilon"}],"extension":[{"url":"urn:lifeledger:synthetic-data","valueBoolean":true}]},
+  {"resourceType":"Patient","id":"patient-valid-006","active":true,"name":[{"text":"Synthetic Zeta"}],"extension":[{"url":"urn:lifeledger:synthetic-data","valueBoolean":true}]},
+  {"resourceType":"Patient","id":"patient-valid-007","active":true,"name":[{"text":"Synthetic Eta"}],"extension":[{"url":"urn:lifeledger:synthetic-data","valueBoolean":true}]},
+  {"resourceType":"Patient","id":"patient-valid-008","active":true,"name":[{"text":"Synthetic Theta"}],"extension":[{"url":"urn:lifeledger:synthetic-data","valueBoolean":true}]},
+  {"resourceType":"Patient","id":"patient-valid-009","active":true,"name":[{"text":"Synthetic Iota"}],"extension":[{"url":"urn:lifeledger:synthetic-data","valueBoolean":true}]},
+  {"resourceType":"Patient","id":"patient-valid-010","active":true,"name":[{"text":"Synthetic Kappa"}],"extension":[{"url":"urn:lifeledger:synthetic-data","valueBoolean":true}]}
+]
