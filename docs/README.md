@@ -16,3 +16,16 @@ proposals, not implemented services or accepted architecture. Start with the
 [repository overview](../README.md) and [architecture](architecture/README.md).
 Documentation is design-stage guidance; it does not imply that an application
 or platform implementation exists.
+
+## Contract alignment
+
+The [source-of-truth matrix](architecture/source_of_truth_matrix.md) defines
+which specifications govern the platform, the first offline slice, FHIR,
+HTTP APIs, events, and backup/restore. The [alignment reports](reports/) track
+the current cross-document gaps and proposed migration order. Platform and
+slice data contracts are separated under
+[`specifications/contracts/platform/`](../specifications/contracts/platform/)
+and [`specifications/contracts/slice/`](../specifications/contracts/slice/).
+FHIR fixtures and their local structural checker are under
+[`specifications/fhir/`](../specifications/fhir/); they are not a claim of
+HL7-validator conformance.
