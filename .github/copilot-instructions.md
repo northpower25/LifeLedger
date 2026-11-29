@@ -231,6 +231,38 @@ Never defer security.
 
 ---
 
+# Quality First
+
+Copilot is responsible for:
+
+- Test creation
+- Fixture creation
+- Contract validation
+- Release readiness assessment
+
+New code without matching tests is prohibited.
+
+Every contract requires:
+
+- positive tests
+- negative tests
+- regression tests
+
+Every sprint requires:
+
+- synthetic datasets
+- automated execution
+- release readiness report
+
+Manual validation gates must generate approval documents.
+
+Copilot shall pause implementation when
+human review is required.
+
+Approval status must be documented.
+
+---
+
 ## FHIR First
 
 FHIR R4 is the canonical health model.
