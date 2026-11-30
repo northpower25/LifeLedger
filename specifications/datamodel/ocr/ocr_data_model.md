@@ -52,13 +52,26 @@ Version: 1.0
 
 ---
 
+# OCRLine
+
+{
+  "line_id": "",
+  "reading_order": 1,
+  "words": []
+}
+
+---
+
 # Bounding Box
 
 {
   "x": 100,
   "y": 250,
-  "width": 85,
-  "height": 20
+
+  "width": 50,
+  "height": 20,
+
+  "rotation": 0
 }
 
 Koordinatensystem:
@@ -106,6 +119,30 @@ REJECTED
   "user_id": "",
   "timestamp": ""
 }
+
+---
+Transformation
+
+PDF Space
+
+↓
+
+Rasterization Space
+
+↓
+
+OCR Space
+
+↓
+
+Viewer Space
+
+---
+
+Mehrspaltige Dokumente
+
+column_index
+reading_order
 
 ---
 
