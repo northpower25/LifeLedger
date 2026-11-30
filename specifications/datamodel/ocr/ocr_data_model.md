@@ -21,9 +21,19 @@ Version: 1.0
 # OCRPage
 
 {
-  "page_number": 1,
-  "confidence": 0.94,
-  "words": []
+"page_id": "",
+"page_number": 1,
+ 
+"page_width": 2480,
+"page_height": 3508,
+ 
+"dpi": 300,
+ 
+"rotation": 0,
+ 
+"coordinate_space": "PIXEL",
+ 
+"lines": []
 }
 
 ---
