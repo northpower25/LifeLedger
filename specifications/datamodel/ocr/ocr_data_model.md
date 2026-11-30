@@ -1,0 +1,108 @@
+# OCR Data Model
+
+Version: 1.0
+
+---
+
+# OCRResult
+
+{
+  "ocr_result_id": "",
+  "document_id": "",
+  "provider_id": "",
+  "provider_version": "",
+  "status": "",
+  "review_status": "",
+  "pages": []
+}
+
+---
+
+# OCRPage
+
+{
+  "page_number": 1,
+  "confidence": 0.94,
+  "words": []
+}
+
+---
+
+# OCRWord
+
+{
+  "text": "Metformin",
+  "confidence": 0.97,
+  "bounding_box": {}
+}
+
+---
+
+# Bounding Box
+
+{
+  "x": 100,
+  "y": 250,
+  "width": 85,
+  "height": 20
+}
+
+Koordinatensystem:
+
+Pixelbasiert
+
+Ursprung links oben
+
+---
+
+# OCRProvenance
+
+{
+  "provider_id": "",
+  "provider_version": "",
+  "execution_time_utc": "",
+  "language": "",
+  "source_document_hash": "",
+  "reviewed": false,
+  "reviewed_by": null
+}
+
+---
+
+# Review Status
+
+RAW
+
+REVIEW_PENDING
+
+REVIEWED
+
+APPROVED
+
+REJECTED
+
+---
+
+# User Correction
+
+{
+  "word_id": "",
+  "original_text": "",
+  "corrected_text": "",
+  "user_id": "",
+  "timestamp": ""
+}
+
+---
+
+# Speicherung
+
+Original Dokument
+
+OCR Result
+
+Korrekturen
+
+Provenienz
+
+werden getrennt gespeichert.
