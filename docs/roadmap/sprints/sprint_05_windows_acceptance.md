@@ -1,5 +1,14 @@
 # Sprint 05 – Windows-Offline-Abnahme
 
+**Status, 30.11.2026:** Vom Projekteigentümer für die Fortsetzung der
+synthetischen Sprintarbeit unter Vorbehalt abgeschlossen. Er meldet
+Windows-Referenzlauf und W01–W10 als erfolgreich; Testmetadaten und
+Einzelnachweise fehlen noch. W12 und weitere Prüfungen bleiben offen; für
+W11 und W13–W17 liegen keine Einzelresultate vor. Details und Nachträge im
+[Windows-Testprotokoll](../../implementation/windows-testprotokoll.md).
+Der Abschluss ist weder eine vollständige technische Abnahme noch eine
+Freigabe für echte Gesundheitsdaten.
+
 ## Ziel
 
 Den vorhandenen Windows-Build als installierte Anwendung und den eingefrorenen
@@ -20,8 +29,8 @@ CI-Buildstatus allein gilt nicht als Abnahme.
 - Buildartefakt und Commit-SHA sind eindeutig festgehalten.
 - Installation und Test erfolgen in isolierter Windows-Umgebung.
 - Ausschließlich synthetische Daten, Dokumente und Zugangsdaten verwenden.
-- Der aktuelle [Implementation Contract](../implementation/first-offline-slice.md)
-  und das [Windows-Testprotokoll](../implementation/windows-testprotokoll.md)
+- Der aktuelle [Implementation Contract](../../implementation/first-offline-slice.md)
+  und das [Windows-Testprotokoll](../../implementation/windows-testprotokoll.md)
   sind verbindlich.
 
 ## Epic 5.1 Installations- und Offline-Journey
@@ -68,9 +77,16 @@ Integrationen, Cloud und reale Gesundheitsdaten.
 
 ## Sprint-Abnahme
 
-- [ ] Commit, Artefakt, Windows-Umgebung und Testformular dokumentiert
-- [ ] Offline-Tests W01–W10 vollständig bestanden
-- [ ] W11–W17 mit Ergebnis oder begründetem „nicht durchgeführt“ dokumentiert
-- [ ] Bekannte Einschränkungen, insbesondere Same-User-Isolation, sichtbar
-- [ ] Keine Freigabe für echte Daten aus Build- oder Funktionstest abgeleitet
-- [ ] Implementierungs- und Testdokumentation bei Abweichungen aktualisiert
+- [x] Bedingter Abschluss für weitere Sprints durch Projekteigentümer erklärt
+- [x] W01–W10 laut Projekteigentümer offline erfolgreich
+- [ ] Getesteten Commit, Artefakt, Windows-Umgebung und Einzelresultate nachtragen
+- [ ] W11–W17 einzeln nachweisen; W12 ist nicht durchgeführt
+- [ ] Prozessabbruch, Integrität, Loopback und Offline-Abhängigkeiten nachweisen
+- [ ] Abhängigkeits- und Lizenzprüfung dokumentieren
+- [ ] IPC-/Same-User-Risiken und weitere offene Befunde in der Härtung bewerten
+
+Die offenen Punkte werden im weiteren Sprintverlauf oder spätestens in der
+Härtungsphase nach dem ersten Durchlauf aller Sprints bearbeitet. Bis dahin
+und bis zu einer danach gesondert erteilten Freigabe bleiben echte
+Gesundheitsdaten ausgeschlossen. Offene Sicherheits- und Release-Gates werden
+durch den bedingten Sprintabschluss nicht aufgehoben.

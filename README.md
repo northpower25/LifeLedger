@@ -32,10 +32,12 @@ family features, Home Assistant, and external integrations are out of scope.
 
 The [implementation contract](docs/implementation/first-offline-slice.md)
 records fixed implementation assumptions, backlog, API, storage schema and
-test plan. The Windows sidecar and Tauri installer builds now pass in CI, but the
-installed application's runtime, offline journey and pinned TLS channel still
-need manual Windows testing. Same-user process isolation is not claimed. Do not
-use the test slice with real health data or make medical decisions.
+test plan. The project owner reports a successful synthetic Windows offline
+journey and has conditionally accepted the slice for continued sprint work.
+Test-environment details and Windows IPC/security checks remain open; see the
+[Windows test protocol](docs/implementation/windows-testprotokoll.md).
+Same-user process isolation is not claimed. Do not use the test slice with real
+health data or make medical decisions.
 
 The architecture is design intent, not a statement of implemented features.
 

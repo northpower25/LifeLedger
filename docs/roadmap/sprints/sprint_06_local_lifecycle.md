@@ -2,14 +2,15 @@
 
 ## Ziel
 
-Die Zuverlässigkeit des lokalen Kerns nach der Windows-Abnahme verbessern,
-ohne die Daten- oder Sicherheitsgrenzen des ersten Slices zu erweitern.
+Die Zuverlässigkeit des lokalen Kerns nach dem bedingten Windows-Slice-Abschluss
+verbessern, ohne die Daten- oder Sicherheitsgrenzen des ersten Slices zu erweitern.
 
 ## Abhängigkeit
 
-Sprint 05 muss abgeschlossen sein. Änderungen an Datenformat, Migration,
-Aufbewahrung oder Löschung benötigen vor Umsetzung einen versionierten Vertrag
-und Review. Nur synthetische Daten verwenden.
+Der vom Projekteigentümer erklärte bedingte Abschluss von Sprint 05 genügt
+für den Beginn; seine offenen Prüfungen bleiben bestehen. Änderungen an
+Datenformat, Migration, Aufbewahrung oder Löschung benötigen vor Umsetzung
+einen versionierten Vertrag und Review. Nur synthetische Daten verwenden.
 
 ## Sprint Outcome
 

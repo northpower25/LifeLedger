@@ -1,15 +1,33 @@
 # Windows-Testprotokoll: erster Offline-Slice
 
-**Status: Windows-CI-Build bestanden; interaktive Windows-Abnahme nicht
-durchgeführt.** Der CI-Lauf für Commit `56279b3` hat Sidecar, Desktop-EXE und
+**Status: Für die weitere Sprintarbeit unter Vorbehalt abgeschlossen.**
+Der Projekteigentümer meldete am 30.11.2026 einen erfolgreichen
+Windows-Referenzlauf und erfolgreich offline durchgeführte Tests W01–W10
+mit ausschließlich synthetischen Daten. Das ist eine Nutzerangabe, kein
+hier unabhängig geprüftes Testprotokoll. Getesteter Commit, Installer,
+Windows-Version, Datum des Testlaufs und Einzelresultate wurden nicht
+mitgeteilt und sind nachzutragen.
+
+W12 sowie Prozessabbruch während Schreibvorgang und Backup,
+anschließende Integritätsprüfung, Loopback-Bindung und Offline-Verfügbarkeit
+der paketierten Abhängigkeiten wurden nicht nachgewiesen. Zu W11 und
+W13–W17 liegen keine Einzelresultate vor; sie gelten nicht als bestanden.
+Auch die Abhängigkeits- und Lizenzprüfung ist nicht als abgeschlossen belegt.
+Diese Punkte blockieren die weitere synthetische Sprintarbeit nicht, bleiben
+aber als offene Prüfungen bestehen und sind im weiteren Sprintverlauf oder
+spätestens in der anschließenden Härtungsphase zu bearbeiten.
+
+Bis zum ersten Durchlauf aller Sprints und der anschließenden Härtung werden
+keine echten Gesundheitsdaten verwendet. Auch danach ist eine gesonderte
+Freigabe erforderlich. Insbesondere werden Same-User-Isolation und
+Produktionssicherheit nicht zugesichert.
+
+Der historische CI-Lauf für Commit `56279b3` hat Sidecar, Desktop-EXE und
 MSI/NSIS-Installer gebaut; Actions Run
 [46139999458](https://github.com/northpower25/LifeLedger/actions/runs/46139999458),
-Artefakt `LifeLedger-windows-internal-test`. Nur für eine isolierte
-Testumgebung und ausschließlich synthetische Daten. Der Build ist unsigniert
-und keine Freigabe für echte Gesundheitsdaten. Die interaktiven Tests müssen
-mit dem exakt im Formular notierten Commit durchgeführt werden. Ein
-erfolgreicher Funktionstest beweist keine Same-User-Isolation oder
-Produktionssicherheit.
+Artefakt `LifeLedger-windows-internal-test`. Es ist nicht belegt, dass
+dies das beim gemeldeten Referenzlauf verwendete Artefakt war. Der Build ist
+unsigniert und keine Freigabe für echte Gesundheitsdaten.
 
 ## Vorbereitung und Build
 
@@ -98,8 +116,35 @@ mit Standard-Zertifikatsprüfung muss wegen des selbstsignierten, nicht
 installierten Zertifikats ebenfalls scheitern. Die Tauri-Anwendung selbst
 validiert mit ihrem angehefteten Zertifikat. W12 prüft nicht die Isolation
 gegen einen Prozess desselben Windows-Benutzers. Scheitert W11 oder der
-HTTPS-Start, bleibt das IPC-Gate offen. Erst nach allen Tests Netzwerkadapter
-wieder aktivieren.
+HTTPS-Start, bleibt das IPC-Gate offen. W12 ist derzeit nicht nachgewiesen
+und später erneut durchzuführen. Erst nach allen Tests Netzwerkadapter wieder
+aktivieren.
+
+### W11: Mehrfachstart reproduzierbar prüfen
+
+Nur ein isoliertes Testprofil mit synthetischen Daten und separat gesichertem
+Test-Backup verwenden. App offline starten, Owner entsperren und einen
+synthetischen Patienten anlegen. Ein zweites App-Exemplar über denselben
+Installer-Eintrag starten. Meldungen und Fenster beobachten und in PowerShell
+die Desktop- und Sidecar-Prozesse samt Elternprozess erfassen:
+
+```powershell
+Get-CimInstance Win32_Process |
+  Where-Object { $_.Name -in @("lifeledger-desktop.exe", "lifeledger-api.exe") } |
+  Select-Object Name, ProcessId, ParentProcessId
+```
+
+Wird der zweite Start zugelassen, in beiden Fenstern abwechselnd einen
+synthetischen Patienten anlegen und Listen aktualisieren; danach jeweils ein
+Fenster schließen, das andere erneut prüfen und schließlich neu starten.
+Kontrollieren, ob alle erwarteten Daten vorhanden sind und keine unerwarteten
+Fehler oder verwaisten Sidecars auftreten. Anzahl und Zuordnung der Prozesse,
+Aktionen und Abweichungen protokollieren. Zwei Instanzen allein beweisen weder
+einen Datenfehler noch Sicherheit: W11 verlangt keine konkurrierenden
+Instanzen oder Seiteneffekte; bei Abweichung bleibt der Fall offen.
+Dieser Funktionstest prüft keine Isolation gegen bösartige Prozesse desselben
+Windows-Benutzers; dafür ist ein separates Bedrohungsmodell und
+Sicherheitsreview erforderlich.
 
 ## Auszufüllendes Formular
 
@@ -120,6 +165,7 @@ W04:                W05:                W06:
 W07:                W08:                W09:
 W10:                W11:                W12:
 W13:                W14:                W15:
+W16:                W17:
 
 Abweichungen / bereinigte Fehlermeldungen:
 Nicht durchgeführte Schritte und Grund:
@@ -127,11 +173,13 @@ Gesamtergebnis: bestanden / fehlgeschlagen / nicht vollständig
 Bestätigung: Nur synthetische Daten verwendet: ja / nein
 ```
 
-**Gesamtergebnis bestanden** nur, wenn Build und alle Tests bestanden und
-W01–W10 tatsächlich offline durchgeführt wurden. Auch dann bleibt die
-Windows-IPC-Sicherheitsprüfung separat offen, bis Same-User-Grenze,
-gegenseitige Authentisierung und Startup-Race fachlich verifiziert sind.
+**Vollständiges Gesamtergebnis bestanden** nur, wenn Build und alle Tests
+bestanden und W01–W10 tatsächlich offline durchgeführt wurden. Der vom
+Projekteigentümer beschlossene Abschluss für die Sprintfortsetzung ist
+demgegenüber **bedingt** und setzt keine ungeprüften Fälle auf bestanden.
+Die Windows-IPC-Sicherheitsprüfung bleibt separat offen; Same-User-Grenze,
+gegenseitige Authentisierung und Startup-Race sind fachlich zu bewerten.
 Die frühere Port-Race-Schwachstelle wurde durch zertifikat-gepinntes TLS
-adressiert; die Windows-Laufzeitprüfung bleibt ausstehend. Die
+adressiert; W12 ist in der Windows-Laufzeit noch nicht nachgewiesen. Die
 [Implementierungsgrenzen](../review/offene-informationen-erste-testversion.md)
 beschreiben den verbleibenden Same-User-Vorbehalt.

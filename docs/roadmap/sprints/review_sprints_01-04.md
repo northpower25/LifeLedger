@@ -2,13 +2,20 @@
 
 ## Ergebnis
 
+**Statusaktualisierung, 30.11.2026:** Der Projekteigentümer meldet die
+Windows-Offline-Journey W01–W10 als erfolgreich und hat Sprint 05 für die
+weitere synthetische Sprintarbeit bedingt abgeschlossen. Die nachstehende
+Bewertung entstand zuvor; offene Sicherheits- und weitere Prüfnachweise
+bleiben gemäß [Testprotokoll](../../implementation/windows-testprotokoll.md)
+bestehen und werden später bzw. in der Härtung bearbeitet.
+
 Die vier vorhandenen Sprintdokumente sind als Ideensammlung verständlich, aber
 nicht gemeinsam als ausführbarer Sprintplan geeignet. Sie enthalten keine
 Kapazitätsannahmen oder Zeitplanung, jedoch auch keine durchgängigen
 Abhängigkeiten, messbaren Qualitätsgrenzen und verbindlichen Quellen für
 Akzeptanzkriterien. Die technische Grundlage hat sich seit ihrer Erstellung
 konkretisiert: Für den ersten Windows-Slice gilt ausschließlich der
-[Implementation Contract](../implementation/first-offline-slice.md) mit
+[Implementation Contract](../../implementation/first-offline-slice.md) mit
 synthetischen Daten und den drei FHIR-R4-Ressourcen `Patient`,
 `DocumentReference` und `MedicationStatement`.
 
@@ -16,7 +23,7 @@ Der aktuelle Statusbericht vom 27.11.2026 meldet Backend-Funktionen und
 Windows-CI-Builds, aber noch keine interaktive Windows-Abnahme. Ein Build ist
 kein Nachweis für Installations-, Offline-, Restore- oder IPC-Laufzeitverhalten.
 Für diese Nachweise ist das
-[Windows-Testprotokoll](../implementation/windows-testprotokoll.md) maßgeblich.
+[Windows-Testprotokoll](../../implementation/windows-testprotokoll.md) maßgeblich.
 Es wurden in der Anfrage keine Laufzeitlogs oder seriellen Ausgaben mitgegeben;
 diese Prüfung bewertet daher Dokumente und keine Geräte-/Laufzeitbeobachtung.
 
@@ -49,7 +56,8 @@ diese Prüfung bewertet daher Dokumente und keine Geräte-/Laufzeitbeobachtung.
 
 ## Empfohlene Reihenfolge
 
-1. Sprint 05: dokumentierte Windows-Abnahme des unveränderten Slice abschließen.
+1. Sprint 05: unter Vorbehalt für weitere Sprints abgeschlossen; fehlende
+   Nachweise im weiteren Verlauf oder in der Härtung nachholen.
 2. Sprint 06: lokale Fehler-, Datenqualitäts- und Upgrade-Pfade belastbar machen.
 3. Sprint 07: FHIR-/VitaFabric-Verträge und Ressourcenentscheidung versionieren.
 4. Erst danach Erweiterungen, optionale Integrationen und LifeWeaver separat

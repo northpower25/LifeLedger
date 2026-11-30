@@ -2,7 +2,7 @@
 
 Die Sprintnummern beschreiben eine mögliche Reihenfolge von Arbeitspaketen, keine
 Termine, Releasezusagen oder Aussage über bereits erledigte Arbeit. Der
-[Implementation Contract](../implementation/first-offline-slice.md) ist für den
+[Implementation Contract](../../implementation/first-offline-slice.md) ist für den
 ersten Windows-Offline-Slice maßgeblich; die Roadmaps bleiben Vorschläge und
 erteilen allein keine Umsetzungsfreigabe.
 
@@ -21,8 +21,8 @@ Abweichungen und Gültigkeitsgrenzen sind im Review benannt.
 
 | Sprint | Schwerpunkt | Voraussetzung / Grenze |
 | --- | --- | --- |
-| [05](sprint_05_windows_acceptance.md) | Installierte Windows-App und Offline-Abnahme | Aktueller Drei-Ressourcen-Slice; ausschließlich synthetische Daten |
-| [06](sprint_06_local_lifecycle.md) | Lokale Datenqualität, Fehlerpfade und Schema-Upgrades | Sprint 05 abgeschlossen; keine Löschsemantik ohne Entscheidung |
+| [05](sprint_05_windows_acceptance.md) | Installierte Windows-App und Offline-Abnahme | Für weitere Sprints bedingt abgeschlossen; offene Prüfungen bleiben bestehen |
+| [06](sprint_06_local_lifecycle.md) | Lokale Datenqualität, Fehlerpfade und Schema-Upgrades | Bedingter Abschluss von Sprint 05 genügt; keine Löschsemantik ohne Entscheidung |
 | [07](sprint_07_vitafabric_contracts.md) | Versionierte VitaFabric-/FHIR-Verträge | Ressourcenumfang und Profile vor Implementierung entscheiden |
 | [08](sprint_08_extensions_foundation.md) | Erweiterungsgrenzen und synthetischer Konformitätsnachweis | Freigegebene Verträge, Isolation und Capability Enforcement |
 | [09](sprint_09_nextcloud_integration.md) | Optionale Integration, Nextcloud vor Home Assistant | Sprint 08 und eigene Consent-/Datenflussfreigabe |
@@ -35,3 +35,9 @@ Sync/Relay, Zero-Knowledge-Sync, Managed Cloud, Familienfunktionen,
 Marketplace und weitere FHIR-Ressourcen benötigen eigene Entscheidungen und
 kleinere Folge-Backlogs. Keine optionale Funktion darf den lokalen Kern
 voraussetzen oder ersetzen.
+
+Für den ersten Durchlauf aller Sprints und die anschließende Härtung gelten
+ausschließlich synthetische Daten. Offene Windows-, IPC-, Integritäts- und
+Lizenzprüfungen aus Sprint 05 werden im weiteren Verlauf oder spätestens in
+der Härtungsphase bearbeitet; eine Freigabe für echte Gesundheitsdaten
+erfordert danach eine eigene Entscheidung.

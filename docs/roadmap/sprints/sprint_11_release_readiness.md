@@ -8,17 +8,20 @@ Build oder ein einzelner Offline-Test ist keine Produktionsfreigabe.
 
 ## Abhängigkeiten
 
-Windows-Slice-Abnahme aus Sprint 05 und alle für den jeweiligen Release-Scope
-relevanten lokalen, Daten- und Sicherheits-Gates abgeschlossen. Nicht
-freigegebene Plattformfunktionen bleiben deaktiviert und außerhalb des
-Release-Scope.
+Der bedingte Abschluss aus Sprint 05 erlaubt die Arbeit an diesem Sprint.
+Für eine tatsächliche Releaseentscheidung müssen zusätzlich alle für den
+jeweiligen Release-Scope relevanten lokalen, Daten- und Sicherheits-Gates
+abgeschlossen sein. Nicht freigegebene Plattformfunktionen bleiben deaktiviert
+und außerhalb des Release-Scope.
 
 ## Sprint Outcome
 
 Ein explizit abgegrenzter Release-Kandidat hat reproduzierbare Builds, geprüfte
 Abhängigkeiten, Installations-/Update-/Recovery-Nachweise, Sicherheits- und
 Datenschutzreview, Support-/Incident-Prozess und dokumentierte Restrisiken.
-Echte Gesundheitsdaten bleiben bis zur gesonderten Freigabe ausgeschlossen.
+Bis zum ersten Durchlauf aller Sprints und der anschließenden Härtung werden
+keine echten Gesundheitsdaten verwendet. Auch danach bleiben sie bis zur
+gesonderten Freigabe ausgeschlossen.
 
 ## Epic 11.1 Build, Signatur und Update
 
@@ -48,6 +51,14 @@ Echte Gesundheitsdaten bleiben bis zur gesonderten Freigabe ausgeschlossen.
 - Recovery-Übung sowie Barrierefreiheits- und Lokalisierungsprüfung durchführen.
 - Same-User-Isolation, sichtbare Metadaten, Backup-/Restore-Grenzen und
   verbleibende Risiken explizit festhalten.
+- Offene Prüfungen aus dem bedingten Slice-Abschluss im Sprintverlauf oder
+  spätestens in der anschließenden Härtung nachholen:
+  [W11–W17 und W12-IPC](../../implementation/windows-testprotokoll.md),
+  Prozessabbruch bei Schreibvorgang und Backup mit Integritätsprüfung,
+  Loopback-Bindung, Offline-Abhängigkeiten sowie Lizenz-/Abhängigkeitsprüfung.
+  Bereits später belegte Einzelergebnisse nicht erneut als offen ausweisen.
+- Testcommit, Installer, Windows-Umgebung und Einzelergebnisse des gemeldeten
+  W01–W10-Laufs ergänzen, soweit verfügbar.
 
 ### Abnahme
 

@@ -9,6 +9,16 @@ The machine-readable API contract is
 The Windows build and acceptance procedure, including a results form, is in
 [`windows-testprotokoll.md`](windows-testprotokoll.md).
 
+**Acceptance update, 2026-11-30:** The project owner reports a successful
+Windows reference run and offline W01–W10 with synthetic data, and accepts
+the slice conditionally for continuing the sprints. Test commit and environment
+details have not been supplied. W12, interruption/integrity and other
+documented checks remain open; W11 and W13–W17 have no reported individual
+results. The conditional decision does not establish a full security or
+release acceptance. Address outstanding checks during subsequent sprints or
+the hardening phase after the first pass through all sprints. Real health data
+remain prohibited until a separate approval after hardening.
+
 ## Frozen scope
 
 Windows desktop, Tauri, local FastAPI, SQLite behind VitaFabric, and the
@@ -44,7 +54,7 @@ architecture:
 | Timeline | Descending local record-creation timestamp; timestamps are stored as UTC ISO-8601 metadata. Medication effective time remains inside its encrypted FHIR resource. |
 | Backup | User supplies a separate passphrase (minimum 12 characters). The SQLite online-backup API snapshots a consistent database image up to 64 MiB; the full image is wrapped in an Argon2id-derived AES-256-GCM envelope. The desktop validates the backup, warns about data loss and requires the current Owner password and fresh TOTP before replacing the local database, including with another Owner's backup. A separate current-Owner backup can be saved first to a new file without overwriting existing files. Start-screen recovery requires an empty database and does not create an authenticated session. Restored Owner credentials are required to unlock. The legacy same-Owner restore endpoint remains supported. |
 | Retention | No automatic purge/retention job in the test slice. User can remove the local test database only after closing the application. Do not rely on this prototype for records requiring retention or deletion guarantees. |
-| Network | Packaged API binds to a random loopback port and uses per-launch TLS. The Tauri host generates an ephemeral self-signed certificate, pins it for every HTTPS request, and pipes the certificate, private key and IPC secret to the child over stdin. The API secret and request data are sent only inside the pinned TLS channel. Direct browser API access is allowed only with the explicit `LIFELEDGER_DEV_MODE=1` development flag. Windows lifecycle and same-user-process isolation remain unverified. |
+| Network | Packaged API binds to a random loopback port and uses per-launch TLS. The Tauri host generates an ephemeral self-signed certificate, pins it for every HTTPS request, and pipes the certificate, private key and IPC secret to the child over stdin. The API secret and request data are sent only inside the pinned TLS channel. Direct browser API access is allowed only with the explicit `LIFELEDGER_DEV_MODE=1` development flag. Basic Windows startup and shutdown were reported successful; W12, loopback verification and same-user-process isolation remain unverified. |
 
 These assumptions keep the implementation bounded but have consequences:
 the SQLite file leaks timing and access-pattern metadata; a same-user process
@@ -64,14 +74,14 @@ platform prerequisites are not complete.
 
 | ID | Priority | Task | Status | Effort | Dependencies | Acceptance |
 | --- | --- | --- | --- | --- | --- | --- |
-| B1 | P0 | Implement encrypted local identity, Argon2id key derivation, TOTP setup/unlock, in-memory sessions | Implemented; needs Windows validation | M | None | First Owner setup is atomic/resumable; incorrect password/code denied; database contains no plaintext FHIR/document payload. |
+| B1 | P0 | Implement encrypted local identity, Argon2id key derivation, TOTP setup/unlock, in-memory sessions | Implemented; basic Windows flow reported successful | M | None | First Owner setup is atomic/resumable; incorrect password/code denied; database contains no plaintext FHIR/document payload. |
 | B2 | P0 | Implement SQLite schema, VitaFabric repository boundary, consent/capability enforcement, encrypted audit/outbox | Implemented in API; Windows authority boundary pending | M | B1 | Every data operation is checked at the gateway; writes/audit/outbox commit atomically; revoked consent immediately denies. |
 | B3 | P0 | Implement Patient and MedicationStatement create/read plus Patient-linked document import and validation | Implemented with bounded local validation | M | B2 | Only the three allowed resource types can persist; invalid references, MIME/content mismatch and >10 MiB documents are rejected. |
-| B4 | P0 | Implement timeline API/view and document retrieval | Implemented; desktop journey needs Windows test | S | B3 | Timeline shows allowed records for the selected Patient, newest first; access is audited. |
-| B5 | P0 | Implement encrypted backup/restore and recovery tests | Implemented; Windows restore test pending | M | B2 | Wrong passphrase, modified ciphertext, unsupported schema and corrupt SQLite are rejected without replacing the active database; valid restore reinstates the synthetic fixture set. |
-| B6 | P0 | Build Tauri Windows shell and integrated Health Record journey | Windows CI built sidecar, desktop EXE, MSI and NSIS; manual journey pending | L | B1–B5 | Windows app starts the local service, completes Owner → Patient → document → medication → timeline → backup/restore without network. |
-| B7 | P0 | Verify/package the Windows IPC and service lifecycle | Per-launch pinned TLS implemented and Windows-compiled; runtime verification pending | L | B6 | Untrusted loopback listeners cannot receive API requests or credentials; no unauthenticated local HTTP fallback; safe startup/shutdown, packaged offline dependencies, and Windows-specific negative tests pass. Same-user process isolation is not claimed. |
-| B8 | P0 | Run integration/offline/negative tests and dependency/license review | Backend tests pass on Linux and Windows CI; interactive Windows acceptance pending | M | B1–B7 | Acceptance suite passes on a clean Windows reference machine with networking disabled; only synthetic fixtures used. |
+| B4 | P0 | Implement timeline API/view and document retrieval | Implemented; desktop journey reported successful | S | B3 | Timeline shows allowed records for the selected Patient, newest first; access is audited. |
+| B5 | P0 | Implement encrypted backup/restore and recovery tests | Implemented; W04–W07 reported successful; recovery cases not individually reported | M | B2 | Wrong passphrase, modified ciphertext, unsupported schema and corrupt SQLite are rejected without replacing the active database; valid restore reinstates the synthetic fixture set. |
+| B6 | P0 | Build Tauri Windows shell and integrated Health Record journey | Windows CI built installers; offline journey reported successful by owner | L | B1–B5 | Windows app starts the local service, completes Owner → Patient → document → medication → timeline → backup/restore without network. |
+| B7 | P0 | Verify/package the Windows IPC and service lifecycle | Basic lifecycle reported successful; W12 and security verification remain open | L | B6 | Untrusted loopback listeners cannot receive API requests or credentials; no unauthenticated local HTTP fallback; safe startup/shutdown, packaged offline dependencies, and Windows-specific negative tests pass. Same-user process isolation is not claimed. |
+| B8 | P0 | Run integration/offline/negative tests and dependency/license review | Conditionally accepted for further sprints; additional checks and license review remain open | M | B1–B7 | Acceptance suite passes on a clean Windows reference machine with networking disabled; only synthetic fixtures used. |
 | B9 | P1 | Add signed release packaging and upgrade/migration verification | Not started | M | B8 | Signed installer and upgrade do not expose, reset or corrupt local data. Not required for the first internal test build. |
 
 ## Deliverable 2: repository structure
