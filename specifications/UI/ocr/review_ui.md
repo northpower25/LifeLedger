@@ -84,6 +84,26 @@ Nur korrigierte Wörter anzeigen
 
 ---
 
+# Multi Column Support
+
+MUSS unterstützt werden.
+
+# Rotation Support
+
+MUSS unterstützt werden.
+
+# Bounding Box Overlay
+
+MUSS zoombeständig sein.
+
+# Accessibility
+
+WCAG 2.2 AA
+
+Pflicht.
+
+---
+
 # Accessibility
 
 WCAG 2.2 AA
