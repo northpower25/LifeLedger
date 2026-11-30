@@ -27,3 +27,39 @@
 ✅ Abbruch und Fehlerbehandlung vorhanden
 
 ✅ Keine OCR Inhalte im Log
+
+CER <= definierter Grenzwert
+
+WER <= definierter Grenzwert
+
+Messung für:
+
+PDF
+
+PNG
+
+Leere Seite
+
+Rotierte Seite
+
+Mehrspaltiges Dokument
+
+Fehlerhafte Datei
+
+Passwortgeschützte Datei
+
+---
+
+Max RAM
+
+Max CPU
+
+Max Laufzeit
+
+müssen dokumentiert sein.
+
+---
+
+Zweiter Provider
+
+muss dieselbe Compliance Suite bestehen.
