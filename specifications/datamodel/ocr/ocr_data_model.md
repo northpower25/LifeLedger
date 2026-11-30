@@ -31,8 +31,12 @@ Version: 1.0
 # OCRWord
 
 {
-  "text": "Metformin",
-  "confidence": 0.97,
+  "word_id": "",
+  "line_id": "",
+  "page_id": "",
+  "text": "",
+  "confidence": 0.0,
+  "reading_order": 0,
   "bounding_box": {}
 }
 
