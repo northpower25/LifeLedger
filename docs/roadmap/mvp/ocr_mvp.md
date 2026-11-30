@@ -1,33 +1,57 @@
 # OCR MVP
 
-## Enthalten
+Erlaubt:
 
-- PDF
-- PNG
-- JPG
+PDF
 
-- deutsches OCR
-- englisches OCR
+PNG
 
-- lokaler Provider
+---
 
-- OCR Review UI
+Optional:
 
-- Bounding Boxes
+JPG
 
-- Nutzerkorrektur
+JPEG
 
-- Provenienz
+nur wenn durch Dokumentimport unterstützt.
 
-- Audit
+---
 
-## Nicht enthalten
+OCR liefert:
 
-- Cloud OCR
-- KI OCR
-- Dokumentklassifikation
-- FHIR Mapping
-- strukturierte Extraktion
-- Health Twin
-- RAG
-- automatische Diagnoseerkennung
+Text
+
+Layoutinformationen
+
+Bounding Boxes
+
+Lesereihenfolge
+
+Confidence Werte
+
+Provenienz
+
+Review Status
+
+---
+
+OCR liefert NICHT:
+
+FHIR Extraktion
+
+Diagnosen
+
+Dokumentklassifikation
+
+Medikationslisten
+
+Laborwertinterpretation
+
+Krankheitserkennung
+
+Health Twin Verarbeitung
+
+AI Summary
+
+RAG
