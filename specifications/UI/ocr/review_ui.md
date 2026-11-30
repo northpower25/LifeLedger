@@ -60,11 +60,17 @@ Confidence Score
 
 Farben:
 
-grün > 95 %
+>= 95 %
 
-gelb > 85 %
+grün
 
-rot < 85 %
+>= 85 % und <95 %
+
+gelb
+
+<85 %
+
+rot
 
 ---
 
