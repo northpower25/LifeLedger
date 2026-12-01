@@ -35,7 +35,7 @@ jobs:
       - name: Install frontend dependencies
         working-directory: frontend-desktop
         run: npm ci
-      - name: Test backup save flow
+      - name: Test desktop flows
         working-directory: frontend-desktop
         run: npm test
       - name: Build Windows desktop and installers

@@ -5,6 +5,7 @@ import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { QRCodeSVG } from "qrcode.react";
 import { api, FhirResource } from "./api";
 import { backupAge, backupFilename, backupOverdue, BackupEntry, saveBackup, writeNewBackup } from "./backup";
+import { createDocumentPreview, DocumentAttachment, DocumentPreview, documentContentType, getDocumentAttachment, releaseDocumentPreview } from "./documents";
 import { Locale, message } from "./i18n";
 
 type OwnerStatus = { owner_exists: boolean; owner_confirmed: boolean };
@@ -18,6 +19,63 @@ function base64(bytes: Uint8Array): string {
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
   return btoa(binary);
+}
+
+function DocumentViewer({
+  attachment,
+  closeLabel,
+  errorLabel,
+  onClose,
+  pdfLabel,
+}: {
+  attachment: DocumentAttachment;
+  closeLabel: string;
+  errorLabel: string;
+  onClose: () => void;
+  pdfLabel: string;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [preview, setPreview] = useState<DocumentPreview>();
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    const currentDialog = dialog.current;
+    if (currentDialog && !currentDialog.open) currentDialog.showModal();
+    let currentPreview: DocumentPreview | undefined;
+    try {
+      currentPreview = createDocumentPreview(attachment);
+      setPreview(currentPreview);
+    } catch {
+      setFailed(true);
+    }
+    return () => {
+      if (currentDialog?.open) currentDialog.close();
+      if (currentPreview) releaseDocumentPreview(currentPreview);
+    };
+  }, [attachment]);
+
+  return (
+    <dialog
+      ref={dialog}
+      className="document-viewer"
+      aria-labelledby="document-viewer-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+    >
+      <header className="document-viewer-header">
+        <h2 id="document-viewer-title">{attachment.title}</h2>
+        <button type="button" className="secondary" onClick={onClose}>
+          {closeLabel}
+        </button>
+      </header>
+      {failed && <p role="alert">{errorLabel}</p>}
+      {preview?.kind === "pdf" && <iframe src={preview.url} title={pdfLabel} />}
+      {preview?.kind === "image" && <img src={preview.url} alt={attachment.title} />}
+      {preview?.kind === "text" && <pre>{preview.text}</pre>}
+    </dialog>
+  );
 }
 
 export default function App() {
@@ -38,6 +96,7 @@ export default function App() {
   const [patients, setPatients] = useState<FhirResource[]>([]);
   const [selectedPatient, setSelectedPatient] = useState("");
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
+  const [selectedDocument, setSelectedDocument] = useState<DocumentAttachment>();
   const [error, setError] = useState("");
   const [backupStatus, setBackupStatus] = useState("");
   const [backupError, setBackupError] = useState("");
@@ -46,6 +105,10 @@ export default function App() {
   const [historyError, setHistoryError] = useState(false);
   const [now, setNow] = useState(Date.now());
   const historyVersion = useRef(0);
+  const patientVersion = useRef(0);
+  const timelineVersion = useRef(0);
+  const selectedPatientRef = useRef("");
+  const documentInput = useRef<HTMLInputElement>(null);
   const [recovering, setRecovering] = useState(false);
   const [recoveryStatus, setRecoveryStatus] = useState("");
   const [replacementBackup, setReplacementBackup] = useState("");
@@ -86,15 +149,29 @@ export default function App() {
     setError("");
     try {
       await operation();
-    } catch {
-      setError(text("error"));
+    } catch (failure) {
+      setError(failure === "local_api_timeout" ? text("operationTimedOut") : text("error"));
     }
   }
 
   async function refreshPatients(session = token) {
+    const version = ++patientVersion.current;
     const records = await api<FhirResource[]>("/patients", {}, session);
-    setPatients(records);
-    if (!selectedPatient && records[0]) setSelectedPatient(records[0].id);
+    if (version !== patientVersion.current) return;
+    setPatients((current) => [
+      ...records,
+      ...current.filter((patient) => !records.some((record) => record.id === patient.id)),
+    ]);
+    if (!selectedPatientRef.current && records[0]) selectPatient(records[0].id);
+  }
+
+  function selectPatient(patientId: string) {
+    if (selectedPatientRef.current === patientId) return;
+    selectedPatientRef.current = patientId;
+    ++timelineVersion.current;
+    setTimeline([]);
+    setSelectedDocument(undefined);
+    setSelectedPatient(patientId);
   }
 
   async function setup(event: FormEvent) {
@@ -152,20 +229,22 @@ export default function App() {
         body: JSON.stringify({ name: patientName, synthetic: true }),
       }, token);
       setPatientName("");
-      await refreshPatients();
-      setSelectedPatient(patient.id);
-      await refreshTimeline(patient.id);
+      setPatients((current) => [...current.filter((record) => record.id !== patient.id), patient]);
+      selectPatient(patient.id);
     });
   }
 
   async function refreshTimeline(patientId = selectedPatient) {
-    if (!patientId) return;
+    if (!patientId || patientId !== selectedPatientRef.current) return;
+    const version = ++timelineVersion.current;
     const entries = await api<TimelineEntry[]>(
       `/patients/${patientId}/timeline`,
       {},
       token,
     );
-    setTimeline(entries);
+    if (version === timelineVersion.current && selectedPatientRef.current === patientId) {
+      setTimeline(entries);
+    }
   }
 
   async function addMedication(event: FormEvent) {
@@ -180,29 +259,38 @@ export default function App() {
         }),
       }, token);
       setMedicationName("");
-      await refreshTimeline();
+      try {
+        await refreshTimeline();
+      } catch {
+        setError(text("savedRefreshFailed"));
+      }
     });
   }
 
   async function addDocument(event: FormEvent) {
     await submit(event, async () => {
-      if (!documentFile) return;
-      const types = ["application/pdf", "image/png", "text/plain"];
-      if (!types.includes(documentFile.type)) throw new Error("unsupported_file");
+      if (!documentFile) throw new Error("missing_file");
+      const contentType = documentContentType(documentFile);
+      if (!contentType) throw new Error("unsupported_file");
       const content = base64(new Uint8Array(await documentFile.arrayBuffer()));
       await api(`/patients/${selectedPatient}/documents`, {
         method: "POST",
         body: JSON.stringify({
           patient_id: selectedPatient,
           title: documentTitle,
-          content_type: documentFile.type,
+          content_type: contentType,
           content_base64: content,
           synthetic: true,
         }),
       }, token);
       setDocumentTitle("");
       setDocumentFile(undefined);
-      await refreshTimeline();
+      if (documentInput.current) documentInput.current.value = "";
+      try {
+        await refreshTimeline();
+      } catch {
+        setError(text("savedRefreshFailed"));
+      }
     });
   }
 
@@ -314,9 +402,13 @@ export default function App() {
         }),
       }, token);
       setToken("");
+      ++patientVersion.current;
+      ++timelineVersion.current;
+      selectedPatientRef.current = "";
       setPatients([]);
       setSelectedPatient("");
       setTimeline([]);
+      setSelectedDocument(undefined);
       setBackupPassword("");
       setRestorePassword("");
       setReplacementBackup("");
@@ -372,9 +464,13 @@ export default function App() {
       await api("/owner/lock", { method: "POST" }, token);
     } finally {
       setToken("");
+      ++patientVersion.current;
+      ++timelineVersion.current;
+      selectedPatientRef.current = "";
       setPatients([]);
       setSelectedPatient("");
       setTimeline([]);
+      setSelectedDocument(undefined);
       setBackupStatus("");
       setBackupError("");
       setBackupPassword("");
@@ -476,7 +572,7 @@ export default function App() {
               <button>{text("addPatient")}</button>
             </form>
             <label>{text("patient")}
-              <select value={selectedPatient} onChange={(event) => setSelectedPatient(event.target.value)}>
+              <select value={selectedPatient} onChange={(event) => selectPatient(event.target.value)}>
                 <option value="" />
                 {patients.map((patient) => (
                   <option key={patient.id} value={patient.id}>
@@ -493,7 +589,7 @@ export default function App() {
                 <h2>{text("document")}</h2>
                 <form onSubmit={addDocument}>
                   <label>{text("documentTitle")}<input required value={documentTitle} onChange={(event) => setDocumentTitle(event.target.value)} /></label>
-                  <label>{text("document")}<input required type="file" accept=".pdf,.png,.txt,application/pdf,image/png,text/plain" onChange={(event) => setDocumentFile(event.target.files?.[0])} /></label>
+                  <label>{text("document")}<input ref={documentInput} required type="file" accept=".pdf,.png,.txt,application/pdf,image/png,text/plain" onChange={(event) => setDocumentFile(event.target.files?.[0])} /></label>
                   <small>{text("unsupportedFile")}</small>
                   <button>{text("addDocument")}</button>
                 </form>
@@ -510,20 +606,34 @@ export default function App() {
 
           <section className="card">
             <h2>{text("timeline")}</h2>
+            {selectedPatient && <button type="button" className="secondary" onClick={() => {
+              refreshTimeline().catch(() => setError(text("error")));
+            }}>{text("refreshTimeline")}</button>}
             {timeline.length === 0 && <p>{text("empty")}</p>}
             <ol className="timeline">
-              {timeline.map((entry) => (
-                <li key={entry.resource.id}>
-                  <time>{new Date(entry.occurred_at).toLocaleString(locale)}</time>
-                  <strong>{entry.resource_type}</strong>
-                  <span>{entry.resource_type === "Patient"
-                    ? String((entry.resource.name as Array<{ text?: string }> | undefined)?.[0]?.text ?? "")
-                    : entry.resource_type === "MedicationStatement"
-                      ? String((entry.resource.medicationCodeableConcept as { text?: string }).text ?? "")
-                      : String((entry.resource.content as Array<{ attachment: { title: string } }>)[0]?.attachment.title ?? "")}
-                  </span>
-                </li>
-              ))}
+              {timeline.map((entry) => {
+                const attachment = getDocumentAttachment(entry.resource);
+                return (
+                  <li key={entry.resource.id}>
+                    <time>{new Date(entry.occurred_at).toLocaleString(locale)}</time>
+                    <strong>{entry.resource_type}</strong>
+                    {attachment
+                      ? <button
+                        type="button"
+                        className="timeline-document"
+                        onClick={() => setSelectedDocument(attachment)}
+                      >
+                        {attachment.title}
+                      </button>
+                      : <span>{entry.resource_type === "Patient"
+                        ? String((entry.resource.name as Array<{ text?: string }> | undefined)?.[0]?.text ?? "")
+                        : entry.resource_type === "MedicationStatement"
+                          ? String((entry.resource.medicationCodeableConcept as { text?: string }).text ?? "")
+                          : ""}
+                      </span>}
+                  </li>
+                );
+              })}
             </ol>
           </section>
 
@@ -568,6 +678,15 @@ export default function App() {
             </form>}
           </section>
         </>
+      )}
+      {selectedDocument && (
+        <DocumentViewer
+          attachment={selectedDocument}
+          closeLabel={text("close")}
+          errorLabel={text("documentPreviewFailed")}
+          onClose={() => setSelectedDocument(undefined)}
+          pdfLabel={text("documentPdfViewer")}
+        />
       )}
     </main>
   );

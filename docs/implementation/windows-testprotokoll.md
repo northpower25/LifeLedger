@@ -1,12 +1,20 @@
 # Windows-Testprotokoll: erster Offline-Slice
 
-**Status: Für die weitere Sprintarbeit unter Vorbehalt abgeschlossen.**
-Der Projekteigentümer meldete am 30.11.2026 einen erfolgreichen
-Windows-Referenzlauf und erfolgreich offline durchgeführte Tests W01–W10
-mit ausschließlich synthetischen Daten. Das ist eine Nutzerangabe, kein
-hier unabhängig geprüftes Testprotokoll. Getesteter Commit, Installer,
-Windows-Version, Datum des Testlaufs und Einzelresultate wurden nicht
-mitgeteilt und sind nachzutragen.
+**Status: Sprint-01-Funktionsumfang abgeschlossen, erweiterte Gates offen.**
+Der Projekteigentümer meldete am 01.12.2026 die erfolgreiche Prüfung der
+geforderten Funktionen mit ausschließlich synthetischen Daten. Der
+Funktionsnachweis umfasst die sofortige Patientenauswahl, Dokumentimport,
+Medikation, Timeline und Dokumentviewer ohne Neustart. Die unabhängigen
+Windows-CI-Nachweise für Commit `e903ed8` sind in Run
+[46666196135](https://github.com/northpower25/LifeLedger/actions/runs/46666196135)
+und Artefakt
+[15496918711](https://github.com/northpower25/LifeLedger/actions/artifacts/15496918711)
+festgehalten. Der Build und der MSI-Installations-Smoke-Test waren
+erfolgreich.
+
+Die manuelle Funktionsmeldung ist eine Nutzerangabe und ersetzt keine
+vollständige technische Sicherheits- oder Release-Abnahme. Windows-Version,
+Testgerät und exakte manuelle Einzelmetadaten wurden nicht mitgeteilt.
 
 W12 sowie Prozessabbruch während Schreibvorgang und Backup,
 anschließende Integritätsprüfung, Loopback-Bindung und Offline-Verfügbarkeit
@@ -97,6 +105,7 @@ festhalten; keine Geheimnisse, Tokens oder personenbezogenen Daten teilen.
 | W15 Anderer Owner | Im separaten Testprofil neuen Owner anlegen und Daten erfassen. Backup aus W04 wählen, Warnung prüfen, aktuelles Backup unter neuem Namen erstellen und mit aktuellem Owner-Passwort und frischem TOTP ersetzen. | Ursprüngliche Backup-Datei unverändert; nach Ersetzen Anmeldung mit ursprünglichem Owner und dessen TOTP möglich; separat gespeichertes Backup bleibt vorhanden. Abbruch verändert nichts. |
 | W16 Backup-Verlauf | Bei neuem Owner Hinweis auf fehlendes Backup prüfen; Backup speichern, Sperren/Entsperren und App-Neustart durchführen. Ein weiteres Backup innerhalb derselben Minute mit demselben Namen versuchen; danach mit neuem Namen speichern. | Lokaler Name enthält Datum und Uhrzeit. Der Verlauf zeigt erfolgreiche Speicherungen mit Datum und Pfad auch nach Neustart; die vorhandene Datei wird nicht überschrieben und der fehlgeschlagene Versuch nicht erfasst. |
 | W17 Erinnerung und Restore | In isolierter Testumgebung Systemzeit kontrolliert um mehr als 14 Tage vorstellen; TOTP-Uhr beachten. Danach ein älteres Backup wiederherstellen und Verlauf vergleichen. | Nach über 14 Tagen erscheint der Hinweis mit Tageszahl. Nach Restore entspricht der Verlauf dem Snapshot vor dem Speichern der wiederhergestellten Datei; spätere Einträge fehlen. Systemzeit anschließend zurückstellen. |
+| W18 Sofortiger Import und Viewer | Nach Neuanlage eines Patienten ohne Neustart ein mehrseitiges synthetisches PDF und eine UTF-8-Textdatei importieren sowie Medikation erfassen. Beide Dokumente jeweils aus der Timeline öffnen; PDF-Seiten, Zoom und Scrollen prüfen. Optional synthetisches PNG prüfen. Patienten wechseln und zurückwechseln, anschließend PDF erneut öffnen. | Patient ist sofort ausgewählt; Dokumente und Medikation erscheinen ohne Neustart beim richtigen Patienten. Text ist lesbar; PDF ist mehrseitig lesbar, zoombar und scrollbar. Nach Patientenwechsel sind weiterhin nur dessen eigene Einträge sichtbar. |
 
 Für W12 im separaten PowerShell-Fenster (nicht im Entwicklungsmodus starten;
 `LIFELEDGER_DEV_MODE` darf nicht gesetzt sein):
@@ -160,16 +169,18 @@ Build Installer:    bestanden / fehlgeschlagen / nicht durchgeführt
 Backend-Tests:      bestanden / fehlgeschlagen / nicht durchgeführt
 Netzwerk für W01–W10 deaktiviert und geprüft: ja / nein
 
-W01:                W02:                W03:
-W04:                W05:                W06:
-W07:                W08:                W09:
-W10:                W11:                W12:
-W13:                W14:                W15:
-W16:                W17:
+W01: bestanden       W02: bestanden       W03: bestanden
+W04: bestanden       W05: bestanden       W06: bestanden
+W07: bestanden       W08: bestanden       W09: bestanden
+W10: bestanden       W11: nicht durchgeführt  W12: nicht durchgeführt
+W13: nicht durchgeführt W14: nicht durchgeführt W15: nicht durchgeführt
+W16: nicht durchgeführt W17: nicht durchgeführt
+W18: bestanden (gemeldet)
 
-Abweichungen / bereinigte Fehlermeldungen:
-Nicht durchgeführte Schritte und Grund:
-Gesamtergebnis: bestanden / fehlgeschlagen / nicht vollständig
+Abweichungen / bereinigte Fehlermeldungen: Keine im Sprint-01-Funktionsumfang.
+Nicht durchgeführte Schritte und Grund: W11–W17 bleiben separate Windows-
+Sicherheits-, Integritäts-, Recovery- und Zeit-/Verlaufsprüfungen.
+Gesamtergebnis: Sprint-01-Funktionsumfang bestanden; Gesamtprotokoll nicht vollständig
 Bestätigung: Nur synthetische Daten verwendet: ja / nein
 ```
 

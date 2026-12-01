@@ -1,10 +1,10 @@
 # Sprint 05 – Windows-Offline-Abnahme
 
-**Status, 30.11.2026:** Vom Projekteigentümer für die Fortsetzung der
-synthetischen Sprintarbeit unter Vorbehalt abgeschlossen. Er meldet
-Windows-Referenzlauf und W01–W10 als erfolgreich; Testmetadaten und
-Einzelnachweise fehlen noch. W12 und weitere Prüfungen bleiben offen; für
-W11 und W13–W17 liegen keine Einzelresultate vor. Details und Nachträge im
+**Status, 01.12.2026:** Der Sprint-01-Funktionsumfang wurde vom
+Projekteigentümer erfolgreich geprüft und für abgeschlossen erklärt.
+Windows-CI, Installer-Smoke-Test und die geforderte Offline-Funktionsreise
+sind nachgewiesen bzw. gemeldet. W12 und weitere Prüfungen bleiben offen; für
+W11 und W13–W17 liegen keine vollständigen Einzelresultate vor. Details und Nachträge im
 [Windows-Testprotokoll](../../implementation/windows-testprotokoll.md).
 Der Abschluss ist weder eine vollständige technische Abnahme noch eine
 Freigabe für echte Gesundheitsdaten.
@@ -77,9 +77,10 @@ Integrationen, Cloud und reale Gesundheitsdaten.
 
 ## Sprint-Abnahme
 
-- [x] Bedingter Abschluss für weitere Sprints durch Projekteigentümer erklärt
+- [x] Sprint-01-Funktionsumfang durch Projekteigentümer abgeschlossen
 - [x] W01–W10 laut Projekteigentümer offline erfolgreich
-- [ ] Getesteten Commit, Artefakt, Windows-Umgebung und Einzelresultate nachtragen
+- [x] Getesteten Commit und CI-Artefakt nachgetragen
+- [ ] Windows-Version, Testumgebung und vollständige manuelle Einzelresultate nachtragen
 - [ ] W11–W17 einzeln nachweisen; W12 ist nicht durchgeführt
 - [ ] Prozessabbruch, Integrität, Loopback und Offline-Abhängigkeiten nachweisen
 - [ ] Abhängigkeits- und Lizenzprüfung dokumentieren
