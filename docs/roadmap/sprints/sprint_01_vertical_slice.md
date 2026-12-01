@@ -108,8 +108,8 @@ Als Benutzer möchte ich Dokumente einem Patienten zuordnen.
 ## Status
 
 - [ ] Offen
-- [x] In Arbeit
-- [ ] Fertig
+- [ ] In Arbeit
+- [x] Fertig
 
 ---
 
@@ -140,9 +140,9 @@ Als Benutzer möchte ich importierte Dokumente erneut öffnen.
 
 ## Status
 
-- [x] Offen
+- [ ] Offen
 - [ ] In Arbeit
-- [ ] Fertig
+- [x] Fertig
 
 ---
 
@@ -171,8 +171,8 @@ Als Benutzer möchte ich Medikamente erfassen.
 ## Status
 
 - [ ] Offen
-- [x] In Arbeit
-- [ ] Fertig
+- [ ] In Arbeit
+- [x] Fertig
 
 ---
 
@@ -199,9 +199,9 @@ Als Benutzer möchte ich Medikamente erfassen.
 
 # Sprint-Abnahme
 
-- [ ] Alle Epics abgeschlossen
-- [ ] Manuelle Tests erfolgreich
-- [ ] Keine bekannten Blocker
+- [x] Alle Epics abgeschlossen
+- [x] Manuelle Tests erfolgreich
+- [x] Keine bekannten Blocker
 - [ ] Dokumentation aktualisiert
 
 # Sprint Retrospektive
