@@ -25,6 +25,15 @@ lifecycle, offline behavior, and runtime TLS still require manual Windows
 testing. Isolation from another process running as the same user is not
 claimed. Do not use real health data.
 
+After creating a Patient, the app selects it immediately for document import
+and medication entry; a timeline refresh is also available manually. Open a
+timeline document to view PDF, PNG or UTF-8 text locally. PDF navigation,
+zoom and scrolling depend on WebView2's PDF viewer and require the Windows
+verification in W18. The temporary document preview consumes additional
+memory and is released when closed. API requests can take up to 120 seconds;
+if a write times out, check the data before retrying because it may have
+completed.
+
 In the desktop app, creating a backup opens a native save dialog. Select a
 destination and keep the separate backup passphrase safe; the app confirms
 the saved path. Cancelling saves nothing; an existing file is never overwritten.

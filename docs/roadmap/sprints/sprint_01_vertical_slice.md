@@ -1,10 +1,10 @@
 **Gültigkeitsvermerk:** Dieses frühe Sprintdokument ist vor dem aktuellen
 [Implementation Contract](../../implementation/first-offline-slice.md) entstanden.
 Für den Windows-Slice gelten dessen eingefrorener Umfang, Annahmen und Tests;
-der bedingte Abschluss und offene Windows-Nachweise sind in
-[Sprint 05](sprint_05_windows_acceptance.md) und im
-[Testprotokoll](../../implementation/windows-testprotokoll.md) festgehalten.
-Der Checkbox-Status unten ist kein aktueller Implementierungsstatus.
+die Funktionen unten sind im Repository implementiert bzw. zur Windows-
+Prüfung vorbereitet. Die manuellen Abnahmen bleiben dem
+[Sprint 05](sprint_05_windows_acceptance.md) und dem
+[Testprotokoll](../../implementation/windows-testprotokoll.md) vorbehalten.
 
 # Sprint 01 - Vertical Slice Stabilisierung
 
@@ -92,18 +92,18 @@ Als Benutzer möchte ich Dokumente einem Patienten zuordnen.
 - PDF importierbar
 - Patientenzuordnung funktioniert
 - Kein Neustart erforderlich
+- Dokument direkt aus der Timeline öffnen
 
 ## Technische Aufgaben
 
-- Buganalyse
-- Patient Context Refresh
-- Dokument Repository Refresh
+- Patient Context und Timeline nach Import aktualisieren
 
 ## Tests
 
 - Neues PDF importieren
 - Direkt sichtbar
 - Direkt in Timeline verfügbar
+- Ohne Neustart aus der Timeline öffnen
 
 ## Status
 
@@ -123,25 +123,24 @@ Als Benutzer möchte ich importierte Dokumente erneut öffnen.
 
 - Dokument aus Timeline auswählbar
 - Viewer öffnet
-- PDF lesbar
+- PDF lesbar, mehrseitig navigierbar, zoombar und scrollbar
+- PNG und UTF-8-Klartext anzeigen
 
 ## Technische Aufgaben
 
-- Viewer Komponente
-- Timeline Integration
-- PDF Rendering
+- Viewer-Komponente und Timeline-Integration
+- Lokale PDF-, PNG- und Klartextanzeige
 
 ## Tests
 
-- PDF öffnen
-- Mehrseitige Dokumente
-- Zoom
-- Scrollen
+- PDF aus Timeline öffnen und mehrseitig navigieren
+- PDF-Zoom und Scrollen prüfen
+- PNG und Klartext öffnen
 
 ## Status
 
-- [x] Offen
-- [ ] In Arbeit
+- [ ] Offen
+- [x] In Arbeit
 - [ ] Fertig
 
 ---
@@ -202,7 +201,7 @@ Als Benutzer möchte ich Medikamente erfassen.
 - [ ] Alle Epics abgeschlossen
 - [ ] Manuelle Tests erfolgreich
 - [ ] Keine bekannten Blocker
-- [ ] Dokumentation aktualisiert
+- [x] Dokumentation aktualisiert
 
 # Sprint Retrospektive
 

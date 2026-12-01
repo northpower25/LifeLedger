@@ -97,6 +97,7 @@ festhalten; keine Geheimnisse, Tokens oder personenbezogenen Daten teilen.
 | W15 Anderer Owner | Im separaten Testprofil neuen Owner anlegen und Daten erfassen. Backup aus W04 wählen, Warnung prüfen, aktuelles Backup unter neuem Namen erstellen und mit aktuellem Owner-Passwort und frischem TOTP ersetzen. | Ursprüngliche Backup-Datei unverändert; nach Ersetzen Anmeldung mit ursprünglichem Owner und dessen TOTP möglich; separat gespeichertes Backup bleibt vorhanden. Abbruch verändert nichts. |
 | W16 Backup-Verlauf | Bei neuem Owner Hinweis auf fehlendes Backup prüfen; Backup speichern, Sperren/Entsperren und App-Neustart durchführen. Ein weiteres Backup innerhalb derselben Minute mit demselben Namen versuchen; danach mit neuem Namen speichern. | Lokaler Name enthält Datum und Uhrzeit. Der Verlauf zeigt erfolgreiche Speicherungen mit Datum und Pfad auch nach Neustart; die vorhandene Datei wird nicht überschrieben und der fehlgeschlagene Versuch nicht erfasst. |
 | W17 Erinnerung und Restore | In isolierter Testumgebung Systemzeit kontrolliert um mehr als 14 Tage vorstellen; TOTP-Uhr beachten. Danach ein älteres Backup wiederherstellen und Verlauf vergleichen. | Nach über 14 Tagen erscheint der Hinweis mit Tageszahl. Nach Restore entspricht der Verlauf dem Snapshot vor dem Speichern der wiederhergestellten Datei; spätere Einträge fehlen. Systemzeit anschließend zurückstellen. |
+| W18 Sofortiger Import und Viewer | Nach Neuanlage eines Patienten ohne Neustart ein mehrseitiges synthetisches PDF und eine UTF-8-Textdatei importieren sowie Medikation erfassen. Beide Dokumente jeweils aus der Timeline öffnen; PDF-Seiten, Zoom und Scrollen prüfen. Optional synthetisches PNG prüfen. Patienten wechseln und zurückwechseln, anschließend PDF erneut öffnen. | Patient ist sofort ausgewählt; Dokumente und Medikation erscheinen ohne Neustart beim richtigen Patienten. Text ist lesbar; PDF ist mehrseitig lesbar, zoombar und scrollbar. Nach Patientenwechsel sind weiterhin nur dessen eigene Einträge sichtbar. |
 
 Für W12 im separaten PowerShell-Fenster (nicht im Entwicklungsmodus starten;
 `LIFELEDGER_DEV_MODE` darf nicht gesetzt sein):
@@ -166,6 +167,7 @@ W07:                W08:                W09:
 W10:                W11:                W12:
 W13:                W14:                W15:
 W16:                W17:
+W18:
 
 Abweichungen / bereinigte Fehlermeldungen:
 Nicht durchgeführte Schritte und Grund:

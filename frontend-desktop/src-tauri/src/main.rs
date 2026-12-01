@@ -128,13 +128,15 @@ fn start_api(app: &tauri::App) -> Result<ApiState, Box<dyn std::error::Error>> {
     let client = Client::builder()
         .no_proxy()
         .add_root_certificate(pinned_certificate)
-        .timeout(Duration::from_millis(500))
+        .connect_timeout(Duration::from_secs(2))
+        .timeout(Duration::from_secs(120))
         .build()?;
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         let ready = client
             .get(format!("{base_url}/api/v1/health"))
             .header("X-LifeLedger-IPC", &ipc_secret)
+            .timeout(Duration::from_millis(500))
             .send()
             .and_then(|response| response.json::<serde_json::Value>())
             .is_ok_and(|body| {
@@ -188,9 +190,21 @@ fn api_request(request: ApiRequest, state: State<'_, ApiState>) -> Result<ApiRep
     if let Some(body) = request.body {
         call = call.header("Content-Type", "application/json").body(body);
     }
-    let response = call.send().map_err(|_| "local_api_unavailable")?;
+    let response = call.send().map_err(|error| {
+        if error.is_timeout() {
+            "local_api_timeout"
+        } else {
+            "local_api_unavailable"
+        }
+    })?;
     let status = response.status().as_u16();
-    let body = response.text().map_err(|_| "local_api_response_invalid")?;
+    let body = response.text().map_err(|error| {
+        if error.is_timeout() {
+            "local_api_timeout"
+        } else {
+            "local_api_response_invalid"
+        }
+    })?;
     Ok(ApiReply { status, body })
 }
 
