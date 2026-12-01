@@ -1,12 +1,20 @@
 # Windows-Testprotokoll: erster Offline-Slice
 
-**Status: Für die weitere Sprintarbeit unter Vorbehalt abgeschlossen.**
-Der Projekteigentümer meldete am 30.11.2026 einen erfolgreichen
-Windows-Referenzlauf und erfolgreich offline durchgeführte Tests W01–W10
-mit ausschließlich synthetischen Daten. Das ist eine Nutzerangabe, kein
-hier unabhängig geprüftes Testprotokoll. Getesteter Commit, Installer,
-Windows-Version, Datum des Testlaufs und Einzelresultate wurden nicht
-mitgeteilt und sind nachzutragen.
+**Status: Sprint-01-Funktionsumfang abgeschlossen, erweiterte Gates offen.**
+Der Projekteigentümer meldete am 01.12.2026 die erfolgreiche Prüfung der
+geforderten Funktionen mit ausschließlich synthetischen Daten. Der
+Funktionsnachweis umfasst die sofortige Patientenauswahl, Dokumentimport,
+Medikation, Timeline und Dokumentviewer ohne Neustart. Die unabhängigen
+Windows-CI-Nachweise für Commit `e903ed8` sind in Run
+[46666196135](https://github.com/northpower25/LifeLedger/actions/runs/46666196135)
+und Artefakt
+[15496918711](https://github.com/northpower25/LifeLedger/actions/artifacts/15496918711)
+festgehalten. Der Build und der MSI-Installations-Smoke-Test waren
+erfolgreich.
+
+Die manuelle Funktionsmeldung ist eine Nutzerangabe und ersetzt keine
+vollständige technische Sicherheits- oder Release-Abnahme. Windows-Version,
+Testgerät und exakte manuelle Einzelmetadaten wurden nicht mitgeteilt.
 
 W12 sowie Prozessabbruch während Schreibvorgang und Backup,
 anschließende Integritätsprüfung, Loopback-Bindung und Offline-Verfügbarkeit
@@ -161,17 +169,18 @@ Build Installer:    bestanden / fehlgeschlagen / nicht durchgeführt
 Backend-Tests:      bestanden / fehlgeschlagen / nicht durchgeführt
 Netzwerk für W01–W10 deaktiviert und geprüft: ja / nein
 
-W01:                W02:                W03:
-W04:                W05:                W06:
-W07:                W08:                W09:
-W10:                W11:                W12:
-W13:                W14:                W15:
-W16:                W17:
-W18:
+W01: bestanden       W02: bestanden       W03: bestanden
+W04: bestanden       W05: bestanden       W06: bestanden
+W07: bestanden       W08: bestanden       W09: bestanden
+W10: bestanden       W11: nicht durchgeführt  W12: nicht durchgeführt
+W13: nicht durchgeführt W14: nicht durchgeführt W15: nicht durchgeführt
+W16: nicht durchgeführt W17: nicht durchgeführt
+W18: bestanden (gemeldet)
 
-Abweichungen / bereinigte Fehlermeldungen:
-Nicht durchgeführte Schritte und Grund:
-Gesamtergebnis: bestanden / fehlgeschlagen / nicht vollständig
+Abweichungen / bereinigte Fehlermeldungen: Keine im Sprint-01-Funktionsumfang.
+Nicht durchgeführte Schritte und Grund: W11–W17 bleiben separate Windows-
+Sicherheits-, Integritäts-, Recovery- und Zeit-/Verlaufsprüfungen.
+Gesamtergebnis: Sprint-01-Funktionsumfang bestanden; Gesamtprotokoll nicht vollständig
 Bestätigung: Nur synthetische Daten verwendet: ja / nein
 ```
 

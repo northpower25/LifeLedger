@@ -2,7 +2,8 @@
 [Implementation Contract](../../implementation/first-offline-slice.md) entstanden.
 Für den Windows-Slice gelten dessen eingefrorener Umfang, Annahmen und Tests;
 die Funktionen unten sind im Repository implementiert bzw. zur Windows-
-Prüfung vorbereitet. Die manuellen Abnahmen bleiben dem
+Prüfung vorbereitet. Die vom Projekteigentümer gemeldete Funktionsabnahme
+ist abgeschlossen; weitergehende Sicherheits- und Release-Gates bleiben dem
 [Sprint 05](sprint_05_windows_acceptance.md) und dem
 [Testprotokoll](../../implementation/windows-testprotokoll.md) vorbehalten.
 
@@ -108,8 +109,8 @@ Als Benutzer möchte ich Dokumente einem Patienten zuordnen.
 ## Status
 
 - [ ] Offen
-- [x] In Arbeit
-- [ ] Fertig
+- [ ] In Arbeit
+- [x] Fertig
 
 ---
 
@@ -140,8 +141,8 @@ Als Benutzer möchte ich importierte Dokumente erneut öffnen.
 ## Status
 
 - [ ] Offen
-- [x] In Arbeit
-- [ ] Fertig
+- [ ] In Arbeit
+- [x] Fertig
 
 ---
 
@@ -170,8 +171,8 @@ Als Benutzer möchte ich Medikamente erfassen.
 ## Status
 
 - [ ] Offen
-- [x] In Arbeit
-- [ ] Fertig
+- [ ] In Arbeit
+- [x] Fertig
 
 ---
 
@@ -198,15 +199,25 @@ Als Benutzer möchte ich Medikamente erfassen.
 
 # Sprint-Abnahme
 
-- [ ] Alle Epics abgeschlossen
-- [ ] Manuelle Tests erfolgreich
-- [ ] Keine bekannten Blocker
+- [x] Alle Epics abgeschlossen
+- [x] Manuelle Funktionstests erfolgreich
+- [x] Keine bekannten Blocker im Sprintumfang
 - [x] Dokumentation aktualisiert
 
 # Sprint Retrospektive
 
 Was lief gut?
 
+- Der lokale Patientenkontext bleibt nach der Anlage ohne Neustart aktiv.
+- Dokumentimport, Medikation und Viewer sind direkt aus dem Ablauf nutzbar.
+- Verzögerte Antworten werden nicht mehr auf veraltete UI-Auswahl angewendet.
+
 Was lief schlecht?
 
+- Die Windows-Abnahme der erweiterten Sicherheits- und Fehlerpfade war nicht
+  Bestandteil dieser Funktionsabnahme.
+
 Welche technischen Schulden entstehen?
+
+- W11–W17, Lizenzprüfung, Signierung und Same-User-Bedrohungsmodell bleiben
+  Folgearbeiten außerhalb des Sprint-01-Funktionsumfangs.
