@@ -76,7 +76,7 @@ damit Gesundheitsdaten erfasst werden können.
 
 - [ ] Offen
 - [ ] In Arbeit
-- [ ] Fertig
+- [x] Fertig
 
 ---
 
@@ -108,7 +108,7 @@ Als Benutzer möchte ich Dokumente einem Patienten zuordnen.
 ## Status
 
 - [ ] Offen
-- [ ] In Arbeit
+- [x] In Arbeit
 - [ ] Fertig
 
 ---
@@ -140,7 +140,7 @@ Als Benutzer möchte ich importierte Dokumente erneut öffnen.
 
 ## Status
 
-- [ ] Offen
+- [x] Offen
 - [ ] In Arbeit
 - [ ] Fertig
 
@@ -171,7 +171,7 @@ Als Benutzer möchte ich Medikamente erfassen.
 ## Status
 
 - [ ] Offen
-- [ ] In Arbeit
+- [x] In Arbeit
 - [ ] Fertig
 
 ---
@@ -193,7 +193,7 @@ Als Benutzer möchte ich Medikamente erfassen.
 
 - [ ] Offen
 - [ ] In Arbeit
-- [ ] Fertig
+- [x] Fertig
 
 ---
 
