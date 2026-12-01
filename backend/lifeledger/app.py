@@ -5,25 +5,27 @@ import hmac
 import json
 import logging
 import os
+import re
 import secrets
 import sqlite3
 import tempfile
 import threading
 import time
 import uuid
-from datetime import datetime, timedelta, timezone
-from html import escape
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import pyotp
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from fastapi import Depends, FastAPI, HTTPException, Response, status
-from fastapi import Request
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.exceptions import RequestValidationError
+from fastapi.openapi.utils import get_openapi
+from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .crypto import (
     ARGON2_MEMORY_KIB,
@@ -43,6 +45,173 @@ from .crypto import (
 )
 from .database import SCHEMA_VERSION, connect, connection, transaction
 
+PHONE_PATTERN = re.compile(r"^\+?[0-9 ()\-]{3,30}$")
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+ISO_COUNTRY_CODES = frozenset(
+    "AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ "
+    "BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR "
+    "CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR "
+    "GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU "
+    "ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ "
+    "LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ "
+    "MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF "
+    "PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI "
+    "SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR "
+    "TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW"
+    .split()
+)
+
+
+def _patient_dto(resource: dict[str, Any]) -> dict[str, Any]:
+    names = resource.get("name", [])
+    official = next((name["text"] for name in names if name.get("use") == "official"), "")
+    previous = [name["text"] for name in names if name.get("use") == "old"]
+    return {
+        "id": resource["id"],
+        "active": resource.get("active", True),
+        "current_name": official,
+        "previous_names": previous,
+        "birth_date": resource["birthDate"],
+        "gender": resource["gender"],
+        "telecom": resource.get("telecom", []),
+        "addresses": resource.get("address", []),
+    }
+
+
+def _build_patient_resource(request: "PatientCreate", patient_id: str) -> dict[str, Any]:
+    try:
+        birth_date = date.fromisoformat(request.birth_date)
+    except ValueError as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_birth_date"
+        ) from exc
+    today = datetime.now(timezone.utc).date()
+    if birth_date > today:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "future_birth_date")
+    telecom = [contact.model_dump(exclude_none=True) for contact in request.telecom]
+    addresses = [address.model_dump(exclude_none=True) for address in request.addresses]
+    for contact in telecom:
+        if contact.get("system") not in {"phone", "email"}:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_telecom_system")
+        if contact.get("use") not in {None, "home", "work", "mobile"}:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_telecom_use")
+        value = contact.get("value")
+        if not isinstance(value, str) or not value.strip():
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_telecom_value")
+        if contact["system"] == "phone" and not PHONE_PATTERN.fullmatch(value):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_phone_number")
+        if contact["system"] == "email" and not EMAIL_PATTERN.fullmatch(value):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_email")
+        if set(contact) - {"system", "value", "use"}:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "unsupported_telecom_field")
+    for address in addresses:
+        if set(address) - {"line", "city", "postalCode", "country"}:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "unsupported_address_field")
+        if "line" in address and (
+            not isinstance(address["line"], list)
+            or any(not isinstance(line, str) for line in address["line"])
+        ):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_address_line")
+        if any(
+            not isinstance(value, str)
+            for key, value in address.items()
+            if key != "line"
+        ):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_address_field")
+    return {
+        "resourceType": "Patient",
+        "id": patient_id,
+        "meta": {
+            "profile": ["urn:lifeledger:fhir:StructureDefinition:core-patient|1.0.0"]
+        },
+        "active": True,
+        "name": [
+            {"use": "official", "text": request.current_name},
+            *({"use": "old", "text": name} for name in request.previous_names),
+        ],
+        "birthDate": birth_date.isoformat(),
+        "gender": request.gender,
+        "telecom": telecom,
+        "address": addresses,
+        "extension": [{"url": "urn:lifeledger:synthetic-data", "valueBoolean": True}],
+    }
+
+
+def _validate_coverage(resource: dict[str, Any], coverage_id: str) -> str:
+    if resource.get("resourceType") != "Coverage":
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_resource_type")
+    if resource.get("status") not in {"active", "cancelled", "draft", "entered-in-error"}:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_coverage_status")
+    beneficiary = resource.get("beneficiary")
+    reference = beneficiary.get("reference") if isinstance(beneficiary, dict) else None
+    match = re.fullmatch(r"Patient/([A-Za-z0-9.-]+)", reference or "")
+    if match is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_beneficiary")
+    payors = resource.get("payor")
+    if not isinstance(payors, list) or not payors or any(
+        not isinstance(payor, dict)
+        or not isinstance(payor.get("display"), str)
+        or not payor["display"].strip()
+        or "reference" in payor
+        for payor in payors
+    ):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_payor")
+    identifiers = resource.get("identifier")
+    if not isinstance(identifiers, list) or len(identifiers) != 1 or not any(
+        isinstance(identifier, dict)
+        and identifier.get("system") == "urn:lifeledger:coverage:insurance-number"
+        and isinstance(identifier.get("value"), str)
+        and identifier["value"].strip()
+        for identifier in identifiers
+    ):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_insurance_identifier")
+    extensions = resource.get("extension", [])
+    if not isinstance(extensions, list) or any(
+        not isinstance(extension, dict) for extension in extensions
+    ):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_coverage_extension")
+    countries = [
+        extension.get("valueString")
+        for extension in extensions
+        if isinstance(extension, dict)
+        and extension.get("url") == "urn:lifeledger:fhir:StructureDefinition:coverage-country"
+    ]
+    if len(countries) != 1 or countries[0] not in ISO_COUNTRY_CODES:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_coverage_country")
+    relationship = resource.get("relationship")
+    if relationship is not None:
+        codings = relationship.get("coding") if isinstance(relationship, dict) else None
+        if (
+            not isinstance(codings, list)
+            or not codings
+            or any(
+                not isinstance(coding, dict)
+                or coding.get("system")
+                != "http://terminology.hl7.org/CodeSystem/subscriber-relationship"
+                or coding.get("code") not in {"self", "spouse", "child", "parent", "other"}
+                for coding in codings
+            )
+        ):
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_coverage_relationship"
+            )
+    resource["id"] = coverage_id
+    meta = resource.setdefault("meta", {})
+    if not isinstance(meta, dict):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid_coverage_meta")
+    profiles = meta.setdefault("profile", [])
+    if not isinstance(profiles, list):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid_coverage_profile")
+    profile_url = "urn:lifeledger:fhir:StructureDefinition:core-coverage|1.0.0"
+    if profile_url not in profiles:
+        profiles.append(profile_url)
+    resource["extension"] = [
+        extension for extension in extensions
+        if extension.get("url") != "urn:lifeledger:synthetic-data"
+    ] + [
+        {"url": "urn:lifeledger:synthetic-data", "valueBoolean": True}
+    ]
+    return match.group(1)
 PASSWORD = Annotated[str, StringConstraints(min_length=12, max_length=256)]
 NAME = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 BACKUP_AAD = b"LifeLedger offline backup v1"
@@ -52,6 +221,7 @@ MAX_BACKUP_DATABASE_BYTES = 64 * 1024 * 1024
 SESSION_LIFETIME = timedelta(minutes=30)
 CAPABILITIES = {
     "Patient": {"read": "READ_PATIENT", "write": "WRITE_PATIENT"},
+    "Coverage": {"read": "READ_COVERAGE", "write": "WRITE_COVERAGE"},
     "DocumentReference": {
         "read": "READ_DOCUMENT",
         "write": "WRITE_DOCUMENT",
@@ -64,11 +234,13 @@ CAPABILITIES = {
 }
 TABLES: dict[str, tuple[str, str]] = {
     "Patient": ("patients", "resource_id"),
+    "Coverage": ("coverages", "resource_id"),
     "DocumentReference": ("document_references", "resource_id"),
     "MedicationStatement": ("medication_statements", "resource_id"),
 }
 RESOURCE_EVENTS = {
     "Patient": "fhir.created.v1",
+    "Coverage": "fhir.created.v1",
     "DocumentReference": "fhir.created.v1",
     "MedicationStatement": "fhir.created.v1",
 }
@@ -155,10 +327,99 @@ class UnlockRequest(TotpConfirmation):
     pass
 
 
+class PatientContactPoint(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    system: Literal["phone", "email"]
+    value: NAME
+    use: Literal["home", "work", "mobile"] | None = None
+
+
+class PatientAddress(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    line: list[str] | None = None
+    city: str | None = None
+    postalCode: str | None = None
+    country: str | None = None
+
+
 class PatientCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    name: NAME
+    current_name: NAME
+    previous_names: list[NAME] = Field(default_factory=list)
+    birth_date: Annotated[str, StringConstraints(pattern=r"^\d{4}-\d{2}-\d{2}$")]
+    gender: Literal["male", "female", "other", "unknown"]
+    telecom: list[PatientContactPoint] = Field(default_factory=list)
+    addresses: list[PatientAddress] = Field(default_factory=list)
     synthetic: Literal[True]
+
+
+class PatientReplace(PatientCreate):
+    id: str | None = None
+    active: bool | None = None
+
+
+class FhirReference(BaseModel):
+    reference: str | None = None
+    display: str | None = None
+
+
+class FhirExtension(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str
+    valueBoolean: bool | None = None
+    valueString: str | None = None
+
+
+class FhirIdentifier(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    system: str
+    value: str
+
+
+class FhirCoding(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    system: str | None = None
+    code: str | None = None
+    display: str | None = None
+
+
+class FhirCodeableConcept(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    coding: list[FhirCoding] = Field(default_factory=list)
+    text: str | None = None
+
+
+class FhirCoverage(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    resourceType: Literal["Coverage"]
+    id: str | None = None
+    meta: dict[str, Any] | None = None
+    status: Literal["active", "cancelled", "draft", "entered-in-error"]
+    identifier: list[FhirIdentifier]
+    beneficiary: FhirReference
+    payor: list[FhirReference]
+    relationship: FhirCodeableConcept | None = None
+    type: FhirCodeableConcept | None = None
+    class_: list[dict[str, Any]] | None = Field(default=None, alias="class")
+    period: dict[str, Any] | None = None
+    extension: list[FhirExtension] = Field(default_factory=list)
+
+
+class CoverageCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    resource: FhirCoverage
+    synthetic: Literal[True]
+
+
+class PatientDto(BaseModel):
+    id: str
+    active: bool
+    current_name: str
+    previous_names: list[str]
+    birth_date: str
+    gender: Literal["male", "female", "other", "unknown"]
+    telecom: list[PatientContactPoint]
+    addresses: list[PatientAddress]
 
 
 class DocumentCreate(BaseModel):
@@ -202,7 +463,7 @@ class BackupReplace(BackupRestore):
 
 BACKUP_TABLES = (
     "identity_owner", "patients", "document_references", "medication_statements",
-    "consent", "capability_grants", "audit", "event_outbox", "metadata",
+    "coverages", "consent", "capability_grants", "audit", "event_outbox", "metadata",
 )
 
 
@@ -296,17 +557,9 @@ class SessionResponse(BaseModel):
     expires_in: int
 
 
-class FhirReference(BaseModel):
-    reference: str
-
-
-class FhirExtension(BaseModel):
-    url: str
-    valueBoolean: bool
-
-
 class FhirHumanName(BaseModel):
     text: str
+    use: Literal["official", "old"] | None = None
 
 
 class FhirNarrative(BaseModel):
@@ -320,7 +573,11 @@ class PatientResource(BaseModel):
     active: bool
     name: list[FhirHumanName]
     extension: list[FhirExtension]
-    text: FhirNarrative
+    birthDate: date
+    gender: Literal["male", "female", "other", "unknown"]
+    telecom: list[PatientContactPoint] = Field(default_factory=list)
+    address: list[PatientAddress] = Field(default_factory=list)
+    text: FhirNarrative | None = None
 
 
 class DocumentAttachment(BaseModel):
@@ -338,7 +595,7 @@ class DocumentContent(BaseModel):
 class DocumentReferenceResource(BaseModel):
     resourceType: Literal["DocumentReference"]
     id: str
-    status: Literal["current"]
+    status: Literal["current", "entered-in-error"]
     subject: FhirReference
     date: datetime
     content: list[DocumentContent]
@@ -555,6 +812,20 @@ def _record_resource(
             "VALUES (?, ?, ?, ?)",
             (resource_id, session.owner_id, created_at, payload),
         )
+    elif resource_type == "Coverage":
+        if patient_id is None:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "patient_required")
+        exists = connection.execute(
+            "SELECT 1 FROM patients WHERE resource_id = ? AND owner_id = ?",
+            (patient_id, session.owner_id),
+        ).fetchone()
+        if exists is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "patient_not_found")
+        connection.execute(
+            "INSERT INTO coverages(resource_id, owner_id, patient_id, created_at, payload) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (resource_id, session.owner_id, patient_id, created_at, payload),
+        )
     else:
         if patient_id is None:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "patient_required")
@@ -603,8 +874,8 @@ def create_app(
         title="LifeLedger Offline Slice API",
         version="1.0.0",
         description=(
-            "Local-only API for synthetic Patient, DocumentReference and "
-            "MedicationStatement data."
+            "Local-only API for synthetic Patient, Coverage, DocumentReference "
+            "and MedicationStatement data."
         ),
     )
     app.state.database_path = db_path
@@ -617,6 +888,38 @@ def create_app(
             or os.environ.get("LIFELEDGER_DEV_MODE") == "1"
         )
     )
+
+    @app.exception_handler(HTTPException)
+    async def api_http_error(request: Request, exc: HTTPException) -> JSONResponse:
+        code = str(exc.detail) if isinstance(exc.detail, str) else "request_failed"
+        response_status = (
+            status.HTTP_400_BAD_REQUEST
+            if exc.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
+            else exc.status_code
+        )
+        return JSONResponse(
+            status_code=response_status,
+            content={
+                "detail": code,
+                "message_key": code,
+                "correlation_id": uuid.uuid4().hex,
+            },
+            headers=exc.headers,
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def api_validation_error(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            content={
+                "detail": "validation_error",
+                "message_key": "validation_error",
+                "correlation_id": uuid.uuid4().hex,
+            },
+        )
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[
@@ -625,7 +928,7 @@ def create_app(
             "http://localhost:1420",
         ],
         allow_credentials=False,
-        allow_methods=["GET", "POST"],
+        allow_methods=["GET", "POST", "PUT", "DELETE"],
         allow_headers=["Authorization", "Content-Type"],
     )
 
@@ -706,6 +1009,7 @@ def create_app(
                 "owner_id": owner_id,
                 "resource_types": [
                     "Patient",
+                    "Coverage",
                     "DocumentReference",
                     "MedicationStatement",
                     "Backup",
@@ -728,6 +1032,8 @@ def create_app(
                 "capabilities": [
                     "READ_PATIENT",
                     "WRITE_PATIENT",
+                    "READ_COVERAGE",
+                    "WRITE_COVERAGE",
                     "READ_DOCUMENT",
                     "WRITE_DOCUMENT",
                     "READ_MEDICATION",
@@ -853,27 +1159,26 @@ def create_app(
     @app.post(
         "/api/v1/patients",
         status_code=status.HTTP_201_CREATED,
-        response_model=PatientResource,
+        response_model=PatientDto,
+        response_model_exclude_none=True,
         tags=["Patient"],
     )
     def create_patient(
         request: PatientCreate, session: SessionDependency
     ) -> dict[str, Any]:
         patient_id = str(uuid.uuid4())
-        resource = {
-            "resourceType": "Patient",
-            "id": patient_id,
-            "active": True,
-            "name": [{"text": request.name}],
-            "extension": [{"url": "urn:lifeledger:synthetic-data", "valueBoolean": True}],
-            "text": {"status": "generated", "div": f"<div>{escape(request.name)}</div>"},
-        }
+        resource = _build_patient_resource(request, patient_id)
         with transaction(db_path) as connection:
             _authorize(connection, session, "Patient", "write")
             _record_resource(connection, session, "Patient", patient_id, None, resource)
-        return resource
+        return _patient_dto(resource)
 
-    @app.get("/api/v1/patients", response_model=list[PatientResource], tags=["Patient"])
+    @app.get(
+        "/api/v1/patients",
+        response_model=list[PatientDto],
+        response_model_exclude_none=True,
+        tags=["Patient"],
+    )
     def list_patients(session: SessionDependency) -> list[dict[str, Any]]:
         with transaction(db_path) as connection:
             _authorize(connection, session, "Patient", "read")
@@ -887,9 +1192,252 @@ def create_app(
                     "resource_id": row["resource_id"],
                 })
             return [
-                _open_resource(session.key, "patients", row["resource_id"], row["payload"])
+                _patient_dto(_open_resource(
+                    session.key, "patients", row["resource_id"], row["payload"]
+                ))
                 for row in rows
             ]
+
+    @app.get(
+        "/api/v1/patients/{patient_id}",
+        response_model=PatientDto,
+        response_model_exclude_none=True,
+        tags=["Patient"],
+    )
+    def get_patient(patient_id: str, session: SessionDependency) -> dict[str, Any]:
+        with transaction(db_path) as connection:
+            _authorize(connection, session, "Patient", "read")
+            row = connection.execute(
+                "SELECT payload FROM patients WHERE owner_id = ? AND resource_id = ?",
+                (session.owner_id, patient_id),
+            ).fetchone()
+            if row is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "patient_not_found")
+            resource = _open_resource(session.key, "patients", patient_id, row["payload"])
+            _audit(connection, session.owner_id, session.key, "FHIR_READ", {
+                "resource_type": "Patient",
+                "resource_id": patient_id,
+            })
+        return _patient_dto(resource)
+
+    @app.put(
+        "/api/v1/patients/{patient_id}",
+        response_model=PatientDto,
+        response_model_exclude_none=True,
+        tags=["Patient"],
+    )
+    def update_patient(
+        patient_id: str, request: PatientReplace, session: SessionDependency
+    ) -> dict[str, Any]:
+        if request.id is not None and request.id != patient_id:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "patient_id_mismatch")
+        resource = _build_patient_resource(request, patient_id)
+        with transaction(db_path) as connection:
+            _authorize(connection, session, "Patient", "write")
+            row = connection.execute(
+                "SELECT payload FROM patients WHERE owner_id = ? AND resource_id = ?",
+                (session.owner_id, patient_id),
+            ).fetchone()
+            if row is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "patient_not_found")
+            existing = _open_resource(session.key, "patients", patient_id, row["payload"])
+            resource["active"] = existing.get("active", True)
+            connection.execute(
+                "UPDATE patients SET payload = ? WHERE owner_id = ? AND resource_id = ?",
+                (
+                    _seal_resource(session.key, "patients", patient_id, resource),
+                    session.owner_id,
+                    patient_id,
+                ),
+            )
+            _audit(connection, session.owner_id, session.key, "FHIR_UPDATED", {
+                "resource_type": "Patient",
+                "resource_id": patient_id,
+            })
+            _outbox(connection, session.owner_id, session.key, "fhir.updated.v1", patient_id)
+        return _patient_dto(resource)
+
+    @app.delete(
+        "/api/v1/patients/{patient_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        tags=["Patient"],
+    )
+    def delete_patient(patient_id: str, session: SessionDependency) -> Response:
+        with transaction(db_path) as connection:
+            _authorize(connection, session, "Patient", "write")
+            row = connection.execute(
+                "SELECT payload FROM patients WHERE owner_id = ? AND resource_id = ?",
+                (session.owner_id, patient_id),
+            ).fetchone()
+            if row is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "patient_not_found")
+            resource = _open_resource(session.key, "patients", patient_id, row["payload"])
+            if resource.get("active") is not False:
+                resource["active"] = False
+                connection.execute(
+                    "UPDATE patients SET payload = ? WHERE owner_id = ? AND resource_id = ?",
+                    (
+                        _seal_resource(session.key, "patients", patient_id, resource),
+                        session.owner_id,
+                        patient_id,
+                    ),
+                )
+                _audit(connection, session.owner_id, session.key, "FHIR_DELETED", {
+                    "resource_type": "Patient",
+                    "resource_id": patient_id,
+                })
+                _outbox(connection, session.owner_id, session.key, "fhir.deleted.v1", patient_id)
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.post(
+        "/api/v1/coverages",
+        status_code=status.HTTP_201_CREATED,
+        response_model=FhirCoverage,
+        response_model_exclude_none=True,
+        tags=["Coverage"],
+    )
+    def create_coverage(
+        request: CoverageCreate, session: SessionDependency
+    ) -> dict[str, Any]:
+        resource = request.resource.model_dump(exclude_none=True, by_alias=True)
+        coverage_id = str(uuid.uuid4())
+        patient_id = _validate_coverage(resource, coverage_id)
+        with transaction(db_path) as connection:
+            _authorize(connection, session, "Coverage", "write")
+            _record_resource(connection, session, "Coverage", coverage_id, patient_id, resource)
+        return resource
+
+    @app.get(
+        "/api/v1/coverages",
+        response_model=list[FhirCoverage],
+        response_model_exclude_none=True,
+        tags=["Coverage"],
+    )
+    def list_coverages(
+        session: SessionDependency, beneficiary_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        with transaction(db_path) as connection:
+            _authorize(connection, session, "Coverage", "read")
+            if beneficiary_id is None:
+                rows = connection.execute(
+                    "SELECT resource_id, payload FROM coverages "
+                    "WHERE owner_id = ? ORDER BY created_at",
+                    (session.owner_id,),
+                ).fetchall()
+            else:
+                rows = connection.execute(
+                    "SELECT resource_id, payload FROM coverages "
+                    "WHERE owner_id = ? AND patient_id = ? ORDER BY created_at",
+                    (session.owner_id, beneficiary_id),
+                ).fetchall()
+            result = []
+            for row in rows:
+                result.append(_open_resource(
+                    session.key, "coverages", row["resource_id"], row["payload"]
+                ))
+                _audit(connection, session.owner_id, session.key, "FHIR_READ", {
+                    "resource_type": "Coverage",
+                    "resource_id": row["resource_id"],
+                })
+            return result
+
+    @app.get(
+        "/api/v1/coverages/{coverage_id}",
+        response_model=FhirCoverage,
+        response_model_exclude_none=True,
+        tags=["Coverage"],
+    )
+    def get_coverage(coverage_id: str, session: SessionDependency) -> dict[str, Any]:
+        with transaction(db_path) as connection:
+            _authorize(connection, session, "Coverage", "read")
+            row = connection.execute(
+                "SELECT payload FROM coverages WHERE owner_id = ? AND resource_id = ?",
+                (session.owner_id, coverage_id),
+            ).fetchone()
+            if row is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "coverage_not_found")
+            resource = _open_resource(session.key, "coverages", coverage_id, row["payload"])
+            _audit(connection, session.owner_id, session.key, "FHIR_READ", {
+                "resource_type": "Coverage",
+                "resource_id": coverage_id,
+            })
+            return resource
+
+    @app.put(
+        "/api/v1/coverages/{coverage_id}",
+        response_model=FhirCoverage,
+        response_model_exclude_none=True,
+        tags=["Coverage"],
+    )
+    def update_coverage(
+        coverage_id: str, request: CoverageCreate, session: SessionDependency
+    ) -> dict[str, Any]:
+        resource = request.resource.model_dump(exclude_none=True, by_alias=True)
+        if resource.get("id") not in {None, coverage_id}:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "coverage_id_mismatch")
+        patient_id = _validate_coverage(resource, coverage_id)
+        with transaction(db_path) as connection:
+            _authorize(connection, session, "Coverage", "write")
+            exists = connection.execute(
+                "SELECT 1 FROM coverages WHERE owner_id = ? AND resource_id = ?",
+                (session.owner_id, coverage_id),
+            ).fetchone()
+            if exists is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "coverage_not_found")
+            patient = connection.execute(
+                "SELECT 1 FROM patients WHERE owner_id = ? AND resource_id = ?",
+                (session.owner_id, patient_id),
+            ).fetchone()
+            if patient is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "patient_not_found")
+            connection.execute(
+                "UPDATE coverages SET patient_id = ?, payload = ? "
+                "WHERE owner_id = ? AND resource_id = ?",
+                (
+                    patient_id,
+                    _seal_resource(session.key, "coverages", coverage_id, resource),
+                    session.owner_id,
+                    coverage_id,
+                ),
+            )
+            _audit(connection, session.owner_id, session.key, "FHIR_UPDATED", {
+                "resource_type": "Coverage",
+                "resource_id": coverage_id,
+            })
+            _outbox(connection, session.owner_id, session.key, "fhir.updated.v1", coverage_id)
+        return resource
+
+    @app.delete(
+        "/api/v1/coverages/{coverage_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        tags=["Coverage"],
+    )
+    def delete_coverage(coverage_id: str, session: SessionDependency) -> Response:
+        with transaction(db_path) as connection:
+            _authorize(connection, session, "Coverage", "write")
+            row = connection.execute(
+                "SELECT payload FROM coverages WHERE owner_id = ? AND resource_id = ?",
+                (session.owner_id, coverage_id),
+            ).fetchone()
+            if row is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "coverage_not_found")
+            resource = _open_resource(session.key, "coverages", coverage_id, row["payload"])
+            if resource["status"] != "cancelled":
+                resource["status"] = "cancelled"
+                connection.execute(
+                    "UPDATE coverages SET payload = ? WHERE owner_id = ? AND resource_id = ?",
+                    (
+                        _seal_resource(session.key, "coverages", coverage_id, resource),
+                        session.owner_id,
+                        coverage_id,
+                    ),
+                )
+                _audit(connection, session.owner_id, session.key, "FHIR_DELETED", {
+                    "resource_type": "Coverage",
+                    "resource_id": coverage_id,
+                })
+                _outbox(connection, session.owner_id, session.key, "fhir.deleted.v1", coverage_id)
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.post(
         "/api/v1/patients/{patient_id}/documents",
@@ -966,6 +1514,44 @@ def create_app(
                 for row in rows
             ]
 
+    @app.delete(
+        "/api/v1/documents/{document_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        tags=["DocumentReference"],
+    )
+    def delete_document(document_id: str, session: SessionDependency) -> Response:
+        with transaction(db_path) as connection:
+            _authorize(connection, session, "DocumentReference", "write")
+            row = connection.execute(
+                "SELECT payload FROM document_references "
+                "WHERE owner_id = ? AND resource_id = ?",
+                (session.owner_id, document_id),
+            ).fetchone()
+            if row is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "document_not_found")
+            resource = _open_resource(
+                session.key, "document_references", document_id, row["payload"]
+            )
+            if resource["status"] != "entered-in-error":
+                resource["status"] = "entered-in-error"
+                connection.execute(
+                    "UPDATE document_references SET payload = ? "
+                    "WHERE owner_id = ? AND resource_id = ?",
+                    (
+                        _seal_resource(
+                            session.key, "document_references", document_id, resource
+                        ),
+                        session.owner_id,
+                        document_id,
+                    ),
+                )
+                _audit(connection, session.owner_id, session.key, "FHIR_DELETED", {
+                    "resource_type": "DocumentReference",
+                    "resource_id": document_id,
+                })
+                _outbox(connection, session.owner_id, session.key, "fhir.deleted.v1", document_id)
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
     @app.post(
         "/api/v1/patients/{patient_id}/medication-statements",
         status_code=status.HTTP_201_CREATED,
@@ -1025,6 +1611,46 @@ def create_app(
             _open_resource(session.key, "medication_statements", row["resource_id"], row["payload"])
                 for row in rows
             ]
+
+    @app.get("/api/v1/export/fhir", tags=["Export"])
+    def export_fhir(session: SessionDependency) -> dict[str, Any]:
+        resource_tables = (
+            ("Patient", "patients"),
+            ("Coverage", "coverages"),
+            ("DocumentReference", "document_references"),
+            ("MedicationStatement", "medication_statements"),
+        )
+        entries = []
+        with transaction(db_path) as connection:
+            for resource_type, _ in resource_tables:
+                _authorize(connection, session, resource_type, "read")
+            for resource_type, table in resource_tables:
+                rows = connection.execute(
+                    f"SELECT resource_id, payload FROM {table} "
+                    "WHERE owner_id = ? ORDER BY created_at",
+                    (session.owner_id,),
+                ).fetchall()
+                for row in rows:
+                    resource = _open_resource(
+                        session.key, table, row["resource_id"], row["payload"]
+                    )
+                    entries.append({
+                        "fullUrl": f"urn:uuid:{row['resource_id']}",
+                        "resource": resource,
+                    })
+                    _audit(connection, session.owner_id, session.key, "FHIR_READ", {
+                        "resource_type": resource_type,
+                        "resource_id": row["resource_id"],
+                    })
+            _audit(connection, session.owner_id, session.key, "FHIR_EXPORT", {
+                "resource_types": [resource_type for resource_type, _ in resource_tables],
+                "resource_count": len(entries),
+            })
+        return {
+            "resourceType": "Bundle",
+            "type": "collection",
+            "entry": entries,
+        }
 
     @app.get(
         "/api/v1/patients/{patient_id}/timeline",
@@ -1344,6 +1970,42 @@ def create_app(
     def openapi_json() -> dict[str, Any]:
         return app.openapi()
 
+    def custom_openapi() -> dict[str, Any]:
+        if app.openapi_schema:
+            return app.openapi_schema
+        schema = get_openapi(
+            title=app.title,
+            version=app.version,
+            description=app.description,
+            routes=app.routes,
+        )
+        schema["components"]["schemas"]["ApiError"] = {
+            "type": "object",
+            "required": ["detail", "message_key", "correlation_id"],
+            "properties": {
+                "detail": {"type": "string"},
+                "message_key": {"type": "string"},
+                "correlation_id": {"type": "string"},
+            },
+        }
+        error_response = {
+            "description": "Validation Error",
+            "content": {
+                "application/json": {
+                    "schema": {"$ref": "#/components/schemas/ApiError"}
+                }
+            },
+        }
+        for path_item in schema["paths"].values():
+            for operation in path_item.values():
+                responses = operation.get("responses", {})
+                if "422" in responses:
+                    responses.pop("422")
+                    responses["400"] = error_response
+        app.openapi_schema = schema
+        return schema
+
+    app.openapi = custom_openapi
     return app
 
 

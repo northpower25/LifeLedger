@@ -25,7 +25,8 @@ Authoritative Quellen:
 - Attachment mit `contentType`
 - sichere Referenz auf Patient
 - MIME und Dateigröße
-- SHA-1 in `Attachment.hash`, sofern Datei-Hash als FHIR-Hash genutzt wird
+- SHA-1 in `Attachment.hash`, sofern Datei-Hash als FHIR-Hash genutzt wird;
+  Sprint 02 akzeptiert ausdrücklich SHA-256 als profilspezifische Abweichung
 - interne SHA-256-Integritätsmetadaten für Backup/Restore
 - Originaldateiname und dokumenttypisches Coding als profiliertes Zusatzfeld
 - Provenienz: Quelle, Connector, Importzeitpunkt, Original-ID und Methode
@@ -45,4 +46,6 @@ Authoritative Quellen:
 
 Inline-Dateien gelten als Zielablage für den aktuellen Slice, nicht als
 langfristige Speicherarchitektur. Keine Datei darf ohne Provenienz, synthetische
-Kennzeichnung im Slice oder Consent/Capability persistiert werden.
+kennzeichnung im Slice oder Consent/Capability persistiert werden. Für die
+Sprint-02-Ausnahme und den eingeschränkten Konformitätsanspruch siehe
+[`validator_configuration.md`](../../fhir/validators/validator_configuration.md).

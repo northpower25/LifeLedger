@@ -13,6 +13,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{Manager, RunEvent, State};
 
+mod api_request_validation;
+use api_request_validation::validate_api_request;
+
 struct ApiState {
     base_url: String,
     ipc_secret: String,
@@ -163,18 +166,9 @@ fn start_api(app: &tauri::App) -> Result<ApiState, Box<dyn std::error::Error>> {
 
 #[tauri::command]
 fn api_request(request: ApiRequest, state: State<'_, ApiState>) -> Result<ApiReply, String> {
-    if !request.path.starts_with("/api/v1/")
-        || request.path.starts_with("//")
-        || request.path.contains("..")
-        || request.path.contains('?')
-    {
-        return Err("api_path_not_allowed".into());
-    }
+    validate_api_request(&request.method, &request.path)?;
     let method = reqwest::Method::from_bytes(request.method.as_bytes())
         .map_err(|_| "api_method_not_allowed")?;
-    if method != reqwest::Method::GET && method != reqwest::Method::POST {
-        return Err("api_method_not_allowed".into());
-    }
     let mut call = state
         .client
         .request(method, format!("{}{}", state.base_url, request.path))

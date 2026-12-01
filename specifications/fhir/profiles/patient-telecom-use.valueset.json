@@ -1,0 +1,19 @@
+{
+  "resourceType": "ValueSet",
+  "id": "patient-telecom-use",
+  "url": "urn:lifeledger:fhir:ValueSet:patient-telecom-use",
+  "version": "1.0.0",
+  "name": "LifeLedgerPatientTelecomUse",
+  "status": "active",
+  "date": "2026-12-01",
+  "compose": {
+    "include": [{
+      "system": "http://hl7.org/fhir/contact-point-use",
+      "concept": [
+        { "code": "home" },
+        { "code": "work" },
+        { "code": "mobile" }
+      ]
+    }]
+  }
+}

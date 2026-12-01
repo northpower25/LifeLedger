@@ -15,15 +15,18 @@ afterEach(() => {
 test("a new patient can immediately receive a document and medication even while the initial list is pending", async () => {
   let resolvePatients!: (value: unknown) => void;
   const pendingPatients = new Promise((resolve) => { resolvePatients = resolve; });
-  const patient = { resourceType: "Patient", id: "new", name: [{ text: "Testperson" }] };
-  const existing = { resourceType: "Patient", id: "old", name: [{ text: "Vorhanden" }] };
-  const records = [{ occurred_at: "2026-01-01T00:00:00Z", resource_type: "Patient", resource: patient }];
+  const patient = { id: "new", active: true, current_name: "Testperson", previous_names: [], birth_date: "1985-03-10", gender: "unknown", telecom: [], addresses: [] };
+  const existing = { id: "old", active: true, current_name: "Vorhanden", previous_names: [], birth_date: "1985-03-10", gender: "unknown", telecom: [], addresses: [] };
+  const patientResource = { resourceType: "Patient", id: "new", name: [{ text: "Testperson" }] };
+  const records = [{ occurred_at: "2026-01-01T00:00:00Z", resource_type: "Patient", resource: patientResource }];
   mocks.api.mockImplementation(async (path: string, options: RequestInit = {}) => {
     if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
     if (path === "/owner/unlock") return { access_token: "synthetic-token" };
     if (path === "/backup/history") return [];
     if (path === "/patients" && options.method === "POST") return patient;
     if (path === "/patients") return pendingPatients;
+    if (path === "/coverages?beneficiary_id=new") return [];
+    if (path === "/coverages?beneficiary_id=old") return [];
     if (path === "/patients/new/timeline") return [...records];
     if (path === "/patients/new/documents") {
       const body = JSON.parse(String(options.body));
@@ -96,16 +99,18 @@ test("a new patient can immediately receive a document and medication even while
 test("a delayed timeline response cannot replace the newly selected patient's records", async () => {
   let resolveFirst!: (value: unknown) => void;
   const firstTimeline = new Promise((resolve) => { resolveFirst = resolve; });
-  const first = { resourceType: "Patient", id: "first", name: [{ text: "Alpha" }] };
-  const second = { resourceType: "Patient", id: "second", name: [{ text: "Beta" }] };
+  const first = { id: "first", active: true, current_name: "Alpha", previous_names: [], birth_date: "1985-03-10", gender: "unknown", telecom: [], addresses: [] };
+  const second = { id: "second", active: true, current_name: "Beta", previous_names: [], birth_date: "1985-03-10", gender: "unknown", telecom: [], addresses: [] };
+  const secondResource = { resourceType: "Patient", id: "second", name: [{ text: "Beta" }] };
   mocks.api.mockImplementation(async (path: string) => {
     if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
     if (path === "/owner/unlock") return { access_token: "synthetic-token" };
     if (path === "/backup/history") return [];
     if (path === "/patients") return [first, second];
+    if (path.startsWith("/coverages?beneficiary_id=")) return [];
     if (path === "/patients/first/timeline") return firstTimeline;
     if (path === "/patients/second/timeline") return [
-      { occurred_at: "2026-01-01T00:00:00Z", resource_type: "Patient", resource: second },
+      { occurred_at: "2026-01-01T00:00:00Z", resource_type: "Patient", resource: secondResource },
     ];
     throw new Error(`Unexpected request: ${path}`);
   });
@@ -115,8 +120,8 @@ test("a delayed timeline response cannot replace the newly selected patient's re
   fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
   await waitFor(() => expect(mocks.api).toHaveBeenCalledWith("/patients/first/timeline", {}, "synthetic-token"));
   fireEvent.change(screen.getByRole("combobox", { name: "Patient" }), { target: { value: "second" } });
-  await waitFor(() => expect(screen.getByRole("list").textContent).toContain("Beta"));
-  await act(async () => resolveFirst([{ occurred_at: "2026-01-01T00:00:00Z", resource_type: "Patient", resource: first }]));
-  expect(screen.getByRole("list").textContent).toContain("Beta");
-  expect(screen.getByRole("list").textContent).not.toContain("Alpha");
+  await waitFor(() => expect(document.querySelector(".timeline")?.textContent).toContain("Beta"));
+  await act(async () => resolveFirst([{ occurred_at: "2026-01-01T00:00:00Z", resource_type: "Patient", resource: { resourceType: "Patient", id: "first", name: [{ text: "Alpha" }] } }]));
+  expect(document.querySelector(".timeline")?.textContent).toContain("Beta");
+  expect(document.querySelector(".timeline")?.textContent).not.toContain("Alpha");
 });

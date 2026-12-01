@@ -33,7 +33,7 @@ Nachweis fehlt, `FAIL` = bekannte Abweichung.
 | `content.attachment` | 1..1 je content | Pflicht | Pflicht | PASS |
 | `contentType` | 0..1 code | MIME-Binding | Unterstützte MIME-Typen | PASS |
 | `Attachment.data` | 0..1 base64Binary | Intern zulässig | Pflicht | PARTIAL |
-| `Attachment.hash` | SHA-1 base64Binary laut R4 | Pflicht für FHIR-Hash | SHA-256 intern zusätzlich | FAIL |
+| `Attachment.hash` | SHA-1 base64Binary laut R4 | Sprint 02 verlangt SHA-256 unverändert | SHA-256 | FAIL (akzeptierte Sprint-02-Abweichung) |
 | `Attachment.size` | 0..1 unsignedInt | Pflichtgröße | Pflicht | PASS |
 | `Attachment.title` | 0..1 string | Pflicht nach Profil | Pflicht | PASS |
 | Original-ID/Provenienz | außerhalb der FHIR-Basis | Pflicht | separater Eintrag | PARTIAL |
@@ -58,5 +58,13 @@ Nachweis fehlt, `FAIL` = bekannte Abweichung.
 
 - Kein vollständiger `PASS` für HL7 Validator-Konformität.
 - Es gibt echte bekannte FHIR-Abweichungen: UUID bleibt ein Projekt-ID-Thema,
-  Patient-Mapping ist unvollständig, und Attachment.hash muss migrieren.
+  Patient-Mapping ist im ersten Slice unvollständig. Sprint 02 ergänzt DTO-
+  Mapping; `Attachment.hash` bleibt auf ausdrückliche Entscheidung SHA-256 und
+  wird weder migriert noch umgerechnet.
 - RFC-0015 und die fehlenden Profile verhindern eine echte FHIR-Gate-Aussage.
+
+**Sprint-02-Entscheidung:** Die SHA-256-Werte bleiben für Alt- und Neudokumente
+unverändert und werden so exportiert. Dies weicht von FHIR R4 ab. Das ist eine
+bewusste MVP-Ausnahme, kein PASS und kein Nachweis vollständiger FHIR-
+Konformität. Die zugehörigen Validator-Tests müssen die Ausnahme kenntlich
+machen.

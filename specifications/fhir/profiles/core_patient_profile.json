@@ -1,0 +1,76 @@
+{
+  "resourceType": "StructureDefinition",
+  "id": "core-patient",
+  "url": "urn:lifeledger:fhir:StructureDefinition:core-patient",
+  "version": "1.0.0",
+  "name": "LifeLedgerCorePatient",
+  "title": "LifeLedger Core Patient Profile",
+  "status": "active",
+  "date": "2026-12-01",
+  "publisher": "LifeLedger",
+  "description": "Sprint 02 Patient constraints. Additional runtime rules are enforced by the API.",
+  "fhirVersion": "4.0.1",
+  "kind": "resource",
+  "abstract": false,
+  "type": "Patient",
+  "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Patient",
+  "derivation": "constraint",
+  "differential": {
+    "element": [
+      {
+        "id": "Patient",
+        "path": "Patient",
+        "constraint": [
+          {
+            "key": "birthDate-not-future",
+            "severity": "error",
+            "human": "Birth date must not be in the future.",
+            "expression": "birthDate.empty() or birthDate <= today()"
+          },
+          {
+            "key": "phone-mvp-format",
+            "severity": "error",
+            "human": "Phone values must use the Sprint 02 MVP format.",
+            "expression": "telecom.where(system = 'phone').all(value.matches('^\\\\+?[0-9 ()\\\\-]{3,30}$'))"
+          }
+        ]
+      },
+      { "id": "Patient.id", "path": "Patient.id", "min": 1 },
+      { "id": "Patient.name", "path": "Patient.name", "min": 1 },
+      {
+        "id": "Patient.name.use",
+        "path": "Patient.name.use",
+        "binding": {
+          "strength": "required",
+          "valueSet": "http://hl7.org/fhir/ValueSet/name-use"
+        }
+      },
+      {
+        "id": "Patient.gender",
+        "path": "Patient.gender",
+        "min": 1,
+        "binding": {
+          "strength": "required",
+          "valueSet": "http://hl7.org/fhir/ValueSet/administrative-gender"
+        }
+      },
+      { "id": "Patient.birthDate", "path": "Patient.birthDate", "min": 1 },
+      {
+        "id": "Patient.telecom.system",
+        "path": "Patient.telecom.system",
+        "binding": {
+          "strength": "required",
+          "valueSet": "urn:lifeledger:fhir:ValueSet:patient-telecom-system"
+        }
+      },
+      {
+        "id": "Patient.telecom.use",
+        "path": "Patient.telecom.use",
+        "binding": {
+          "strength": "required",
+          "valueSet": "urn:lifeledger:fhir:ValueSet:patient-telecom-use"
+        }
+      }
+    ]
+  }
+}

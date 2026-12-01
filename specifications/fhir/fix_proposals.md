@@ -57,7 +57,11 @@ Keine `_`-Varianten. Bestehende contract-Dokumente werden in die Migration
 
 ## 4. Attachment.hash
 
-**Vorschlag:**
+**Historischer Vorschlag; für Sprint 02 durch die Projekteigentümer-
+Entscheidung ersetzt.** Die aktuelle Entscheidung und Abweichung ist in der
+[Validator-Konfiguration](validators/validator_configuration.md) dokumentiert.
+
+**Früherer Vorschlag:**
 
 - `Attachment.hash` enthält den R4-konformen SHA-1-Hash des unkodierten
   Dateiinhalts, base64Binary repräsentiert.

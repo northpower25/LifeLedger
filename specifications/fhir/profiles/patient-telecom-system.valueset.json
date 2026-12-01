@@ -1,0 +1,18 @@
+{
+  "resourceType": "ValueSet",
+  "id": "patient-telecom-system",
+  "url": "urn:lifeledger:fhir:ValueSet:patient-telecom-system",
+  "version": "1.0.0",
+  "name": "LifeLedgerPatientTelecomSystem",
+  "status": "active",
+  "date": "2026-12-01",
+  "compose": {
+    "include": [{
+      "system": "http://hl7.org/fhir/contact-point-system",
+      "concept": [
+        { "code": "phone" },
+        { "code": "email" }
+      ]
+    }]
+  }
+}

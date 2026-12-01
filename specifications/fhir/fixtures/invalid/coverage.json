@@ -1,0 +1,17 @@
+{
+  "resourceType": "Coverage",
+  "id": "coverage-s02-invalid",
+  "meta": {
+    "profile": ["urn:lifeledger:fhir:StructureDefinition:core-coverage|1.0.0"]
+  },
+  "status": "unknown",
+  "identifier": [],
+  "beneficiary": { "reference": "Patient/missing" },
+  "payor": [],
+  "extension": [
+    {
+      "url": "urn:lifeledger:fhir:StructureDefinition:coverage-country",
+      "valueString": "ZZ"
+    }
+  ]
+}

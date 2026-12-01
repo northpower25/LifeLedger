@@ -1,0 +1,15 @@
+{
+  "resourceType": "Patient",
+  "id": "patient-s02-invalid",
+  "meta": {
+    "profile": ["urn:lifeledger:fhir:StructureDefinition:core-patient|1.0.0"]
+  },
+  "active": true,
+  "name": [{ "use": "official", "text": "Synthetic Invalid" }],
+  "gender": "nonbinary",
+  "birthDate": "2999-02-31",
+  "telecom": [{ "system": "phone", "value": "invalid-phone" }],
+  "extension": [
+    { "url": "urn:lifeledger:synthetic-data", "valueBoolean": true }
+  ]
+}

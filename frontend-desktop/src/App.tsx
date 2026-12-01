@@ -14,6 +14,20 @@ type TimelineEntry = {
   resource_type: string;
   resource: FhirResource;
 };
+type PatientDto = FhirResource & {
+  active: boolean;
+  current_name: string;
+  previous_names: string[];
+  birth_date: string;
+  gender: string;
+  telecom: Array<{ system: string; value: string; use?: string }>;
+  addresses: Array<Record<string, unknown>>;
+};
+type CoverageResource = FhirResource & {
+  status: string;
+  beneficiary: { reference: string };
+  payor: Array<{ display: string }>;
+};
 
 function base64(bytes: Uint8Array): string {
   let binary = "";
@@ -88,12 +102,23 @@ export default function App() {
   const [totpUri, setTotpUri] = useState("");
   const [token, setToken] = useState("");
   const [patientName, setPatientName] = useState("");
+  const [patientPreviousNames, setPatientPreviousNames] = useState("");
+  const [patientBirthDate, setPatientBirthDate] = useState("1985-03-10");
+  const [patientGender, setPatientGender] = useState("unknown");
+  const [patientPhone, setPatientPhone] = useState("");
+  const [patientEmail, setPatientEmail] = useState("");
+  const [patientCity, setPatientCity] = useState("");
+  const [patientCountry, setPatientCountry] = useState("");
+  const [coveragePayor, setCoveragePayor] = useState("");
+  const [insuranceNumber, setInsuranceNumber] = useState("");
+  const [coverageCountry, setCoverageCountry] = useState("DE");
   const [medicationName, setMedicationName] = useState("");
   const [documentTitle, setDocumentTitle] = useState("");
   const [documentFile, setDocumentFile] = useState<File>();
   const [backupPassword, setBackupPassword] = useState("");
   const [restorePassword, setRestorePassword] = useState("");
-  const [patients, setPatients] = useState<FhirResource[]>([]);
+  const [patients, setPatients] = useState<PatientDto[]>([]);
+  const [coverages, setCoverages] = useState<CoverageResource[]>([]);
   const [selectedPatient, setSelectedPatient] = useState("");
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
   const [selectedDocument, setSelectedDocument] = useState<DocumentAttachment>();
@@ -156,7 +181,7 @@ export default function App() {
 
   async function refreshPatients(session = token) {
     const version = ++patientVersion.current;
-    const records = await api<FhirResource[]>("/patients", {}, session);
+    const records = await api<PatientDto[]>("/patients", {}, session);
     if (version !== patientVersion.current) return;
     setPatients((current) => [
       ...records,
@@ -224,14 +249,113 @@ export default function App() {
 
   async function addPatient(event: FormEvent) {
     await submit(event, async () => {
-      const patient = await api<FhirResource>("/patients", {
+      const telecom = [
+        ...(patientPhone ? [{ system: "phone", value: patientPhone, use: "home" }] : []),
+        ...(patientEmail ? [{ system: "email", value: patientEmail, use: "home" }] : []),
+      ];
+      const addresses = patientCity || patientCountry
+        ? [{ ...(patientCity ? { city: patientCity } : {}), ...(patientCountry ? { country: patientCountry } : {}) }]
+        : [];
+      const patient = await api<PatientDto>("/patients", {
         method: "POST",
-        body: JSON.stringify({ name: patientName, synthetic: true }),
+        body: JSON.stringify({
+          current_name: patientName,
+          previous_names: patientPreviousNames.split(",").map((name) => name.trim()).filter(Boolean),
+          birth_date: patientBirthDate,
+          gender: patientGender,
+          telecom,
+          addresses,
+          synthetic: true,
+        }),
       }, token);
       setPatientName("");
+      setPatientPreviousNames("");
+      setPatientPhone("");
+      setPatientEmail("");
+      setPatientCity("");
+      setPatientCountry("");
       setPatients((current) => [...current.filter((record) => record.id !== patient.id), patient]);
       selectPatient(patient.id);
     });
+  }
+
+  async function refreshCoverages(patientId = selectedPatient) {
+    if (!patientId) {
+      setCoverages([]);
+      return;
+    }
+    const records = await api<CoverageResource[]>(
+      `/coverages?beneficiary_id=${encodeURIComponent(patientId)}`,
+      {},
+      token,
+    );
+    setCoverages(records);
+  }
+
+  async function addCoverage(event: FormEvent) {
+    await submit(event, async () => {
+      await api<CoverageResource>("/coverages", {
+        method: "POST",
+        body: JSON.stringify({
+          synthetic: true,
+          resource: {
+            resourceType: "Coverage",
+            status: "active",
+            identifier: [{
+              system: "urn:lifeledger:coverage:insurance-number",
+              value: insuranceNumber,
+            }],
+            beneficiary: { reference: `Patient/${selectedPatient}` },
+            payor: [{ display: coveragePayor }],
+            extension: [{
+              url: "urn:lifeledger:fhir:StructureDefinition:coverage-country",
+              valueString: coverageCountry,
+            }],
+          },
+        }),
+      }, token);
+      setCoveragePayor("");
+      setInsuranceNumber("");
+      await refreshCoverages();
+    });
+  }
+
+  async function deleteCoverage(coverageId: string) {
+    setError("");
+    try {
+      await api(`/coverages/${coverageId}`, { method: "DELETE" }, token);
+      await refreshCoverages();
+    } catch {
+      setError(text("error"));
+    }
+  }
+
+  async function exportFhir() {
+    setError("");
+    try {
+      const bundle = await api<{
+        resourceType: "Bundle";
+        type: "collection";
+        entry: unknown[];
+      }>("/export/fhir", {}, token);
+      const contents = `${JSON.stringify(bundle, null, 2)}\n`;
+      if (isTauri()) {
+        const path = await save({
+          defaultPath: "lifeledger-fhir-bundle.json",
+          filters: [{ name: "FHIR JSON", extensions: ["json"] }],
+        });
+        if (path) await writeTextFile(path, contents);
+      } else {
+        const url = URL.createObjectURL(new Blob([contents], { type: "application/fhir+json" }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "lifeledger-fhir-bundle.json";
+        link.click();
+        URL.revokeObjectURL(url);
+      }
+    } catch {
+      setError(text("error"));
+    }
   }
 
   async function refreshTimeline(patientId = selectedPatient) {
@@ -484,6 +608,9 @@ export default function App() {
   useEffect(() => {
     if (token && selectedPatient) {
       refreshTimeline().catch(() => setError(text("error")));
+      refreshCoverages().catch(() => setError(text("error")));
+    } else {
+      setCoverages([]);
     }
   }, [token, selectedPatient]);
 
@@ -567,16 +694,30 @@ export default function App() {
         <>
           <section className="card">
             <h2>{text("patient")}</h2>
+            <button type="button" className="secondary" onClick={exportFhir}>{text("exportFhir")}</button>
             <form className="inline-form" onSubmit={addPatient}>
               <label>{text("patientName")}<input required value={patientName} onChange={(event) => setPatientName(event.target.value)} /></label>
+              <label>{text("birthDate")}<input required type="date" value={patientBirthDate} onChange={(event) => setPatientBirthDate(event.target.value)} /></label>
+              <label>{text("gender")}<select value={patientGender} onChange={(event) => setPatientGender(event.target.value)}>
+                <option value="male">male</option><option value="female">female</option><option value="other">other</option><option value="unknown">unknown</option>
+              </select></label>
               <button>{text("addPatient")}</button>
             </form>
+            <div className="inline-form">
+              <label>{text("previousNames")}<input value={patientPreviousNames} onChange={(event) => setPatientPreviousNames(event.target.value)} /></label>
+              <label>{text("phone")}<input value={patientPhone} onChange={(event) => setPatientPhone(event.target.value)} /></label>
+              <label>{text("email")}<input type="email" value={patientEmail} onChange={(event) => setPatientEmail(event.target.value)} /></label>
+            </div>
+            <div className="inline-form">
+              <label>{text("city")}<input value={patientCity} onChange={(event) => setPatientCity(event.target.value)} /></label>
+              <label>{text("country")}<input maxLength={2} value={patientCountry} onChange={(event) => setPatientCountry(event.target.value.toUpperCase())} /></label>
+            </div>
             <label>{text("patient")}
               <select value={selectedPatient} onChange={(event) => selectPatient(event.target.value)}>
                 <option value="" />
                 {patients.map((patient) => (
                   <option key={patient.id} value={patient.id}>
-                    {String((patient.name as Array<{ text?: string }> | undefined)?.[0]?.text ?? patient.id)}
+                    {patient.current_name || patient.id}
                   </option>
                 ))}
               </select>
@@ -584,6 +725,7 @@ export default function App() {
           </section>
 
           {selectedPatient && (
+            <>
             <div className="columns">
               <section className="card">
                 <h2>{text("document")}</h2>
@@ -602,6 +744,24 @@ export default function App() {
                 </form>
               </section>
             </div>
+            <section className="card">
+              <h2>{text("coverage")}</h2>
+              <form className="inline-form" onSubmit={addCoverage}>
+                <label>{text("payor")}<input required value={coveragePayor} onChange={(event) => setCoveragePayor(event.target.value)} /></label>
+                <label>{text("insuranceNumber")}<input required value={insuranceNumber} onChange={(event) => setInsuranceNumber(event.target.value)} /></label>
+                <label>{text("country")}<input required minLength={2} maxLength={2} value={coverageCountry} onChange={(event) => setCoverageCountry(event.target.value.toUpperCase())} /></label>
+                <button>{text("addCoverage")}</button>
+              </form>
+              <ul>
+                {coverages.map((coverage) => (
+                  <li key={coverage.id}>
+                    {coverage.payor[0]?.display} — {coverage.status}
+                    {coverage.status !== "cancelled" && <button type="button" className="secondary" onClick={() => deleteCoverage(coverage.id)}>{text("cancelCoverage")}</button>}
+                  </li>
+                ))}
+              </ul>
+            </section>
+            </>
           )}
 
           <section className="card">

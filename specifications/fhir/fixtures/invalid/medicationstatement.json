@@ -1,0 +1,12 @@
+{
+  "resourceType": "MedicationStatement",
+  "id": "medication-s02-invalid",
+  "status": "invalid",
+  "medicationCodeableConcept": { "text": "" },
+  "subject": { "reference": "Patient/missing" },
+  "effectiveDateTime": "not-a-date",
+  "dateAsserted": "not-a-date",
+  "extension": [
+    { "url": "urn:lifeledger:synthetic-data", "valueBoolean": true }
+  ]
+}

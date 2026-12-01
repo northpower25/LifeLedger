@@ -27,7 +27,7 @@ where = ["."]
 include = ["lifeledger*"]
 
 [tool.setuptools.package-data]
-lifeledger = ["schema.sql"]
+lifeledger = ["schema.sql", "migrations/*.sql"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

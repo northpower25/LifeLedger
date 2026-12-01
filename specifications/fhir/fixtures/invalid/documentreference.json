@@ -1,0 +1,21 @@
+{
+  "resourceType": "DocumentReference",
+  "id": "document-s02-invalid",
+  "status": "current",
+  "subject": { "reference": "Patient/missing" },
+  "date": "not-a-date",
+  "content": [
+    {
+      "attachment": {
+        "contentType": "text/plain",
+        "title": "Invalid fixture",
+        "size": 3,
+        "hash": "not-a-hash",
+        "data": "eA=="
+      }
+    }
+  ],
+  "extension": [
+    { "url": "urn:lifeledger:synthetic-data", "valueBoolean": true }
+  ]
+}

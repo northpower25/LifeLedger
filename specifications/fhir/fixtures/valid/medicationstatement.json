@@ -1,0 +1,12 @@
+{
+  "resourceType": "MedicationStatement",
+  "id": "medication-s02-valid",
+  "status": "active",
+  "medicationCodeableConcept": { "text": "Synthetic medication" },
+  "subject": { "reference": "Patient/patient-s02-valid" },
+  "effectiveDateTime": "2026-01-01T00:00:00Z",
+  "dateAsserted": "2026-01-01T00:00:00Z",
+  "extension": [
+    { "url": "urn:lifeledger:synthetic-data", "valueBoolean": true }
+  ]
+}

@@ -1,0 +1,1648 @@
+openapi: 3.1.0
+info:
+  title: LifeLedger Offline Slice API
+  description: Local-only API for synthetic Patient, Coverage, DocumentReference and
+    MedicationStatement data.
+  version: 1.0.0
+paths:
+  /api/v1/health:
+    get:
+      tags:
+      - System
+      summary: Health
+      operationId: health_api_v1_health_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  anyOf:
+                  - type: string
+                  - type: integer
+                type: object
+                title: Response Health Api V1 Health Get
+  /api/v1/owner/status:
+    get:
+      tags:
+      - Owner
+      summary: Owner Status
+      operationId: owner_status_api_v1_owner_status_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerStatusResponse'
+  /api/v1/owner/setup:
+    post:
+      tags:
+      - Owner
+      summary: Setup Owner
+      operationId: setup_owner_api_v1_owner_setup_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OwnerSetup'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerSetupResponse'
+        '400': &id001
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /api/v1/owner/setup/resume:
+    post:
+      tags:
+      - Owner
+      summary: Resume Owner Setup
+      operationId: resume_owner_setup_api_v1_owner_setup_resume_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetupResume'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Resume Owner Setup Api V1 Owner Setup Resume Post
+        '400': *id001
+  /api/v1/owner/setup/confirm:
+    post:
+      tags:
+      - Owner
+      summary: Confirm Owner
+      operationId: confirm_owner_api_v1_owner_setup_confirm_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TotpConfirmation'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+        '400': *id001
+  /api/v1/owner/unlock:
+    post:
+      tags:
+      - Owner
+      summary: Unlock Owner
+      operationId: unlock_owner_api_v1_owner_unlock_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UnlockRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+        '400': *id001
+  /api/v1/owner/lock:
+    post:
+      tags:
+      - Owner
+      summary: Lock Owner
+      operationId: lock_owner_api_v1_owner_lock_post
+      responses:
+        '204':
+          description: Successful Response
+      security:
+      - HTTPBearer: []
+  /api/v1/patients:
+    get:
+      tags:
+      - Patient
+      summary: List Patients
+      operationId: list_patients_api_v1_patients_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/PatientDto'
+                type: array
+                title: Response List Patients Api V1 Patients Get
+      security:
+      - HTTPBearer: []
+    post:
+      tags:
+      - Patient
+      summary: Create Patient
+      operationId: create_patient_api_v1_patients_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatientCreate'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatientDto'
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/patients/{patient_id}:
+    get:
+      tags:
+      - Patient
+      summary: Get Patient
+      operationId: get_patient_api_v1_patients__patient_id__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: patient_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Patient Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatientDto'
+        '400': *id001
+    put:
+      tags:
+      - Patient
+      summary: Update Patient
+      operationId: update_patient_api_v1_patients__patient_id__put
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: patient_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Patient Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatientReplace'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PatientDto'
+        '400': *id001
+    delete:
+      tags:
+      - Patient
+      summary: Delete Patient
+      operationId: delete_patient_api_v1_patients__patient_id__delete
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: patient_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Patient Id
+      responses:
+        '204':
+          description: Successful Response
+        '400': *id001
+  /api/v1/coverages:
+    post:
+      tags:
+      - Coverage
+      summary: Create Coverage
+      operationId: create_coverage_api_v1_coverages_post
+      security:
+      - HTTPBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CoverageCreate'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FhirCoverage'
+        '400': *id001
+    get:
+      tags:
+      - Coverage
+      summary: List Coverages
+      operationId: list_coverages_api_v1_coverages_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: beneficiary_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Beneficiary Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FhirCoverage'
+                title: Response List Coverages Api V1 Coverages Get
+        '400': *id001
+  /api/v1/coverages/{coverage_id}:
+    get:
+      tags:
+      - Coverage
+      summary: Get Coverage
+      operationId: get_coverage_api_v1_coverages__coverage_id__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: coverage_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Coverage Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FhirCoverage'
+        '400': *id001
+    put:
+      tags:
+      - Coverage
+      summary: Update Coverage
+      operationId: update_coverage_api_v1_coverages__coverage_id__put
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: coverage_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Coverage Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CoverageCreate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FhirCoverage'
+        '400': *id001
+    delete:
+      tags:
+      - Coverage
+      summary: Delete Coverage
+      operationId: delete_coverage_api_v1_coverages__coverage_id__delete
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: coverage_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Coverage Id
+      responses:
+        '204':
+          description: Successful Response
+        '400': *id001
+  /api/v1/patients/{patient_id}/documents:
+    post:
+      tags:
+      - DocumentReference
+      summary: Import Document
+      operationId: import_document_api_v1_patients__patient_id__documents_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: patient_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Patient Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DocumentCreate'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentReferenceResource'
+        '400': *id001
+    get:
+      tags:
+      - DocumentReference
+      summary: List Documents
+      operationId: list_documents_api_v1_patients__patient_id__documents_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: patient_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Patient Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/DocumentReferenceResource'
+                title: Response List Documents Api V1 Patients  Patient Id  Documents
+                  Get
+        '400': *id001
+  /api/v1/documents/{document_id}:
+    delete:
+      tags:
+      - DocumentReference
+      summary: Delete Document
+      operationId: delete_document_api_v1_documents__document_id__delete
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      responses:
+        '204':
+          description: Successful Response
+        '400': *id001
+  /api/v1/patients/{patient_id}/medication-statements:
+    post:
+      tags:
+      - MedicationStatement
+      summary: Create Medication
+      operationId: create_medication_api_v1_patients__patient_id__medication_statements_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: patient_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Patient Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MedicationCreate'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MedicationStatementResource'
+        '400': *id001
+    get:
+      tags:
+      - MedicationStatement
+      summary: List Medications
+      operationId: list_medications_api_v1_patients__patient_id__medication_statements_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: patient_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Patient Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/MedicationStatementResource'
+                title: Response List Medications Api V1 Patients  Patient Id  Medication
+                  Statements Get
+        '400': *id001
+  /api/v1/export/fhir:
+    get:
+      tags:
+      - Export
+      summary: Export Fhir
+      operationId: export_fhir_api_v1_export_fhir_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Export Fhir Api V1 Export Fhir Get
+      security:
+      - HTTPBearer: []
+  /api/v1/patients/{patient_id}/timeline:
+    get:
+      tags:
+      - Timeline
+      summary: Timeline
+      operationId: timeline_api_v1_patients__patient_id__timeline_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: patient_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Patient Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TimelineEntry'
+                title: Response Timeline Api V1 Patients  Patient Id  Timeline Get
+        '400': *id001
+  /api/v1/consent/revoke:
+    post:
+      tags:
+      - Consent
+      summary: Revoke Consent
+      operationId: revoke_consent_api_v1_consent_revoke_post
+      responses:
+        '204':
+          description: Successful Response
+      security:
+      - HTTPBearer: []
+  /api/v1/backup:
+    post:
+      tags:
+      - Backup
+      summary: Create Backup
+      operationId: create_backup_api_v1_backup_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackupCreate'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackupResponse'
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/backup/saved:
+    post:
+      tags:
+      - Backup
+      summary: Record Saved Backup
+      operationId: record_saved_backup_api_v1_backup_saved_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackupSaved'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackupHistoryEntry'
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/backup/history:
+    get:
+      tags:
+      - Backup
+      summary: Backup History
+      operationId: backup_history_api_v1_backup_history_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/BackupHistoryEntry'
+                type: array
+                title: Response Backup History Api V1 Backup History Get
+      security:
+      - HTTPBearer: []
+  /api/v1/backup/restore:
+    post:
+      tags:
+      - Backup
+      summary: Restore Backup
+      operationId: restore_backup_api_v1_backup_restore_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackupRestore'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/backup/recover:
+    post:
+      tags:
+      - Backup
+      summary: Recover Backup
+      description: Recover into an empty local database, then unlock using the backed-up
+        Owner credentials.
+      operationId: recover_backup_api_v1_backup_recover_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackupRestore'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '400': *id001
+  /api/v1/backup/validate:
+    post:
+      tags:
+      - Backup
+      summary: Validate Backup
+      operationId: validate_backup_api_v1_backup_validate_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackupRestore'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/backup/replace:
+    post:
+      tags:
+      - Backup
+      summary: Replace Backup
+      operationId: replace_backup_api_v1_backup_replace_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackupReplace'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '400': *id001
+      security:
+      - HTTPBearer: []
+components:
+  schemas:
+    BackupCreate:
+      properties:
+        passphrase:
+          type: string
+          maxLength: 256
+          minLength: 12
+          title: Passphrase
+      additionalProperties: false
+      type: object
+      required:
+      - passphrase
+      title: BackupCreate
+    BackupHistoryEntry:
+      properties:
+        saved_at:
+          type: string
+          format: date-time
+          title: Saved At
+        path:
+          type: string
+          title: Path
+      type: object
+      required:
+      - saved_at
+      - path
+      title: BackupHistoryEntry
+    BackupReplace:
+      properties:
+        passphrase:
+          type: string
+          maxLength: 256
+          minLength: 12
+          title: Passphrase
+        backup_base64:
+          type: string
+          maxLength: 100000000
+          minLength: 64
+          title: Backup Base64
+        password:
+          type: string
+          maxLength: 256
+          minLength: 12
+          title: Password
+        code:
+          type: string
+          pattern: ^\d{6}$
+          title: Code
+      additionalProperties: false
+      type: object
+      required:
+      - passphrase
+      - backup_base64
+      - password
+      - code
+      title: BackupReplace
+    BackupResponse:
+      properties:
+        backup_base64:
+          type: string
+          title: Backup Base64
+        sha256:
+          type: string
+          title: Sha256
+      type: object
+      required:
+      - backup_base64
+      - sha256
+      title: BackupResponse
+    BackupRestore:
+      properties:
+        passphrase:
+          type: string
+          maxLength: 256
+          minLength: 12
+          title: Passphrase
+        backup_base64:
+          type: string
+          maxLength: 100000000
+          minLength: 64
+          title: Backup Base64
+      additionalProperties: false
+      type: object
+      required:
+      - passphrase
+      - backup_base64
+      title: BackupRestore
+    BackupSaved:
+      properties:
+        path:
+          type: string
+          maxLength: 4096
+          minLength: 1
+          title: Path
+      additionalProperties: false
+      type: object
+      required:
+      - path
+      title: BackupSaved
+    CoverageCreate:
+      properties:
+        resource:
+          $ref: '#/components/schemas/FhirCoverage'
+        synthetic:
+          type: boolean
+          const: true
+          title: Synthetic
+      additionalProperties: false
+      type: object
+      required:
+      - resource
+      - synthetic
+      title: CoverageCreate
+    DocumentAttachment:
+      properties:
+        contentType:
+          type: string
+          enum:
+          - application/pdf
+          - text/plain
+          - image/png
+          title: Contenttype
+        title:
+          type: string
+          title: Title
+        size:
+          type: integer
+          title: Size
+        hash:
+          type: string
+          title: Hash
+        data:
+          type: string
+          title: Data
+      type: object
+      required:
+      - contentType
+      - title
+      - size
+      - hash
+      - data
+      title: DocumentAttachment
+    DocumentContent:
+      properties:
+        attachment:
+          $ref: '#/components/schemas/DocumentAttachment'
+      type: object
+      required:
+      - attachment
+      title: DocumentContent
+    DocumentCreate:
+      properties:
+        patient_id:
+          type: string
+          title: Patient Id
+        title:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Title
+        content_type:
+          type: string
+          enum:
+          - application/pdf
+          - text/plain
+          - image/png
+          title: Content Type
+        content_base64:
+          type: string
+          maxLength: 14000000
+          minLength: 4
+          title: Content Base64
+        synthetic:
+          type: boolean
+          const: true
+          title: Synthetic
+      additionalProperties: false
+      type: object
+      required:
+      - patient_id
+      - title
+      - content_type
+      - content_base64
+      - synthetic
+      title: DocumentCreate
+    DocumentReferenceResource:
+      properties:
+        resourceType:
+          type: string
+          const: DocumentReference
+          title: Resourcetype
+        id:
+          type: string
+          title: Id
+        status:
+          type: string
+          enum:
+          - current
+          - entered-in-error
+          title: Status
+        subject:
+          $ref: '#/components/schemas/FhirReference'
+        date:
+          type: string
+          format: date-time
+          title: Date
+        content:
+          items:
+            $ref: '#/components/schemas/DocumentContent'
+          type: array
+          title: Content
+        extension:
+          items:
+            $ref: '#/components/schemas/FhirExtension'
+          type: array
+          title: Extension
+      type: object
+      required:
+      - resourceType
+      - id
+      - status
+      - subject
+      - date
+      - content
+      - extension
+      title: DocumentReferenceResource
+    FhirCodeableConcept:
+      properties:
+        coding:
+          items:
+            $ref: '#/components/schemas/FhirCoding'
+          type: array
+          title: Coding
+        text:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Text
+      additionalProperties: false
+      type: object
+      title: FhirCodeableConcept
+    FhirCoding:
+      properties:
+        system:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: System
+        code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Code
+        display:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Display
+      additionalProperties: false
+      type: object
+      title: FhirCoding
+    FhirCoverage:
+      properties:
+        resourceType:
+          type: string
+          const: Coverage
+          title: Resourcetype
+        id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Id
+        meta:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Meta
+        status:
+          type: string
+          enum:
+          - active
+          - cancelled
+          - draft
+          - entered-in-error
+          title: Status
+        identifier:
+          items:
+            $ref: '#/components/schemas/FhirIdentifier'
+          type: array
+          title: Identifier
+        beneficiary:
+          $ref: '#/components/schemas/FhirReference'
+        payor:
+          items:
+            $ref: '#/components/schemas/FhirReference'
+          type: array
+          title: Payor
+        relationship:
+          anyOf:
+          - $ref: '#/components/schemas/FhirCodeableConcept'
+          - type: 'null'
+        type:
+          anyOf:
+          - $ref: '#/components/schemas/FhirCodeableConcept'
+          - type: 'null'
+        class:
+          anyOf:
+          - items:
+              additionalProperties: true
+              type: object
+            type: array
+          - type: 'null'
+          title: Class
+        period:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Period
+        extension:
+          items:
+            $ref: '#/components/schemas/FhirExtension'
+          type: array
+          title: Extension
+      additionalProperties: false
+      type: object
+      required:
+      - resourceType
+      - status
+      - identifier
+      - beneficiary
+      - payor
+      title: FhirCoverage
+    FhirExtension:
+      properties:
+        url:
+          type: string
+          title: Url
+        valueBoolean:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Valueboolean
+        valueString:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Valuestring
+      additionalProperties: false
+      type: object
+      required:
+      - url
+      title: FhirExtension
+    FhirHumanName:
+      properties:
+        text:
+          type: string
+          title: Text
+        use:
+          anyOf:
+          - type: string
+            enum:
+            - official
+            - old
+          - type: 'null'
+          title: Use
+      type: object
+      required:
+      - text
+      title: FhirHumanName
+    FhirIdentifier:
+      properties:
+        system:
+          type: string
+          title: System
+        value:
+          type: string
+          title: Value
+      additionalProperties: false
+      type: object
+      required:
+      - system
+      - value
+      title: FhirIdentifier
+    FhirNarrative:
+      properties:
+        status:
+          type: string
+          const: generated
+          title: Status
+        div:
+          type: string
+          title: Div
+      type: object
+      required:
+      - status
+      - div
+      title: FhirNarrative
+    FhirReference:
+      properties:
+        reference:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reference
+        display:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Display
+      type: object
+      title: FhirReference
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    MedicationConcept:
+      properties:
+        text:
+          type: string
+          title: Text
+      type: object
+      required:
+      - text
+      title: MedicationConcept
+    MedicationCreate:
+      properties:
+        patient_id:
+          type: string
+          title: Patient Id
+        medication_text:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Medication Text
+        status:
+          type: string
+          enum:
+          - active
+          - completed
+          - not-taken
+          - on-hold
+          - stopped
+          - unknown
+          title: Status
+          default: active
+        effective_datetime:
+          type: string
+          format: date-time
+          title: Effective Datetime
+        synthetic:
+          type: boolean
+          const: true
+          title: Synthetic
+      additionalProperties: false
+      type: object
+      required:
+      - patient_id
+      - medication_text
+      - effective_datetime
+      - synthetic
+      title: MedicationCreate
+    MedicationStatementResource:
+      properties:
+        resourceType:
+          type: string
+          const: MedicationStatement
+          title: Resourcetype
+        id:
+          type: string
+          title: Id
+        status:
+          type: string
+          enum:
+          - active
+          - completed
+          - not-taken
+          - on-hold
+          - stopped
+          - unknown
+          title: Status
+        medicationCodeableConcept:
+          $ref: '#/components/schemas/MedicationConcept'
+        subject:
+          $ref: '#/components/schemas/FhirReference'
+        effectiveDateTime:
+          type: string
+          format: date-time
+          title: Effectivedatetime
+        dateAsserted:
+          type: string
+          format: date-time
+          title: Dateasserted
+        extension:
+          items:
+            $ref: '#/components/schemas/FhirExtension'
+          type: array
+          title: Extension
+      type: object
+      required:
+      - resourceType
+      - id
+      - status
+      - medicationCodeableConcept
+      - subject
+      - effectiveDateTime
+      - dateAsserted
+      - extension
+      title: MedicationStatementResource
+    OwnerSetup:
+      properties:
+        display_name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Display Name
+        password:
+          type: string
+          maxLength: 256
+          minLength: 12
+          title: Password
+      additionalProperties: false
+      type: object
+      required:
+      - display_name
+      - password
+      title: OwnerSetup
+    OwnerSetupResponse:
+      properties:
+        owner_id:
+          type: string
+          title: Owner Id
+        totp_secret:
+          type: string
+          title: Totp Secret
+        totp_uri:
+          type: string
+          title: Totp Uri
+        status:
+          type: string
+          const: pending_mfa_confirmation
+          title: Status
+      type: object
+      required:
+      - owner_id
+      - totp_secret
+      - totp_uri
+      - status
+      title: OwnerSetupResponse
+    OwnerStatusResponse:
+      properties:
+        owner_exists:
+          type: boolean
+          title: Owner Exists
+        owner_confirmed:
+          type: boolean
+          title: Owner Confirmed
+      type: object
+      required:
+      - owner_exists
+      - owner_confirmed
+      title: OwnerStatusResponse
+    PatientAddress:
+      properties:
+        line:
+          anyOf:
+          - items:
+              type: string
+            type: array
+          - type: 'null'
+          title: Line
+        city:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: City
+        postalCode:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Postalcode
+        country:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Country
+      additionalProperties: false
+      type: object
+      title: PatientAddress
+    PatientContactPoint:
+      properties:
+        system:
+          type: string
+          enum:
+          - phone
+          - email
+          title: System
+        value:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Value
+        use:
+          anyOf:
+          - type: string
+            enum:
+            - home
+            - work
+            - mobile
+          - type: 'null'
+          title: Use
+      additionalProperties: false
+      type: object
+      required:
+      - system
+      - value
+      title: PatientContactPoint
+    PatientCreate:
+      properties:
+        current_name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Current Name
+        previous_names:
+          items:
+            type: string
+            maxLength: 200
+            minLength: 1
+          type: array
+          title: Previous Names
+        birth_date:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}$
+          title: Birth Date
+        gender:
+          type: string
+          enum:
+          - male
+          - female
+          - other
+          - unknown
+          title: Gender
+        telecom:
+          items:
+            $ref: '#/components/schemas/PatientContactPoint'
+          type: array
+          title: Telecom
+        addresses:
+          items:
+            $ref: '#/components/schemas/PatientAddress'
+          type: array
+          title: Addresses
+        synthetic:
+          type: boolean
+          const: true
+          title: Synthetic
+      additionalProperties: false
+      type: object
+      required:
+      - current_name
+      - birth_date
+      - gender
+      - synthetic
+      title: PatientCreate
+    PatientDto:
+      properties:
+        id:
+          type: string
+          title: Id
+        active:
+          type: boolean
+          title: Active
+        current_name:
+          type: string
+          title: Current Name
+        previous_names:
+          items:
+            type: string
+          type: array
+          title: Previous Names
+        birth_date:
+          type: string
+          title: Birth Date
+        gender:
+          type: string
+          enum:
+          - male
+          - female
+          - other
+          - unknown
+          title: Gender
+        telecom:
+          items:
+            $ref: '#/components/schemas/PatientContactPoint'
+          type: array
+          title: Telecom
+        addresses:
+          items:
+            $ref: '#/components/schemas/PatientAddress'
+          type: array
+          title: Addresses
+      type: object
+      required:
+      - id
+      - active
+      - current_name
+      - previous_names
+      - birth_date
+      - gender
+      - telecom
+      - addresses
+      title: PatientDto
+    PatientReplace:
+      properties:
+        current_name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Current Name
+        previous_names:
+          items:
+            type: string
+            maxLength: 200
+            minLength: 1
+          type: array
+          title: Previous Names
+        birth_date:
+          type: string
+          pattern: ^\d{4}-\d{2}-\d{2}$
+          title: Birth Date
+        gender:
+          type: string
+          enum:
+          - male
+          - female
+          - other
+          - unknown
+          title: Gender
+        telecom:
+          items:
+            $ref: '#/components/schemas/PatientContactPoint'
+          type: array
+          title: Telecom
+        addresses:
+          items:
+            $ref: '#/components/schemas/PatientAddress'
+          type: array
+          title: Addresses
+        synthetic:
+          type: boolean
+          const: true
+          title: Synthetic
+        id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Id
+        active:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Active
+      additionalProperties: false
+      type: object
+      required:
+      - current_name
+      - birth_date
+      - gender
+      - synthetic
+      title: PatientReplace
+    PatientResource:
+      properties:
+        resourceType:
+          type: string
+          const: Patient
+          title: Resourcetype
+        id:
+          type: string
+          title: Id
+        active:
+          type: boolean
+          title: Active
+        name:
+          items:
+            $ref: '#/components/schemas/FhirHumanName'
+          type: array
+          title: Name
+        extension:
+          items:
+            $ref: '#/components/schemas/FhirExtension'
+          type: array
+          title: Extension
+        birthDate:
+          type: string
+          format: date
+          title: Birthdate
+        gender:
+          type: string
+          enum:
+          - male
+          - female
+          - other
+          - unknown
+          title: Gender
+        telecom:
+          items:
+            $ref: '#/components/schemas/PatientContactPoint'
+          type: array
+          title: Telecom
+        address:
+          items:
+            $ref: '#/components/schemas/PatientAddress'
+          type: array
+          title: Address
+        text:
+          anyOf:
+          - $ref: '#/components/schemas/FhirNarrative'
+          - type: 'null'
+      type: object
+      required:
+      - resourceType
+      - id
+      - active
+      - name
+      - extension
+      - birthDate
+      - gender
+      title: PatientResource
+    SessionResponse:
+      properties:
+        access_token:
+          type: string
+          title: Access Token
+        token_type:
+          type: string
+          const: bearer
+          title: Token Type
+        expires_in:
+          type: integer
+          title: Expires In
+      type: object
+      required:
+      - access_token
+      - token_type
+      - expires_in
+      title: SessionResponse
+    SetupResume:
+      properties:
+        password:
+          type: string
+          maxLength: 256
+          minLength: 12
+          title: Password
+      additionalProperties: false
+      type: object
+      required:
+      - password
+      title: SetupResume
+    TimelineEntry:
+      properties:
+        occurred_at:
+          type: string
+          format: date-time
+          title: Occurred At
+        resource_type:
+          type: string
+          enum:
+          - Patient
+          - DocumentReference
+          - MedicationStatement
+          title: Resource Type
+        resource:
+          anyOf:
+          - $ref: '#/components/schemas/PatientResource'
+          - $ref: '#/components/schemas/DocumentReferenceResource'
+          - $ref: '#/components/schemas/MedicationStatementResource'
+          title: Resource
+      type: object
+      required:
+      - occurred_at
+      - resource_type
+      - resource
+      title: TimelineEntry
+    TotpConfirmation:
+      properties:
+        password:
+          type: string
+          maxLength: 256
+          minLength: 12
+          title: Password
+        code:
+          type: string
+          pattern: ^\d{6}$
+          title: Code
+      additionalProperties: false
+      type: object
+      required:
+      - password
+      - code
+      title: TotpConfirmation
+    UnlockRequest:
+      properties:
+        password:
+          type: string
+          maxLength: 256
+          minLength: 12
+          title: Password
+        code:
+          type: string
+          pattern: ^\d{6}$
+          title: Code
+      additionalProperties: false
+      type: object
+      required:
+      - password
+      - code
+      title: UnlockRequest
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+        input:
+          title: Input
+        ctx:
+          type: object
+          title: Context
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError
+    ApiError:
+      type: object
+      required:
+      - detail
+      - message_key
+      - correlation_id
+      properties:
+        detail:
+          type: string
+        message_key:
+          type: string
+        correlation_id:
+          type: string
+  securitySchemes:
+    HTTPBearer:
+      type: http
+      scheme: bearer

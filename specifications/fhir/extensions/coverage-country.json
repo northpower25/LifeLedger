@@ -1,0 +1,48 @@
+{
+  "resourceType": "StructureDefinition",
+  "id": "coverage-country",
+  "url": "urn:lifeledger:fhir:StructureDefinition:coverage-country",
+  "version": "1.0.0",
+  "name": "LifeLedgerCoverageCountry",
+  "title": "LifeLedger Coverage Country Extension",
+  "status": "active",
+  "date": "2026-12-01",
+  "publisher": "LifeLedger",
+  "description": "ISO 3166-1 alpha-2 country code for the insurance coverage.",
+  "fhirVersion": "4.0.1",
+  "kind": "complex-type",
+  "abstract": false,
+  "context": [{
+    "type": "element",
+    "expression": "Coverage"
+  }],
+  "type": "Extension",
+  "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Extension",
+  "derivation": "constraint",
+  "differential": {
+    "element": [
+      {
+        "id": "Extension",
+        "path": "Extension",
+        "constraint": [{
+          "key": "country-iso-alpha-2",
+          "severity": "error",
+          "human": "Country value must be an uppercase ISO 3166-1 alpha-2 code.",
+          "expression": "value.matches('^[A-Z]{2}$')"
+        }]
+      },
+      {
+        "id": "Extension.url",
+        "path": "Extension.url",
+        "fixedUri": "urn:lifeledger:fhir:StructureDefinition:coverage-country"
+      },
+      {
+        "id": "Extension.value[x]",
+        "path": "Extension.value[x]",
+        "min": 1,
+        "max": "1",
+        "type": [{ "code": "string" }]
+      }
+    ]
+  }
+}

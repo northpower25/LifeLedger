@@ -1,0 +1,23 @@
+{
+  "resourceType": "Coverage",
+  "id": "coverage-s02-valid",
+  "meta": {
+    "profile": ["urn:lifeledger:fhir:StructureDefinition:core-coverage|1.0.0"]
+  },
+  "status": "active",
+  "identifier": [
+    {
+      "system": "urn:lifeledger:coverage:insurance-number",
+      "value": "SYNTHETIC-123"
+    }
+  ],
+  "beneficiary": { "reference": "Patient/patient-s02-valid" },
+  "payor": [{ "display": "Synthetic Insurer" }],
+  "extension": [
+    {
+      "url": "urn:lifeledger:fhir:StructureDefinition:coverage-country",
+      "valueString": "DE"
+    },
+    { "url": "urn:lifeledger:synthetic-data", "valueBoolean": true }
+  ]
+}

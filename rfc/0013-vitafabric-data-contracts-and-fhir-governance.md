@@ -125,6 +125,17 @@ Provenienz ist verpflichtende VitaFabric-Metadaten und erfordert im MVP keine
 zusätzliche FHIR-`Provenance`-Ressource. RFC-0015 beschreibt die noch zu
 veröffentlichenden Profile und Fixtures; diese Liste allein ist kein Profil.
 
+### Sprint-02-Scope-Ergänzung (2026-12-01)
+
+Für den lokalen, ausschließlich synthetischen Sprint-02-Slice hat der
+Projekteigentümer zusätzlich die Ressource `Coverage` freigegeben. Diese
+begrenzte Implementierungsentscheidung erweitert nicht automatisch den
+allgemeinen Plattform-MVP-Katalog, begründet keine Organization-Ressource und
+hebt weder Consent-/Capability-Prüfungen noch die Anforderung versionierter
+FHIR-Profile auf. Die Sprint-02-Verträge unter `specifications/fhir/profiles/`
+und `specifications/contracts/sprint02_api_contract.md` führen den konkreten
+Umfang; die formelle RFC-Review bleibt erforderlich.
+
 ## 5. FHIR Version
 
 Festgelegt:

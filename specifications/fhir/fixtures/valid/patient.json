@@ -1,0 +1,29 @@
+{
+  "resourceType": "Patient",
+  "id": "patient-s02-valid",
+  "meta": {
+    "profile": ["urn:lifeledger:fhir:StructureDefinition:core-patient|1.0.0"]
+  },
+  "active": true,
+  "name": [
+    { "use": "official", "text": "Synthetic Example" },
+    { "use": "old", "text": "Synthetic Previous" }
+  ],
+  "gender": "unknown",
+  "birthDate": "1985-03-10",
+  "telecom": [
+    { "system": "phone", "value": "+49 (30) 123456", "use": "home" },
+    { "system": "email", "value": "synthetic@example.test" }
+  ],
+  "address": [
+    {
+      "line": ["Synthetic Street 1"],
+      "city": "Berlin",
+      "postalCode": "10115",
+      "country": "DE"
+    }
+  ],
+  "extension": [
+    { "url": "urn:lifeledger:synthetic-data", "valueBoolean": true }
+  ]
+}

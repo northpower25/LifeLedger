@@ -1,0 +1,154 @@
+# Sprint 02 API Contract
+
+Version: 1.0.0 (Zielversion)  
+Status: Umsetzung in Arbeit; Sprint-Abnahme ausstehend  
+Owner: VitaFabric / Platform API
+
+Dieser Vertrag erweitert die bestehenden Slice-API-Endpunkte. Das generierte
+[OpenAPI-Artefakt](../../docs/implementation/openapi.json) enthält bereits
+die Sprint-02-Routen; HL7-Validator-Integration und Abnahme sind offen. Er
+ersetzt weder
+[RFC-0016](../../rfc/0016-platform-api-contract-standards.md). FHIR-R4-Profile:
+[Patient](../fhir/profiles/core_patient_profile.md) und
+[Coverage](../fhir/profiles/core_coverage_profile.md). Nur synthetische Daten.
+
+## 1. Zieloperationen
+
+Alle Operationen sind lokal über `/api/v1` vorgesehen. Die angefragten
+Coverage-Operationen sind:
+
+| Methode und Pfad | Ziel | Capability |
+| --- | --- | --- |
+| `POST /api/v1/patients` | Patient DTO anlegen | `WRITE_PATIENT` |
+| `GET /api/v1/patients` | Patient DTOs auflisten | `READ_PATIENT` |
+| `GET /api/v1/coverages/{id}` | einzelne Coverage lesen: `200`, `404` | `READ_COVERAGE` |
+| `GET /api/v1/coverages?beneficiary_id={id}` | Coverage für einen Patienten auflisten | `READ_COVERAGE` |
+| `POST /api/v1/coverages` | Coverage anlegen | `WRITE_COVERAGE` |
+| `PUT /api/v1/coverages/{id}` | Coverage vollständig ersetzen | `WRITE_COVERAGE` |
+| `DELETE /api/v1/coverages/{id}` | Coverage soft-deaktivieren | `WRITE_COVERAGE` |
+| `DELETE /api/v1/documents/{id}` | DocumentReference als fehlerhaft markieren | `WRITE_DOCUMENT` |
+| `GET /api/v1/patients/{id}` | Patient DTO lesen | `READ_PATIENT` |
+| `PUT /api/v1/patients/{id}` | Patient DTO vollständig ersetzen | `WRITE_PATIENT` |
+| `DELETE /api/v1/patients/{id}` | Patient soft-deaktivieren | `WRITE_PATIENT` |
+| `GET /api/v1/export/fhir` | FHIR-Collection-Bundle exportieren | Leserechte und Consent für alle enthaltenen Typen |
+
+FHIR bleibt das kanonische interne Modell. Die Patient-API gibt ein DTO zurück:
+`id`, `active`, `current_name`, `previous_names`, `birth_date`, `gender`,
+`telecom` und `addresses`. `current_name` und frühere Namen werden ohne
+verlustbehaftete Aufteilung als FHIR HumanName.text abgebildet. `telecom`-Einträge
+enthalten `system`, `value` und optional `use`; Address-Einträge enthalten
+optionale `line` (String-Array), `city`, `postalCode` und `country`.
+DTO-Schreiboperationen verlangen `synthetic: true`. `PUT` ist vollständiger
+Ersatz; nicht angegebene optionale Listen werden leer. `DELETE` bedeutet in
+Sprint 02 Soft Delete. Die bisherigen Entwicklungsdaten können verworfen
+werden; es wird keine Abwärtskompatibilität für API-Clients zugesichert.
+
+Coverage-CRUD verwendet FHIR-R4-Coverage als Request-/Response-Modell. Die
+Anfrage ist `{ "resource": <Coverage>, "synthetic": true }`; die Antwort ist
+die FHIR-Ressource. Der `payor` wird mit mindestens einem `Reference.display` übermittelt, ohne
+Organization-Referenz. Schreiboperationen erfordern `synthetic: true` als
+Transportfeld außerhalb der FHIR-Ressource und mappen es auf die bestehende
+synthetische Kennzeichnung. Die Versicherungsnummer wird in
+`Coverage.identifier` mit
+`system=urn:lifeledger:coverage:insurance-number` abgebildet. Das
+Versicherungsland wird über die profilierte Extension
+`urn:lifeledger:fhir:StructureDefinition:coverage-country` (Version 1.0.0,
+`valueString`, ISO-3166-1-alpha-2) übertragen. `PUT` ist vollständiger Ersatz.
+API-Fehler folgen dem RFC-0016-Fehlermodell: `400` Validierungsfehler, `401`
+nicht authentifiziert, `403` Consent/Capability verweigert, `404` nicht
+verfügbar, `409` Konflikt, `500` interner Fehler. Fehlerkörper enthalten
+stabilen Code, lokalisierbaren Schlüssel und opake Korrelations-ID. Feldschemas
+und Response-Details werden im OpenAPI-Artefakt präzisiert.
+
+Patient-Delete setzt `Patient.active=false`; Coverage-Delete setzt
+`Coverage.status=cancelled`; DocumentReference-Delete setzt
+`DocumentReference.status=entered-in-error`. Physisches Löschen und
+automatische Retention sind ausgeschlossen. Jeder Soft Delete erzeugt Audit
+und `FHIR_DELETED` (Outbox-Name `fhir.deleted.v1`). MedicationStatement-Delete
+ist nicht Teil dieses API-Vertrags. Verknüpfte Ressourcen bleiben erhalten;
+erweiterte Cascade-Regeln sind nicht Teil des Sprints.
+Wiederholte DELETE-Anfragen bleiben idempotent und emittieren kein zweites
+Zustandsänderungsereignis. GET- und Exportoperationen enthalten auch
+deaktivierte/abgebrochene Ressourcen, damit ihr Zustand nachvollziehbar bleibt.
+
+## 2. FHIR-Export
+
+Die Ausgabe ist ein FHIR-R4-`Bundle` vom Typ `collection` mit `Patient`,
+`Coverage`, `DocumentReference` und `MedicationStatement`. Sprint 02 exportiert
+alle Ressourcen des lokalen Owners ohne Filter, einschließlich soft-gelöschter
+Ressourcen. `entry.fullUrl` wird als
+`urn:uuid:<resource-id>` gesetzt, interne Referenzen bleiben FHIR-Referenzen.
+Coverage Payors enthalten nur `Reference.display`, keine Organization-
+Ressource. Der Export ist atomar hinsichtlich Autorisierung: fehlt Consent
+oder Lesefähigkeit für einen enthaltenen Ressourcentyp, wird der gesamte
+Export verweigert und kein partielles Bundle geliefert.
+Im aktuellen Import und künftig enthält `DocumentReference.content.attachment.hash`
+SHA-256. Der Hash wird beim Export unverändert übernommen. Dies ist die
+ausdrückliche Sprint-02-Ausnahme von FHIR R4 Attachment.hash (SHA-1), ohne
+Rekalkulation oder Migration; siehe
+[Validator-Konfiguration](../fhir/validators/validator_configuration.md).
+
+## 3. Consent, Capability und Audit
+
+Der Pfad lautet Identität → Consent → Capability → VitaFabric-Ressource.
+Jeder Schritt muss erfolgreich sein; andernfalls wird Zugriff verweigert.
+VitaFabric prüft dies serverseitig für jeden betroffenen Ressourcentyp und
+jede Operation. Consent und Capability gelten auch für Export und Delete.
+
+Alle Zielendpunkte erzeugen ein Audit mit Actor, Zeitstempel, Operation,
+Ressourcenkategorie und Ergebnis; keine Patientendaten oder Secrets in Audit-
+Metadaten. Erfolgreiche Mutationen, Audit und Outbox werden atomar gespeichert.
+Für nicht authentifizierte Ablehnungen wird ein anonymer Actor-Identifier
+verwendet; es werden keine Gesundheitsdaten protokolliert.
+
+## 4. Fehler und Ereignisse
+
+Verbindlich sind `400` Validierungsfehler, `401` nicht authentifiziert,
+`403` Consent/Capability verweigert, `404` nicht gefunden, `409` Konflikt und
+`500` interner Fehler. RFC-0016 verlangt stabile Codes, lokalisierbare
+Schlüssel und opake Korrelations-IDs. Die Sprint-02-OpenAPI 3.1-Spezifikation
+definiert diese Antworten; unbefugten Clients wird die Existenz fremder
+Ressourcen nicht offengelegt.
+
+Fachlich sind `FHIR_CREATED`, `FHIR_UPDATED`, `FHIR_DELETED` vorgesehen.
+VitaFabric verantwortet die FHIR-Ereignisse; der bestehende Event-Vertrag
+verwendet versionierte Namen `fhir.created.v1`, `fhir.updated.v1`,
+`fhir.deleted.v1`. Der Event-Envelope und die atomare Outbox-Persistenz folgen
+dem [Event-Vertrag](contract_event_bus_v1.md). Die bestehende Outbox ist kein
+Nachweis eines vollständigen Event Bus mit Replay; Replay ist nicht Teil dieses
+Sprints.
+
+## 5. Datenbank, Backups und Abnahme
+
+Es existieren keine produktiven Daten. Alle bisherigen Datenbestände und
+Backups sind synthetische Entwicklungs-/Testdaten und dürfen verworfen werden.
+Schema Version 2 benötigt keine Transformation älterer Daten oder Backups.
+`002_sprint02_migration.sql` fügt ausschließlich neue Tabellen/Strukturen
+hinzu und enthält keine Payload-Transformation. Bei einer Neuinstallation
+wird das leere Basisschema 001 angelegt und anschließend Migration 002
+angewandt. Ein vorhandenes v1-Datenverzeichnis wird nicht automatisch
+migriert oder gelöscht; es muss vor der v2-Nutzung explizit verworfen und
+frisch angelegt werden. Neu eingerichtete Owner erhalten die Coverage-Consent-
+und Capability-Grants.
+
+Neue Ressourcen bleiben in verschlüsselten FHIR-Payloads, und Backup/Restore
+umfasst die neuen Tabellen. Backup- und Restore-Tests gelten für Schema v2;
+alte Schema-v1-Backups werden explizit als nicht unterstützt abgelehnt.
+
+## 6. Abnahme und verbleibende Validator-Arbeit
+
+Pflicht: Coverage-CRUD, Patienten-Erweiterung und deren CRUD-Scope,
+Bundle-Export, Profilvalidierung, Migration, Backup, Restore, Offline-
+Validierung und Test auf sauberem Windows-System. Positive und negative Autorisierungs-, Referenz- und
+Validierungsfälle sind einzubeziehen. Der Windows Clean Environment Test ist
+Freigabekriterium, aber kein Blocker für Implementierung und lokale Tests.
+
+Gepinnt sind HL7 Validator `6.5.17`, `hl7.fhir.r4.core#4.0.1` und
+`hl7.fhir.uv.extensions#5.2.0`; der Validator-JAR-Hash ist in der
+[Lockdatei](../fhir/validator-lock.md) eingetragen. Paketprüfsummen konnten
+wegen nicht auflösbarer offizieller Registry-Hosts noch nicht erstellt werden.
+Auch die Java-Runtime, ausführbare StructureDefinitions und ein erfolgreicher
+Offline-Lauf der positiven/negativen Fixtures fehlen noch. Diese Lücken
+blockieren nicht die Datenmodell-, API-, Frontend- und Migrationsarbeit,
+blockieren aber den Nachweis der Offline-Profilvalidierung und die Sprint-
+Freigabe.

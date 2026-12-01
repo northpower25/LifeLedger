@@ -34,6 +34,38 @@ PASSWORD = "synthetic-owner-password-1"
 BACKUP_PASSWORD = "synthetic-backup-password-1"
 
 
+def patient_request(name="Synthetic patient"):
+    return {
+        "current_name": name,
+        "previous_names": [],
+        "birth_date": "1985-03-10",
+        "gender": "unknown",
+        "telecom": [],
+        "addresses": [],
+        "synthetic": True,
+    }
+
+
+def coverage_request(patient_id, *, payor="Synthetic insurer", country="DE"):
+    return {
+        "synthetic": True,
+        "resource": {
+            "resourceType": "Coverage",
+            "status": "active",
+            "identifier": [{
+                "system": "urn:lifeledger:coverage:insurance-number",
+                "value": "SYNTHETIC-123",
+            }],
+            "beneficiary": {"reference": f"Patient/{patient_id}"},
+            "payor": [{"display": payor}],
+            "extension": [{
+                "url": "urn:lifeledger:fhir:StructureDefinition:coverage-country",
+                "valueString": country,
+            }],
+        },
+    }
+
+
 def create_client(tmp_path):
     database = tmp_path / "lifeledger.sqlite3"
     client = TestClient(create_app(database, dev_api=True))
@@ -55,6 +87,168 @@ def create_client(tmp_path):
     return client, database, secret, confirmation_code
 
 
+def test_patient_dto_validation_crud_and_soft_delete(tmp_path):
+    client, database, _, _ = create_client(tmp_path)
+    request = patient_request("Max Mustermann")
+    request.update({
+        "previous_names": ["Max Example"],
+        "birth_date": "1985-03-10",
+        "gender": "male",
+        "telecom": [
+            {"system": "phone", "value": "+49 (30) 123456", "use": "home"},
+            {"system": "email", "value": "max@example.test"},
+        ],
+        "addresses": [{
+            "line": ["Example Street 1"],
+            "city": "Berlin",
+            "postalCode": "10115",
+            "country": "DE",
+        }],
+    })
+    created = client.post("/api/v1/patients", json=request)
+    assert created.status_code == 201, created.text
+    patient = created.json()
+    patient_id = patient["id"]
+    assert patient["current_name"] == "Max Mustermann"
+    assert patient["previous_names"] == ["Max Example"]
+    assert patient["birth_date"] == "1985-03-10"
+    assert patient["telecom"] == request["telecom"]
+    assert patient["addresses"] == request["addresses"]
+    assert client.get(f"/api/v1/patients/{patient_id}").json() == patient
+
+    updated = {**request, "current_name": "Max M."}
+    response = client.put(f"/api/v1/patients/{patient_id}", json=updated)
+    assert response.status_code == 200
+    assert response.json()["current_name"] == "Max M."
+    assert client.post("/api/v1/patients", json={
+        **patient_request(),
+        "birth_date": "2999-01-01",
+    }).status_code == 400
+    assert client.post("/api/v1/patients", json={
+        **patient_request(),
+        "telecom": [{"system": "phone", "value": "not-a-phone"}],
+    }).status_code == 400
+
+    assert client.delete(f"/api/v1/patients/{patient_id}").status_code == 204
+    assert client.delete(f"/api/v1/patients/{patient_id}").status_code == 204
+    assert client.get(f"/api/v1/patients/{patient_id}").json()["active"] is False
+    with sqlite3.connect(database) as db:
+        assert db.execute(
+            "SELECT COUNT(*) FROM event_outbox WHERE event_type = 'fhir.deleted.v1'"
+        ).fetchone()[0] == 1
+
+
+def test_coverage_crud_export_and_soft_delete(tmp_path):
+    client, _, secret, _ = create_client(tmp_path)
+    patient = client.post("/api/v1/patients", json=patient_request()).json()
+    response = client.post(
+        "/api/v1/coverages", json=coverage_request(patient["id"])
+    )
+    assert response.status_code == 201, response.text
+    coverage = response.json()
+    coverage_id = coverage["id"]
+    assert client.get(f"/api/v1/coverages/{coverage_id}").json() == coverage
+    assert client.get(
+        "/api/v1/coverages", params={"beneficiary_id": patient["id"]}
+    ).json() == [coverage]
+
+    invalid_country = client.post(
+        "/api/v1/coverages",
+        json=coverage_request(patient["id"], country="ZZ"),
+    )
+    assert invalid_country.status_code == 400
+    error = invalid_country.json()
+    assert error["detail"] == "invalid_coverage_country"
+    assert error["message_key"] == "invalid_coverage_country"
+    assert error["correlation_id"]
+    missing_patient = client.post(
+        "/api/v1/coverages",
+        json=coverage_request("missing-patient"),
+    )
+    assert missing_patient.status_code == 404
+
+    replacement = coverage_request(patient["id"], payor="Replacement insurer")
+    updated = client.put(f"/api/v1/coverages/{coverage_id}", json=replacement)
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["payor"][0]["display"] == "Replacement insurer"
+    assert client.delete(f"/api/v1/coverages/{coverage_id}").status_code == 204
+    assert client.delete(f"/api/v1/coverages/{coverage_id}").status_code == 204
+    assert client.get(f"/api/v1/coverages/{coverage_id}").json()["status"] == "cancelled"
+    bundle = client.get("/api/v1/export/fhir")
+    assert bundle.status_code == 200, bundle.text
+    exported = bundle.json()
+    assert exported["resourceType"] == "Bundle"
+    assert exported["type"] == "collection"
+    resources = [entry["resource"] for entry in exported["entry"]]
+    assert {resource["resourceType"] for resource in resources} >= {"Patient", "Coverage"}
+    exported_coverage = next(r for r in resources if r["resourceType"] == "Coverage")
+    assert exported_coverage["status"] == "cancelled"
+
+    backup = client.post(
+        "/api/v1/backup", json={"passphrase": BACKUP_PASSWORD}
+    ).json()["backup_base64"]
+    assert client.post(
+        "/api/v1/backup/restore",
+        json={"passphrase": BACKUP_PASSWORD, "backup_base64": backup},
+    ).status_code == 204
+    unlocked = client.post("/api/v1/owner/unlock", json={
+        "password": PASSWORD,
+        "code": pyotp.TOTP(secret).at((int(time.time() // 30) + 1) * 30),
+    })
+    assert unlocked.status_code == 200
+    client.headers["Authorization"] = f"Bearer {unlocked.json()['access_token']}"
+    assert client.get(f"/api/v1/coverages/{coverage_id}").json()["status"] == "cancelled"
+
+
+def test_schema_v1_requires_explicit_discard_and_v2_is_initialized_fresh(tmp_path):
+    database = tmp_path / "v1.sqlite3"
+    with sqlite3.connect(database) as db:
+        db.executescript(
+            (Path(__file__).resolve().parents[1] / "lifeledger/schema.sql")
+            .read_text(encoding="utf-8")
+        )
+        db.execute(
+            "INSERT INTO metadata(key, value) VALUES('schema_version', '1')"
+        )
+    from lifeledger.database import connect
+
+    with pytest.raises(RuntimeError, match="explicitly discard"):
+        connect(database)
+    with sqlite3.connect(database) as db:
+        assert db.execute(
+            "SELECT value FROM metadata WHERE key = 'schema_version'"
+        ).fetchone()[0] == "1"
+        assert db.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'coverages'"
+        ).fetchone() is None
+
+    fresh = connect(tmp_path / "fresh.sqlite3")
+    try:
+        assert fresh.execute(
+            "SELECT value FROM metadata WHERE key = 'schema_version'"
+        ).fetchone()["value"] == "2"
+        assert fresh.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'coverages'"
+        ).fetchone() is not None
+    finally:
+        fresh.close()
+
+
+def test_sprint02_methods_are_allowed_by_desktop_cors_preflight(tmp_path):
+    client, _, _, _ = create_client(tmp_path)
+    for method in ("PUT", "DELETE"):
+        response = client.options(
+            "/api/v1/coverages/coverage-1",
+            headers={
+                "Origin": "http://localhost:1420",
+                "Access-Control-Request-Method": method,
+                "Access-Control-Request-Headers": "authorization,content-type",
+            },
+        )
+        assert response.status_code == 200
+        assert method in response.headers["access-control-allow-methods"]
+
+
 def test_backup_history_is_authorized_encrypted_and_part_of_the_snapshot(tmp_path):
     source_dir = tmp_path / "source"
     source_dir.mkdir()
@@ -71,7 +265,7 @@ def test_backup_history_is_authorized_encrypted_and_part_of_the_snapshot(tmp_pat
         payload = db.execute("SELECT payload FROM audit WHERE event_type = 'BACKUP_SAVED'").fetchone()[0]
         assert path.encode() not in payload
     assert path.encode() not in database.read_bytes()
-    assert client.post("/api/v1/backup/saved", json={"path": ""}).status_code == 422
+    assert client.post("/api/v1/backup/saved", json={"path": ""}).status_code == 400
 
     second = client.post("/api/v1/backup/saved", json={"path": "second.llbackup"}).json()
     assert client.get("/api/v1/backup/history").json() == [second, saved.json()]
@@ -101,7 +295,7 @@ def test_offline_health_record_journey_and_encrypted_backup_restore(tmp_path):
 
     patient_response = client.post(
         "/api/v1/patients",
-        json={"name": "Synthetic Patient Marker", "synthetic": True},
+        json=patient_request("Synthetic Patient Marker"),
     )
     assert patient_response.status_code == 201
     patient = patient_response.json()
@@ -150,14 +344,14 @@ def test_offline_health_record_journey_and_encrypted_backup_restore(tmp_path):
 
     later_patient = client.post(
         "/api/v1/patients",
-        json={"name": "Must disappear after restore", "synthetic": True},
+        json=patient_request("Must disappear after restore"),
     )
     assert later_patient.status_code == 201
     wrong_passphrase = client.post(
         "/api/v1/backup/restore",
         json={"passphrase": "wrong-backup-passphrase", "backup_base64": backup},
     )
-    assert wrong_passphrase.status_code == 422
+    assert wrong_passphrase.status_code == 400
     assert len(client.get("/api/v1/patients").json()) == 2
 
     restore = client.post(
@@ -198,7 +392,7 @@ def test_recover_backup_into_empty_database_without_owner(tmp_path):
     source_dir.mkdir()
     original, _, secret, _ = create_client(source_dir)
     patient = original.post(
-        "/api/v1/patients", json={"name": "Recovery patient", "synthetic": True}
+        "/api/v1/patients", json=patient_request("Recovery patient")
     ).json()
     backup = original.post("/api/v1/backup", json={"passphrase": BACKUP_PASSWORD}).json()["backup_base64"]
     database = tmp_path / "recovered.sqlite3"
@@ -208,7 +402,7 @@ def test_recover_backup_into_empty_database_without_owner(tmp_path):
         "/api/v1/backup/recover",
         json={"passphrase": "wrong-backup-passphrase", "backup_base64": backup},
     )
-    assert wrong.status_code == 422
+    assert wrong.status_code == 400
     assert recovered.get("/api/v1/owner/status").json()["owner_exists"] is False
     success = recovered.post(
         "/api/v1/backup/recover",
@@ -235,7 +429,7 @@ def test_recovery_refuses_existing_owner_without_changing_data(tmp_path):
     backup = source.post("/api/v1/backup", json={"passphrase": BACKUP_PASSWORD}).json()["backup_base64"]
     current, _, _, _ = create_client(tmp_path)
     patient = current.post(
-        "/api/v1/patients", json={"name": "Existing patient", "synthetic": True}
+        "/api/v1/patients", json=patient_request("Existing patient")
     ).json()
     response = current.post(
         "/api/v1/backup/recover",
@@ -251,16 +445,16 @@ def test_replace_other_owner_requires_fresh_factors_and_invalidates_session(tmp_
     source_dir.mkdir()
     source, _, source_secret, _ = create_client(source_dir)
     original_patient = source.post(
-        "/api/v1/patients", json={"name": "Original owner patient", "synthetic": True}
+        "/api/v1/patients", json=patient_request("Original owner patient")
     ).json()
     backup = source.post("/api/v1/backup", json={"passphrase": BACKUP_PASSWORD}).json()["backup_base64"]
     current, _, current_secret, used_code = create_client(tmp_path)
     current_patient = current.post(
-        "/api/v1/patients", json={"name": "Temporary patient", "synthetic": True}
+        "/api/v1/patients", json=patient_request("Temporary patient")
     ).json()
     payload = {"passphrase": BACKUP_PASSWORD, "backup_base64": backup}
     assert current.post("/api/v1/backup/validate", json=payload).status_code == 204
-    assert current.post("/api/v1/backup/validate", json={**payload, "passphrase": "wrong-backup-passphrase"}).status_code == 422
+    assert current.post("/api/v1/backup/validate", json={**payload, "passphrase": "wrong-backup-passphrase"}).status_code == 400
     code = pyotp.TOTP(current_secret).at((int(time.time() // 30) + 1) * 30)
     assert current.post("/api/v1/backup/replace", json={
         **payload, "password": "wrong-owner-password", "code": code,
@@ -290,7 +484,7 @@ def test_failed_replacement_rolls_back_current_database(tmp_path, monkeypatch):
     backup = source.post("/api/v1/backup", json={"passphrase": BACKUP_PASSWORD}).json()["backup_base64"]
     current, _, secret, _ = create_client(tmp_path)
     patient = current.post(
-        "/api/v1/patients", json={"name": "Existing patient", "synthetic": True}
+        "/api/v1/patients", json=patient_request("Existing patient")
     ).json()
 
     def fail_copy(source_db, target_db):
@@ -303,7 +497,7 @@ def test_failed_replacement_rolls_back_current_database(tmp_path, monkeypatch):
         "password": PASSWORD,
         "code": pyotp.TOTP(secret).at((int(time.time() // 30) + 1) * 30),
     })
-    assert response.status_code == 422
+    assert response.status_code == 400
     assert current.get("/api/v1/patients").json()[0]["id"] == patient["id"]
 
 
@@ -378,7 +572,7 @@ def test_recovery_rejects_authenticated_invalid_schema_without_partial_data(tmp_
     response = client.post("/api/v1/backup/recover", json={
         "passphrase": BACKUP_PASSWORD, "backup_base64": invalid,
     })
-    assert response.status_code == 422
+    assert response.status_code == 400
     assert client.get("/api/v1/owner/status").json()["owner_exists"] is False
     with sqlite3.connect(target) as db:
         assert db.execute("SELECT COUNT(*) FROM patients").fetchone()[0] == 0
@@ -425,7 +619,7 @@ def test_wrong_mfa_consent_revocation_and_document_validation_fail_closed(tmp_pa
 
     patient = client.post(
         "/api/v1/patients",
-        json={"name": "Another synthetic patient", "synthetic": True},
+        json=patient_request("Another synthetic patient"),
     ).json()
     bad_document = client.post(
         f"/api/v1/patients/{patient['id']}/documents",
@@ -437,7 +631,7 @@ def test_wrong_mfa_consent_revocation_and_document_validation_fail_closed(tmp_pa
             "synthetic": True,
         },
     )
-    assert bad_document.status_code == 422
+    assert bad_document.status_code == 400
 
     assert client.post("/api/v1/consent/revoke").status_code == 204
     denied = client.get("/api/v1/patients")
@@ -467,7 +661,7 @@ def test_setup_cannot_create_a_second_owner_and_bad_backup_is_rejected(tmp_path)
             "backup_base64": base64.b64encode(b"not a backup").decode(),
         },
     )
-    assert bad_restore.status_code == 422
+    assert bad_restore.status_code == 400
 
 
 def test_packaged_api_requires_the_private_host_channel(tmp_path):

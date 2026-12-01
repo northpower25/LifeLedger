@@ -36,5 +36,9 @@ Maximum: 10 MiB vor Base64-Encoding.
 
 ## Integrität
 
-`Attachment.hash` wird auf FHIR-Vorgaben migriert; die öffentliche
-Slice-Integrität kann parallel einen SHA-256-Wert führen.
+Für die historische First-Slice-Konformitätsplanung war eine Migration von
+`Attachment.hash` auf FHIR SHA-1 vorgesehen. Sprint 02 ersetzt dies durch die
+bewusste Entscheidung, bestehende und neue SHA-256-Hashes unverändert in
+`Attachment.hash` zu belassen und zu exportieren. Diese Abweichung verhindert
+eine vollständige FHIR-R4-Konformitätsbehauptung für das Feld; siehe
+[Validator-Konfiguration](../../fhir/validators/validator_configuration.md).

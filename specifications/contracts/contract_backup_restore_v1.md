@@ -8,6 +8,16 @@ Owner: Platform Core + VitaFabric
 
 Last Updated: YYYY-MM-DD
 
+## Sprint 02 Erweiterung
+
+Der First-Slice-Backupumfang oben ist historisch auf drei Ressourcen begrenzt.
+Schema v2 ergänzt `Coverage`; neue v2-Backups müssen diese Ressource,
+Consent/Capability-Zustand, Audit und Outbox einschließen. Alte synthetische
+Schema-v1-Testbackups sind nicht produktionsrelevant und werden nicht migriert
+oder wiederhergestellt. Ein v1-Backup ist sichtbar als inkompatibel
+abzuweisen. Es gibt keine automatische Retention oder physische
+Ressourcenlöschung.
+
 ---
 
 # Purpose

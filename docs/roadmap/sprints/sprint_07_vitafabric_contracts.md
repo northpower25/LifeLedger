@@ -8,9 +8,11 @@ FHIR-Ressourcen oder externe Datenpfade implementiert werden.
 
 ## Abhängigkeit
 
-Sprint 05 abgeschlossen; Sprint 06 liefert stabile lokale Fehler- und Upgrade-
-Pfade. Vor der Implementierung zusätzlicher Ressourcen muss die widersprüchliche
-Ressourcenliste der Roadmap mit dem Slice-Contract abgestimmt werden.
+Sprint 05 wurde funktional bedingt abgenommen; offene Sicherheits- und
+Release-Nachweise bleiben bestehen. Sprint 06 behandelt Fehler- und
+Upgrade-Pfade. Die Sprint-02-Entscheidung hat `Coverage` und die
+Patientenerweiterung als Scope festgelegt; die historischen Grenzen des ersten
+Slices bleiben davon unberührt.
 
 ## Sprint Outcome
 
@@ -23,11 +25,12 @@ ein Validator gegen festgelegte Profile tatsächlich ausgeführt und geprüft is
 
 ### Technische Aufgaben
 
-- Zunächst `Patient`, `DocumentReference` und `MedicationStatement` aus dem
-  aktuellen Slice eindeutig beschreiben.
+- Die verbindlichen Sprint-02-Zielverträge für `Patient`, `Coverage`,
+  `DocumentReference` und `MedicationStatement` als versionierte Profile,
+  Validator-Konfiguration und synthetische Fixtures veröffentlichen.
 - Die in `project.md` aufgeführten zusätzlichen Ressourcen `Observation`,
-  `Condition` und `AllergyIntolerance` sowie `Coverage` aus Sprint 02 als
-  separate Scope-Entscheidung behandeln.
+  `Condition` und `AllergyIntolerance` weiterhin als separate
+  Scope-Entscheidung behandeln.
 - FHIR-R4-Profile, Terminologien, Validator-Version und Fehlerstrategie
   (`reject`, ggf. begründetes `warn`/`quarantine`) per Review festlegen.
 - Keine Ressource stillschweigend normalisieren oder automatisch ergänzen.
@@ -60,10 +63,10 @@ ein Validator gegen festgelegte Profile tatsächlich ausgeführt und geprüft is
 ## Risiken und Nichtziele
 
 Ein externer FHIR-Validator kann Buildzeit, Paketgröße und Offline-Setup
-beeinflussen; Versionen und Validator-Assets müssen reproduzierbar gepinnt
-werden. Umfangserweiterung erzeugt zusätzliche Migrations-, Test- und
-Interoperabilitätslast. Kein Import echter Gesundheitsdaten, Connector,
-Coverage oder zusätzliche Ressource ohne genehmigten Vertrag.
+beeinflussen; Validator-Version, Assets und Lizenzen müssen reproduzierbar
+gepinnt werden. Umfangserweiterung erzeugt zusätzliche Test- und
+Interoperabilitätslast. Kein Import echter Gesundheitsdaten, Connector oder
+zusätzliche Ressource ohne genehmigten Vertrag.
 
 ## Sprint-Abnahme
 

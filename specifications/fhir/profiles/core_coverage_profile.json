@@ -1,0 +1,98 @@
+{
+  "resourceType": "StructureDefinition",
+  "id": "core-coverage",
+  "url": "urn:lifeledger:fhir:StructureDefinition:core-coverage",
+  "version": "1.0.0",
+  "name": "LifeLedgerCoreCoverage",
+  "title": "LifeLedger Core Coverage Profile",
+  "status": "active",
+  "date": "2026-12-01",
+  "publisher": "LifeLedger",
+  "description": "Sprint 02 Coverage constraints. Payors are display-only and no Organization resource is required.",
+  "fhirVersion": "4.0.1",
+  "kind": "resource",
+  "abstract": false,
+  "type": "Coverage",
+  "baseDefinition": "http://hl7.org/fhir/StructureDefinition/Coverage",
+  "derivation": "constraint",
+  "differential": {
+    "element": [
+      {
+        "id": "Coverage",
+        "path": "Coverage",
+        "constraint": [
+          {
+            "key": "payor-display-required",
+            "severity": "error",
+            "human": "Every payor must have a display name and must not reference an Organization.",
+            "expression": "payor.all(display.exists() and reference.empty())"
+          }
+        ]
+      },
+      { "id": "Coverage.id", "path": "Coverage.id", "min": 1 },
+      {
+        "id": "Coverage.status",
+        "path": "Coverage.status",
+        "min": 1,
+        "binding": {
+          "strength": "required",
+          "valueSet": "http://hl7.org/fhir/ValueSet/fm-status"
+        }
+      },
+      {
+        "id": "Coverage.identifier",
+        "path": "Coverage.identifier",
+        "min": 1,
+        "max": "1",
+        "patternIdentifier": {
+          "system": "urn:lifeledger:coverage:insurance-number"
+        }
+      },
+      {
+        "id": "Coverage.beneficiary",
+        "path": "Coverage.beneficiary",
+        "min": 1,
+        "type": [{
+          "code": "Reference",
+          "targetProfile": ["urn:lifeledger:fhir:StructureDefinition:core-patient"]
+        }]
+      },
+      { "id": "Coverage.payor", "path": "Coverage.payor", "min": 1 },
+      {
+        "id": "Coverage.relationship",
+        "path": "Coverage.relationship",
+        "binding": {
+          "strength": "required",
+          "valueSet": "urn:lifeledger:fhir:ValueSet:coverage-relationship"
+        }
+      },
+      {
+        "id": "Coverage.extension",
+        "path": "Coverage.extension",
+        "slicing": {
+          "discriminator": [{ "type": "value", "path": "url" }],
+          "rules": "open"
+        }
+      },
+      {
+        "id": "Coverage.extension:coverage-country",
+        "path": "Coverage.extension",
+        "sliceName": "coverage-country",
+        "min": 1,
+        "max": "1"
+      },
+      {
+        "id": "Coverage.extension:coverage-country.url",
+        "path": "Coverage.extension.url",
+        "fixedUri": "urn:lifeledger:fhir:StructureDefinition:coverage-country"
+      },
+      {
+        "id": "Coverage.extension:coverage-country.value[x]",
+        "path": "Coverage.extension.value[x]",
+        "min": 1,
+        "max": "1",
+        "type": [{ "code": "string" }]
+      }
+    ]
+  }
+}

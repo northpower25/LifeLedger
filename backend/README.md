@@ -1,9 +1,9 @@
 # Backend
 
-The first offline slice has a FastAPI development service under
-`lifeledger/`. It uses SQLite behind the VitaFabric access path and supports
-only synthetic `Patient`, `DocumentReference`, and `MedicationStatement`
-data. See the [implementation contract](../docs/implementation/first-offline-slice.md)
+The offline API has a FastAPI development service under `lifeledger/`. It
+uses SQLite behind the VitaFabric access path and supports only synthetic
+`Patient`, `Coverage`, `DocumentReference`, and `MedicationStatement` data.
+See the [implementation contract](../docs/implementation/first-offline-slice.md)
 for fixed assumptions and security limitations.
 
 From `backend/`, create a virtual environment and install the project:
@@ -32,3 +32,6 @@ Regenerate the checked-in OpenAPI contract after changing routes or schemas:
 ```sh
 PYTHONPATH=backend python backend/scripts/export_openapi.py
 ```
+
+This refreshes both `docs/implementation/openapi.json` and
+`docs/implementation/openapi.yaml`.

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "LifeLedger Offline Slice API",
-    "description": "Local-only API for synthetic Patient, DocumentReference and MedicationStatement data.",
+    "description": "Local-only API for synthetic Patient, Coverage, DocumentReference and MedicationStatement data.",
     "version": "1.0.0"
   },
   "paths": {
@@ -87,12 +87,12 @@
               }
             }
           },
-          "422": {
+          "400": {
             "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -132,12 +132,12 @@
               }
             }
           },
-          "422": {
+          "400": {
             "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -173,12 +173,12 @@
               }
             }
           },
-          "422": {
+          "400": {
             "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -214,12 +214,12 @@
               }
             }
           },
-          "422": {
+          "400": {
             "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -260,7 +260,7 @@
               "application/json": {
                 "schema": {
                   "items": {
-                    "$ref": "#/components/schemas/PatientResource"
+                    "$ref": "#/components/schemas/PatientDto"
                   },
                   "type": "array",
                   "title": "Response List Patients Api V1 Patients Get"
@@ -297,17 +297,17 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PatientResource"
+                  "$ref": "#/components/schemas/PatientDto"
                 }
               }
             }
           },
-          "422": {
+          "400": {
             "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -318,6 +318,388 @@
             "HTTPBearer": []
           }
         ]
+      }
+    },
+    "/api/v1/patients/{patient_id}": {
+      "get": {
+        "tags": [
+          "Patient"
+        ],
+        "summary": "Get Patient",
+        "operationId": "get_patient_api_v1_patients__patient_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Patient Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Patient"
+        ],
+        "summary": "Update Patient",
+        "operationId": "update_patient_api_v1_patients__patient_id__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Patient Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatientReplace"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PatientDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Patient"
+        ],
+        "summary": "Delete Patient",
+        "operationId": "delete_patient_api_v1_patients__patient_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Patient Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/coverages": {
+      "post": {
+        "tags": [
+          "Coverage"
+        ],
+        "summary": "Create Coverage",
+        "operationId": "create_coverage_api_v1_coverages_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CoverageCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FhirCoverage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Coverage"
+        ],
+        "summary": "List Coverages",
+        "operationId": "list_coverages_api_v1_coverages_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "beneficiary_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Beneficiary Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FhirCoverage"
+                  },
+                  "title": "Response List Coverages Api V1 Coverages Get"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/coverages/{coverage_id}": {
+      "get": {
+        "tags": [
+          "Coverage"
+        ],
+        "summary": "Get Coverage",
+        "operationId": "get_coverage_api_v1_coverages__coverage_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "coverage_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Coverage Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FhirCoverage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Coverage"
+        ],
+        "summary": "Update Coverage",
+        "operationId": "update_coverage_api_v1_coverages__coverage_id__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "coverage_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Coverage Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CoverageCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FhirCoverage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Coverage"
+        ],
+        "summary": "Delete Coverage",
+        "operationId": "delete_coverage_api_v1_coverages__coverage_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "coverage_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Coverage Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/patients/{patient_id}/documents": {
@@ -364,12 +746,12 @@
               }
             }
           },
-          "422": {
+          "400": {
             "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -413,12 +795,52 @@
               }
             }
           },
-          "422": {
+          "400": {
             "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/documents/{document_id}": {
+      "delete": {
+        "tags": [
+          "DocumentReference"
+        ],
+        "summary": "Delete Document",
+        "operationId": "delete_document_api_v1_documents__document_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Document Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -470,12 +892,12 @@
               }
             }
           },
-          "422": {
+          "400": {
             "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -519,17 +941,45 @@
               }
             }
           },
-          "422": {
+          "400": {
             "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
           }
         }
+      }
+    },
+    "/api/v1/export/fhir": {
+      "get": {
+        "tags": [
+          "Export"
+        ],
+        "summary": "Export Fhir",
+        "operationId": "export_fhir_api_v1_export_fhir_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Export Fhir Api V1 Export Fhir Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/v1/patients/{patient_id}/timeline": {
@@ -570,12 +1020,12 @@
               }
             }
           },
-          "422": {
+          "400": {
             "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -630,12 +1080,12 @@
               }
             }
           },
-          "422": {
+          "400": {
             "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -676,12 +1126,12 @@
               }
             }
           },
-          "422": {
+          "400": {
             "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -745,12 +1195,12 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -785,12 +1235,12 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -819,12 +1269,12 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -858,12 +1308,12 @@
           "204": {
             "description": "Successful Response"
           },
-          "422": {
+          "400": {
             "description": "Validation Error",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -1007,6 +1457,25 @@
         ],
         "title": "BackupSaved"
       },
+      "CoverageCreate": {
+        "properties": {
+          "resource": {
+            "$ref": "#/components/schemas/FhirCoverage"
+          },
+          "synthetic": {
+            "type": "boolean",
+            "const": true,
+            "title": "Synthetic"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "resource",
+          "synthetic"
+        ],
+        "title": "CoverageCreate"
+      },
       "DocumentAttachment": {
         "properties": {
           "contentType": {
@@ -1114,7 +1583,10 @@
           },
           "status": {
             "type": "string",
-            "const": "current",
+            "enum": [
+              "current",
+              "entered-in-error"
+            ],
             "title": "Status"
           },
           "subject": {
@@ -1152,6 +1624,194 @@
         ],
         "title": "DocumentReferenceResource"
       },
+      "FhirCodeableConcept": {
+        "properties": {
+          "coding": {
+            "items": {
+              "$ref": "#/components/schemas/FhirCoding"
+            },
+            "type": "array",
+            "title": "Coding"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "FhirCodeableConcept"
+      },
+      "FhirCoding": {
+        "properties": {
+          "system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "display": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "FhirCoding"
+      },
+      "FhirCoverage": {
+        "properties": {
+          "resourceType": {
+            "type": "string",
+            "const": "Coverage",
+            "title": "Resourcetype"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "meta": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meta"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "cancelled",
+              "draft",
+              "entered-in-error"
+            ],
+            "title": "Status"
+          },
+          "identifier": {
+            "items": {
+              "$ref": "#/components/schemas/FhirIdentifier"
+            },
+            "type": "array",
+            "title": "Identifier"
+          },
+          "beneficiary": {
+            "$ref": "#/components/schemas/FhirReference"
+          },
+          "payor": {
+            "items": {
+              "$ref": "#/components/schemas/FhirReference"
+            },
+            "type": "array",
+            "title": "Payor"
+          },
+          "relationship": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FhirCodeableConcept"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FhirCodeableConcept"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "class": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Class"
+          },
+          "period": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period"
+          },
+          "extension": {
+            "items": {
+              "$ref": "#/components/schemas/FhirExtension"
+            },
+            "type": "array",
+            "title": "Extension"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "resourceType",
+          "status",
+          "identifier",
+          "beneficiary",
+          "payor"
+        ],
+        "title": "FhirCoverage"
+      },
       "FhirExtension": {
         "properties": {
           "url": {
@@ -1159,14 +1819,32 @@
             "title": "Url"
           },
           "valueBoolean": {
-            "type": "boolean",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Valueboolean"
+          },
+          "valueString": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valuestring"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
-          "url",
-          "valueBoolean"
+          "url"
         ],
         "title": "FhirExtension"
       },
@@ -1175,6 +1853,21 @@
           "text": {
             "type": "string",
             "title": "Text"
+          },
+          "use": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "official",
+                  "old"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use"
           }
         },
         "type": "object",
@@ -1182,6 +1875,25 @@
           "text"
         ],
         "title": "FhirHumanName"
+      },
+      "FhirIdentifier": {
+        "properties": {
+          "system": {
+            "type": "string",
+            "title": "System"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "system",
+          "value"
+        ],
+        "title": "FhirIdentifier"
       },
       "FhirNarrative": {
         "properties": {
@@ -1205,14 +1917,29 @@
       "FhirReference": {
         "properties": {
           "reference": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Reference"
+          },
+          "display": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display"
           }
         },
         "type": "object",
-        "required": [
-          "reference"
-        ],
         "title": "FhirReference"
       },
       "HTTPValidationError": {
@@ -1417,13 +2144,146 @@
         ],
         "title": "OwnerStatusResponse"
       },
-      "PatientCreate": {
+      "PatientAddress": {
         "properties": {
-          "name": {
+          "line": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "postalCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Postalcode"
+          },
+          "country": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PatientAddress"
+      },
+      "PatientContactPoint": {
+        "properties": {
+          "system": {
+            "type": "string",
+            "enum": [
+              "phone",
+              "email"
+            ],
+            "title": "System"
+          },
+          "value": {
             "type": "string",
             "maxLength": 200,
             "minLength": 1,
-            "title": "Name"
+            "title": "Value"
+          },
+          "use": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "home",
+                  "work",
+                  "mobile"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "system",
+          "value"
+        ],
+        "title": "PatientContactPoint"
+      },
+      "PatientCreate": {
+        "properties": {
+          "current_name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Current Name"
+          },
+          "previous_names": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Previous Names"
+          },
+          "birth_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "title": "Birth Date"
+          },
+          "gender": {
+            "type": "string",
+            "enum": [
+              "male",
+              "female",
+              "other",
+              "unknown"
+            ],
+            "title": "Gender"
+          },
+          "telecom": {
+            "items": {
+              "$ref": "#/components/schemas/PatientContactPoint"
+            },
+            "type": "array",
+            "title": "Telecom"
+          },
+          "addresses": {
+            "items": {
+              "$ref": "#/components/schemas/PatientAddress"
+            },
+            "type": "array",
+            "title": "Addresses"
           },
           "synthetic": {
             "type": "boolean",
@@ -1434,10 +2294,159 @@
         "additionalProperties": false,
         "type": "object",
         "required": [
-          "name",
+          "current_name",
+          "birth_date",
+          "gender",
           "synthetic"
         ],
         "title": "PatientCreate"
+      },
+      "PatientDto": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active"
+          },
+          "current_name": {
+            "type": "string",
+            "title": "Current Name"
+          },
+          "previous_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Previous Names"
+          },
+          "birth_date": {
+            "type": "string",
+            "title": "Birth Date"
+          },
+          "gender": {
+            "type": "string",
+            "enum": [
+              "male",
+              "female",
+              "other",
+              "unknown"
+            ],
+            "title": "Gender"
+          },
+          "telecom": {
+            "items": {
+              "$ref": "#/components/schemas/PatientContactPoint"
+            },
+            "type": "array",
+            "title": "Telecom"
+          },
+          "addresses": {
+            "items": {
+              "$ref": "#/components/schemas/PatientAddress"
+            },
+            "type": "array",
+            "title": "Addresses"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "active",
+          "current_name",
+          "previous_names",
+          "birth_date",
+          "gender",
+          "telecom",
+          "addresses"
+        ],
+        "title": "PatientDto"
+      },
+      "PatientReplace": {
+        "properties": {
+          "current_name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Current Name"
+          },
+          "previous_names": {
+            "items": {
+              "type": "string",
+              "maxLength": 200,
+              "minLength": 1
+            },
+            "type": "array",
+            "title": "Previous Names"
+          },
+          "birth_date": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "title": "Birth Date"
+          },
+          "gender": {
+            "type": "string",
+            "enum": [
+              "male",
+              "female",
+              "other",
+              "unknown"
+            ],
+            "title": "Gender"
+          },
+          "telecom": {
+            "items": {
+              "$ref": "#/components/schemas/PatientContactPoint"
+            },
+            "type": "array",
+            "title": "Telecom"
+          },
+          "addresses": {
+            "items": {
+              "$ref": "#/components/schemas/PatientAddress"
+            },
+            "type": "array",
+            "title": "Addresses"
+          },
+          "synthetic": {
+            "type": "boolean",
+            "const": true,
+            "title": "Synthetic"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "active": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "current_name",
+          "birth_date",
+          "gender",
+          "synthetic"
+        ],
+        "title": "PatientReplace"
       },
       "PatientResource": {
         "properties": {
@@ -1468,8 +2477,44 @@
             "type": "array",
             "title": "Extension"
           },
+          "birthDate": {
+            "type": "string",
+            "format": "date",
+            "title": "Birthdate"
+          },
+          "gender": {
+            "type": "string",
+            "enum": [
+              "male",
+              "female",
+              "other",
+              "unknown"
+            ],
+            "title": "Gender"
+          },
+          "telecom": {
+            "items": {
+              "$ref": "#/components/schemas/PatientContactPoint"
+            },
+            "type": "array",
+            "title": "Telecom"
+          },
+          "address": {
+            "items": {
+              "$ref": "#/components/schemas/PatientAddress"
+            },
+            "type": "array",
+            "title": "Address"
+          },
           "text": {
-            "$ref": "#/components/schemas/FhirNarrative"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FhirNarrative"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -1479,7 +2524,8 @@
           "active",
           "name",
           "extension",
-          "text"
+          "birthDate",
+          "gender"
         ],
         "title": "PatientResource"
       },
@@ -1645,6 +2691,25 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "ApiError": {
+        "type": "object",
+        "required": [
+          "detail",
+          "message_key",
+          "correlation_id"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string"
+          },
+          "message_key": {
+            "type": "string"
+          },
+          "correlation_id": {
+            "type": "string"
+          }
+        }
       }
     },
     "securitySchemes": {

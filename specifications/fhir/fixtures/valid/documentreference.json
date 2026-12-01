@@ -1,0 +1,21 @@
+{
+  "resourceType": "DocumentReference",
+  "id": "document-s02-valid",
+  "status": "current",
+  "subject": { "reference": "Patient/patient-s02-valid" },
+  "date": "2026-01-01T00:00:00Z",
+  "content": [
+    {
+      "attachment": {
+        "contentType": "text/plain",
+        "title": "Synthetic fixture",
+        "size": 1,
+        "hash": "LXEWQrcmsEQBYnyp+6wy9chTD7GQPMTbAiWHF5IaSIE=",
+        "data": "eA=="
+      }
+    }
+  ],
+  "extension": [
+    { "url": "urn:lifeledger:synthetic-data", "valueBoolean": true }
+  ]
+}

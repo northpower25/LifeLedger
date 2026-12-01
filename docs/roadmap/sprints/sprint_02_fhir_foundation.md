@@ -1,16 +1,20 @@
 **Gültigkeitsvermerk:** Diese frühe Planung ist nicht der Vertrag des aktuellen
 Offline-Slices. Dieser erlaubt nur `Patient`, `DocumentReference` und
-`MedicationStatement`; insbesondere `Coverage` sowie zusätzliche Identitäts-
-und FHIR-Felder sind nicht automatisch freigegeben. Der Slice beansprucht keine
+`MedicationStatement`; `Coverage` und zusätzliche Identitätsfelder gehören
+zur Sprint-02-Erweiterung. Der Slice beansprucht keine
 vollständige HL7-Validator-/Profilkonformität. Umfang und Normen müssen vor
-Erweiterung in [Sprint 07](sprint_07_vitafabric_contracts.md) entschieden
-werden. Siehe [Implementation Contract](../implementation/first-offline-slice.md).
+Erweiterung mit den Verträgen und Abhängigkeiten aus
+[Sprint 07](sprint_07_vitafabric_contracts.md) abgestimmt werden.
+Siehe [Implementation Contract](../../implementation/first-offline-slice.md).
 
 # Sprint 02 - FHIR Foundation
 
 ## Ziel
 
-Migration der Kernobjekte auf FHIR-konforme Strukturen.
+Erweiterung der bestehenden FHIR-R4-Datenstrukturen um das freigegebene
+Patient DTO, Coverage und den Offline-Export. Für `Attachment.hash` gilt die
+im Profil dokumentierte SHA-256-Ausnahme; sie ist keine vollständige
+FHIR-R4-Konformitätsbehauptung.
 
 ## Sprint Outcome
 
@@ -60,7 +64,7 @@ Lokale Eingabeform
 Intern:
 
 - ISO Datum
-- Internationale Telefonnummer
+- Telefonnummer gemäß Sprint-02-MVP-Regex
 - FHIR-konforme Felder
 
 ---
@@ -110,9 +114,115 @@ other
 
 ---
 
+# Freigabekriterien nach Umsetzung
+
+Die Umsetzung darf erst freigegeben werden, wenn alle folgenden Kriterien
+erfüllt und mit synthetischen Testdaten nachgewiesen sind:
+
+## Fachliche Abnahme
+
+- [ ] Die vereinbarten Patientendaten werden vollständig erfasst, angezeigt,
+      gespeichert und exportiert.
+- [ ] Lokale Eingaben werden korrekt in die vereinbarten FHIR-R4-Felder
+      überführt; Anzeigeformat und gespeichertes Format bleiben getrennt.
+- [ ] Patient DTO umfasst aktuellen/frühere Namen, Geburtsdatum, Geschlecht,
+      Telekommunikation und Adressen gemäß Patient-Profil.
+- [ ] `Coverage`-CRUD speichert Payor-Anzeigenamen, Versicherungsnummer und
+      -land gemäß Coverage-Profil.
+- [ ] Patient, Coverage und DocumentReference werden per Soft Delete statt
+      physischem Löschen behandelt.
+
+## Technische und FHIR-Abnahme
+
+- [ ] Die erlaubten Ressourcentypen und Profile sind versioniert dokumentiert;
+      die Implementierung behauptet keine weitergehende HL7-Validator-
+      Konformität als tatsächlich geprüft.
+- [ ] Struktur-, Pflichtfeld-, Referenz-, Datums-, Geschlechts- und
+      Telefonnummernvalidierung weist ungültige Eingaben reproduzierbar zurück.
+- [ ] Für jede unterstützte Ressource existieren synthetische gültige und
+      ungültige Fixtures sowie automatisierte Vertragstests.
+- [ ] Speicherung, Lesen, Export und Backup/Restore bewahren die
+      vereinbarte FHIR-Struktur, Provenienz und Verschlüsselungsgrenze.
+- [ ] Frische Schema-v2-Einrichtung ist wiederholbar; vorhandene v1-Daten
+      werden nicht stillschweigend weiterverwendet.
+- [ ] Bestehende Patient-, DocumentReference- und MedicationStatement-
+      Abläufe funktionieren im neuen Schema; ungültige Ressourcen werden
+      fail-closed abgewiesen.
+- [ ] `Attachment.hash` bleibt SHA-256 und wird unverändert exportiert; die
+      dokumentierte Sprint-02-Abweichung von FHIR R4 SHA-1 wird nicht als
+      vollständige FHIR-Konformität ausgegeben.
+
+## Offline-, Sicherheits- und Regressionsprüfung
+
+- [ ] Die Tests laufen offline mit HL7 FHIR Validator 6.5.17 und den
+      gehashten Paketen R4 Core 4.0.1 und Extensions 5.2.0; fehlende Assets
+      führen sichtbar zum Fehler. Ein Terminologieserver oder Internetzugriff
+      ist nicht erforderlich.
+- [ ] Consent-, Capability-, Audit- und Outbox-Prüfungen gelten unverändert
+      auch für Coverage, Soft Deletes und Exporte.
+- [ ] Backup/Restore, Datenbankmigration und Wiederanlauf wurden mit der
+      Schema-Version 2 geprüft; v1-Backups werden sichtbar abgewiesen und ein
+      fehlgeschlagener Import hinterlässt keine Teiländerung.
+- [ ] API-, Schema-, Frontend- und Dokumentationstests sind erfolgreich; der
+      Windows-Clean-Environment-Test steht vor finaler Freigabe aus.
+
+## Freigabeentscheidung
+
+- [ ] FHIR-Vertrag und Profile durch die zuständigen Maintainer reviewed
+- [ ] Implementierung und Testprotokoll entsprechen exakt dem freigegebenen
+      Umfang
+- [ ] Keine offenen P0/P1-Fehler, keine unbelegte Konformitätsbehauptung
+- [ ] Dokumentation, API-Spezifikation und Roadmap sind aktualisiert
+
+## Umsetzungsprüfung vor Sprintstart
+
+**Stand 2026-12-01: Sprint-02-Implementierung läuft.** Der
+Projekteigentümer hat die offenen Entscheidungen zu Testdaten, Schema v2,
+Patient DTO, Coverage-Payor, Versicherungsnummer und -land, Soft Delete,
+Retention, Validatorreihe, Telefonformat, Dokument-Hash und Windows-Abnahme
+getroffen. Diese Zielverträge erweitern den
+bereits abgenommenen Drei-Ressourcen-Offline-Slice für Sprint 02; sie ändern
+dessen historische Abnahme nicht. Echte Gesundheitsdaten bleiben
+ausgeschlossen.
+
+Die Zielverträge liegen unter:
+
+- [Patient-Profil](../../../specifications/fhir/profiles/core_patient_profile.md)
+- [Coverage-Profil](../../../specifications/fhir/profiles/core_coverage_profile.md)
+- [Validator-Konfiguration](../../../specifications/fhir/validators/validator_configuration.md)
+- [Sprint-02-API](../../../specifications/contracts/sprint02_api_contract.md)
+
+Der API-/Datenbank-/Frontend-Implementierungsstart ist freigegeben. Die
+Ausführung der gepinnten HL7-Validator-Pakete und die Sprint-Freigabe bleiben
+gesperrt, bis alle nachfolgend genannten Validator-Artefakte und Nachweise
+vorliegen:
+
+- Die Validator-Version `6.5.17`, Core `4.0.1` und Extensions `5.2.0` sind
+  festgelegt. Die Validator-JAR-Prüfsumme ist in
+  [validator-lock.md](../../../specifications/fhir/validator-lock.md)
+  festgehalten; Paketprüfsummen fehlen, da die offiziellen Registry-Hosts in
+  der Entwicklungsumgebung nicht auflösbar waren. Der Java-Runtime-Pin und
+  reproduzierbare offline Validator-Läufe stehen ebenfalls noch aus.
+- Maschinenlesbare Patient-/Coverage-`StructureDefinition`-, ValueSet- und
+  Länder-Extension-Dateien sowie positive/negative Fixture-Paare sind
+  angelegt. Ihre Struktur muss noch mit dem gepinnten HL7-Validator und
+  Paketsets validiert werden. Sprint-02-OpenAPI JSON/YAML, Migration und
+  automatisierte API-/Projektstrukturtests sind vorhanden; diese belegen noch
+  keine HL7-Profilkonformität.
+- Die Entscheidung, SHA-256 in `Attachment.hash` unverändert zu behalten,
+  weicht von FHIR R4 SHA-1 ab. Für diese Attachments darf daher keine
+  vollständige FHIR-R4-Konformität behauptet werden; siehe
+  [Konformitätsmatrix](../../../specifications/fhir/conformance_matrix.md).
+- Der Windows-Clean-Environment-Test ist eine finale Freigabevoraussetzung,
+  aber kein Implementierungsstart-Blocker. Offene Sprint-05-Sicherheits- und
+  Release-Nachweise bleiben unberührt.
+
+---
+
 # Sprint-Abnahme
 
-- [ ] Patient FHIR-konform
-- [ ] Coverage vorhanden
-- [ ] Validierung aktiv
-- [ ] Internationale Speicherung
+- [ ] Patient und Coverage entsprechen den reviewed Sprint-02-Profilen
+- [ ] Coverage CRUD, Patient DTO und FHIR-Bundle-Export sind abgenommen
+- [ ] Die vereinbarte Validierung ist aktiv und durch Fixtures belegt
+- [ ] Schema-v2-Backup/Restore, Soft Delete und Retention-Verhalten sind geprüft
+- [ ] Windows-Clean-Environment-Test bestanden
