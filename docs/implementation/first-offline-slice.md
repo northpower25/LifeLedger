@@ -11,11 +11,13 @@ The Windows build and acceptance procedure, including a results form, is in
 
 **Later planning:** Sprint 02 has separate owner-approved extension contracts
 with technical acceptance still open; this document retains the original slice
-baseline. The proposed
-[Sprint 03A/03B identity expansion](../roadmap/sprints/sprint_03_security_identity.md)
-does not change the assumptions below: a separate recovery secret, Windows
-account authentication, Windows Hello and passkeys require decisions, reviewed
-contract changes and a migration strategy before implementation.
+baseline. The owner has now decided the Sprint 03 product scope in the
+[Identity & Authentication Specification](../../specifications/security/identity-authentication-sprint03.md)
+and [Sprint 03 plan](../roadmap/sprints/sprint_03_security_identity.md).
+Those decisions require reviewed technical contracts before implementation.
+The authentication, recovery, DEK-wrapping, and SQLite-at-rest assumptions
+below describe the original slice and do not claim that the Sprint 03
+requirements are implemented.
 
 **Acceptance update, 2026-12-01:** Sprint-01 functional acceptance was
 reported successful by the project owner with synthetic data. The immediate
@@ -45,7 +47,12 @@ connectors, external integrations, other FHIR resource types, cloud services
 and real health data are excluded. The Health Record is integrated in the
 desktop distribution, not implemented as a plugin.
 
-## Fixed implementation assumptions
+## Original First-Slice implementation assumptions
+
+The following assumptions describe the original First Offline Slice only.
+Where they conflict with the owner-decided Sprint 03 product requirements,
+they are historical implementation details that must be reconciled in the
+reviewed contracts before the extended requirements are implemented.
 
 These are bounded choices for this test slice, not questions or changes to
 architecture:

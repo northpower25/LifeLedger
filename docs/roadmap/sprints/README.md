@@ -17,10 +17,11 @@ Umsetzungsfreigabe.
 - [Prüfung der Sprints 01–04](review_sprints_01-04.md)
 
 Die ersten vier Dokumente stammen aus einer früheren, breiteren Planung.
-Sprint 02 wurde inzwischen erweitert und Sprint 03 neu aufgeteilt; der
-Review ist eine historische Bewertung, keine aktuelle Umsetzungsvorgabe.
-Neue Recovery- und Windows-Authentifizierungsverfahren benötigen vor ihrer
-Implementierung Entscheidungen, Vertragsänderungen und Sicherheitsreview.
+Sprint 02 wurde inzwischen erweitert und Sprint 03 durch den Projekteigentümer
+inhaltlich entschieden und in 03A/03B aufgeteilt. Der Review ist eine
+historische Bewertung, keine aktuelle Umsetzungsvorgabe. Die Sprint-03-
+Produkterfordernisse sind festgelegt; technische Recovery-, Schlüssel- und
+Windows-Verträge sowie Security-Review bleiben Implementierungsvoraussetzungen.
 
 ## Abgeleitete Folge-Sprints
 

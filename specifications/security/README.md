@@ -12,3 +12,7 @@ Health-data access remains mediated by VitaFabric, and storage adapters must
 not receive plaintext health data or keys.
 
 Part of the LifeLedger Platform Architecture: LifeLedger, VitaFabric, and LifeWeaver.
+
+The owner-decided Sprint 03 identity and authentication requirements, pending
+technical contract review, are recorded in
+[identity-authentication-sprint03.md](identity-authentication-sprint03.md).

@@ -18,6 +18,35 @@ oder wiederhergestellt. Ein v1-Backup ist sichtbar als inkompatibel
 abzuweisen. Es gibt keine automatische Retention oder physische
 Ressourcenlöschung.
 
+## Sprint 03 Recovery Decision
+
+Am 2026-12-02 hat der Projekteigentümer zwei getrennte Recovery-Ziele
+festgelegt:
+
+- **Authentication Recovery:** Recovery-Codes zur Wiederherstellung des
+  Anmeldezugangs nach Verlust des TOTP-Geräts. Diese Codes sind kein
+  Datenentschlüsselungs- oder Backup-Credential und dürfen nicht alle Faktoren
+  deaktivieren oder ohne Eigentumsnachweis Zugang gewähren.
+- **Data Recovery:** Ein Backup Recovery Secret für verschlüsselte Daten nach
+  Geräteverlust oder Anwendungsneuinstallation. Die Wiederherstellung darf
+  nicht ausschließlich vom ursprünglichen TPM oder Windows Hello abhängen.
+
+Das DEK soll laut Produktentscheidung durch passwortbasierte Ableitung, Backup
+Recovery Secret und optional TPM/Windows Hello geschützt werden. Die genaue
+Schlüsselhierarchie, Envelope-Form, Secret-Erzeugung und -Rotation, die
+Bestätigung des Eigentums, der Wiederherstellungsablauf und der Umgang mit
+Authentifizierungs-Credentials im Backup sind noch nicht technisch
+spezifiziert. Insbesondere ist offen, ob das bestehende Backup-Passphrase-
+Verfahren bestehen bleibt oder durch ein separates Recovery Secret ergänzt
+wird. Keines der Verfahren darf implementiert oder als verfügbar beschrieben
+werden, bevor diese Punkte in einem geprüften Vertragsupdate festgelegt sind.
+
+Sprint 03 verlangt zudem Nachweis der Verschlüsselung der lokalen Datenbank im
+Ruhezustand. Der First Offline Slice verschlüsselt Payloads, lässt aber
+SQLite-Metadaten sichtbar. Zu definieren und zu prüfen sind daher die
+Verschlüsselungsgrenze für Datenbankdatei, WAL, Journal, temporäre Dateien und
+Backup-Snapshot. Same-User-Isolation ist ausdrücklich nicht zugesichert.
+
 ---
 
 # Purpose

@@ -231,7 +231,8 @@ Request
 ```json
 {
   "username": "",
-  "password": ""
+  "password": "",
+  "totp_code": ""
 }
 ```
 
@@ -242,6 +243,15 @@ Response
   "session_id": ""
 }
 ```
+
+This example documents only the LifeLedger username/password login shape; it
+does not specify the Sprint 03 Windows Hello flow, authentication-method
+registration/change, recovery codes, or Backup Recovery Secret. The
+`totp_code` field records the owner-decided required factor, but this request
+is not yet the versioned Sprint 03 API schema. Before implementing either
+method, update and version the API schemas, routes, errors, audit behavior,
+and session invalidation rules against
+[`identity-authentication-sprint03.md`](../security/identity-authentication-sprint03.md).
 
 ---
 

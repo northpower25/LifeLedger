@@ -308,7 +308,8 @@ separat zu prüfen (RFC-0008).
 ## Bootstrap Ownership
 
 Der erste lokale Owner wird bei einer neuen Installation ausdrücklich angelegt;
-anschließend folgen Recovery-Key-Einrichtung, Zuordnung des ersten Geräts und
+anschließend folgen die getrennte Authentication-Recovery- und Data-Recovery-
+Einrichtung, Zuordnung des ersten Geräts und
 der initiale Consent-Kontext. Der Schlüssel darf erst als verwendbare Recovery
 gelten, wenn Erstellung, sichere Übergabe und Wiederherstellung spezifiziert
 und geprüft sind. Vor dem Anlegen dürfen keine
@@ -319,13 +320,22 @@ entsteht erst nach erfolgreicher Entsperrung. Auch der Zugriff auf eigene
 Daten benötigt einen ausdrücklich bestätigten, zweck- und operationsgebundenen
 Owner-Consent und eine Capability; ein UI-Häkchen allein ersetzt keine Prüfung.
 
-Das erste MFA-Setup muss offline durchführbar sein. Welche Faktoren,
-verpflichtende Aktivierung, Verlust- und Recovery-Verfahren gelten, ist noch
-nicht beschlossen; kein behaupteter MFA-Schutz ohne Umsetzung und Prüfung.
+Das erste MFA-Setup und die Kernanmeldung müssen offline durchführbar sein.
+Der Projekteigentümer hat am 2026-12-02 für Sprint 03 zwei verpflichtende
+Methoden entschieden: LifeLedger-Benutzername plus Passwort plus TOTP sowie
+aktueller Windows-Benutzer plus Windows Hello plus TOTP. Windows-Login oder
+Hello allein sind nicht ausreichend. Authentication Recovery (Recovery-Codes
+für verlorenes TOTP-Gerät) und Data Recovery (Backup Recovery Secret) sind
+getrennt zu spezifizieren. Erzeugung, sichere Übergabe, Faktorbindung,
+Eigentumsnachweis und Wiederherstellung müssen vor Implementierung technisch
+festgelegt und geprüft werden; die Entscheidung ist keine Aussage über
+bereits vorhandene Funktionalität. Siehe
+[`identity-authentication-sprint03.md`](../specifications/security/identity-authentication-sprint03.md).
 Bootstrapping muss bei Unterbrechung atomar fortgesetzt oder zurückgerollt
 werden; ein zweiter gleichzeitiger Bootstrap wird verweigert. Ein kompromittiertes
-lokales Konto wird dadurch nicht ausgeschlossen. Konkrete KDF-Parameter,
-Schlüsselspeicher und Wiederherstellung sind Startfragen.
+lokales Konto wird dadurch nicht ausgeschlossen. Konkrete Faktorprotokolle,
+KDF-Parameter, DEK-Wrapping und Schlüsselspeicher sind vor Umsetzung zu
+reviewen.
 
 ## 8. Scope-Modell
 
