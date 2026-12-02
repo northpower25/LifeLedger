@@ -1,11 +1,10 @@
-**Gültigkeitsvermerk:** Diese frühe Planung ist nicht der Vertrag des aktuellen
-Offline-Slices. Dieser erlaubt nur `Patient`, `DocumentReference` und
-`MedicationStatement`; `Coverage` und zusätzliche Identitätsfelder gehören
-zur Sprint-02-Erweiterung. Der Slice beansprucht keine
-vollständige HL7-Validator-/Profilkonformität. Umfang und Normen müssen vor
-Erweiterung mit den Verträgen und Abhängigkeiten aus
-[Sprint 07](sprint_07_vitafabric_contracts.md) abgestimmt werden.
-Siehe [Implementation Contract](../../implementation/first-offline-slice.md).
+**Gültigkeitsvermerk:** Sprint 02 erweitert den früheren Offline-Slice um
+`Coverage`, weitere Patientendaten und einen FHIR-Import. Der historische
+[Implementation Contract](../../implementation/first-offline-slice.md)
+beschreibt den vorherigen Drei-Ressourcen-Slice. Für Sprint 02 gelten die
+unten verlinkten Erweiterungsverträge. Die Implementierung beansprucht keine
+vollständige HL7-Validator-/Profilkonformität; siehe auch
+[Sprint 07](sprint_07_vitafabric_contracts.md).
 
 # Sprint 02 - FHIR Foundation
 
@@ -31,14 +30,15 @@ Folgende Ressourcen existieren:
 
 ## Felder
 
-- Vorname
-- Nachname
+- Aktueller Name als ein Textfeld (keine getrennte Erfassung von Vor- und Nachname)
 - Geburtsdatum
 - Geschlecht
 
 ## Intern speichern
 
 FHIR Patient
+
+Der aktuelle Name wird in `Patient.name.text` gespeichert.
 
 ## Tests
 
@@ -97,8 +97,14 @@ Ein erster erweiterbarer Importpfad ist umgesetzt: JSON-Einzelressourcen und
 R4-Bundles mit `Patient`, `Coverage`, `MedicationStatement` und
 `DocumentReference`; andere Ressourcentypen werden gezählt, protokolliert und
 übersprungen. Die Desktop-App zeigt eine Vorschau und verlangt bei möglichen
-Treffern eine ausdrückliche Aktion. Feldänderungen werden einzeln bestätigt;
-wiederholte Einträge werden nicht nach Array-Position zugeordnet. Schreib-
+Treffern eine ausdrückliche Aktion. Für jedes abweichende Feld wird zwischen
+vorhandenem Wert und Importwert entschieden; ohne vollständige Auswahl ist
+der Commit gesperrt. Nach erfolgreichem Import wird die Patientenauswahl
+aktualisiert und das Formular des ausgewählten Patienten neu befüllt. Dabei
+können ungespeicherte Formulareingaben überschrieben werden; vor einem Import
+sollten sie gespeichert werden. Ein Aktualisierungsfehler wird angezeigt,
+ohne den bereits erfolgreichen Import rückgängig zu machen.
+Wiederholte Einträge werden nicht nach Array-Position zugeordnet. Schreib-
 Autorisierung, Patientreferenzen, Vorschauablauf, Dokumenthash-Deduplizierung
 und atomare Commit-/Rollback-Grenzen werden serverseitig geprüft.
 
@@ -164,9 +170,9 @@ erfüllt und mit synthetischen Testdaten nachgewiesen sind:
       physischem Löschen behandelt.
 - [ ] FHIR-Import einschließlich feldweiser Konfliktentscheidung und
       fehlgeschlagenem atomarem Import ist mit synthetischen Daten geprüft.
-- [ ] Nach erfolgreichem Import oder Zusammenführen werden die Patientendaten
+- [x] Nach erfolgreichem Import oder Zusammenführen werden die Patientendaten
       in der geöffneten Sitzung ohne erneute Anmeldung aktualisiert und
-      angezeigt.
+      angezeigt. Vom Projekteigentümer am 2026-12-02 im Windows-Test bestätigt.
 
 ## Technische und FHIR-Abnahme
 
@@ -212,7 +218,11 @@ erfüllt und mit synthetischen Testdaten nachgewiesen sind:
 
 ## Umsetzungsprüfung vor Sprintstart
 
-**Stand 2026-12-01: Sprint-02-Implementierung läuft.** Der
+**Stand 2026-12-02:** Der Projekteigentümer hat Sprint 02 im ursprünglichen
+Abnahmeabschnitt als freigegeben gekennzeichnet und die unmittelbare Anzeige
+importierter Änderungen im Windows-Test bestätigt. Die nachstehend
+beschriebenen technischen Nachweise für eine vollständige Sprint- bzw.
+Release-Abnahme sind weiterhin offen. Der
 Projekteigentümer hat die offenen Entscheidungen zu Testdaten, Schema v2,
 Patient DTO, Coverage-Payor, Versicherungsnummer und -land, Soft Delete,
 Retention, Validatorreihe, Telefonformat, Dokument-Hash und Windows-Abnahme
@@ -261,6 +271,24 @@ vorliegen:
 ---
 
 # Sprint-Abnahme
+
+## Ursprüngliche Freigabe des Projekteigentümers
+
+Die folgenden Häkchen wurden vom Projekteigentümer auf `main` gesetzt
+(Commit `a0a849b`); sie bleiben unverändert dokumentiert:
+
+- [x] Patient FHIR-konform
+- [x] Coverage vorhanden
+- [x] Validierung aktiv
+- [x] Internationale Speicherung
+
+Diese Freigabe und der erfolgreiche Funktionstest sind keine technischen
+Nachweise für eine vollständige HL7-FHIR- oder Profilkonformität: die
+Implementierung validiert derzeit begrenzt lokal, nicht mit dem gepinnten
+HL7-Validator. Insbesondere bleiben die SHA-256-Abweichung für
+`Attachment.hash` und die unten aufgeführten Nachweise zu beachten.
+
+## Erweiterte technische Abnahmekriterien
 
 - [ ] Patient und Coverage entsprechen den reviewed Sprint-02-Profilen
 - [ ] Coverage CRUD, Patient DTO und FHIR-Bundle-Export sind abgenommen

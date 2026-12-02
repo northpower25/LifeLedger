@@ -1,13 +1,14 @@
 # Sprint 02 API Contract
 
 Version: 1.0.0 (Zielversion)  
-Status: Umsetzung in Arbeit; Sprint-Abnahme ausstehend  
+Status: Projekteigentümer-Freigabe dokumentiert; technische Release-Nachweise offen
+
 Owner: VitaFabric / Platform API
 
 Dieser Vertrag erweitert die bestehenden Slice-API-Endpunkte. Das generierte
 [OpenAPI-Artefakt](../../docs/implementation/openapi.json) enthält bereits
-die Sprint-02-Routen; HL7-Validator-Integration und Abnahme sind offen. Er
-ersetzt weder
+die Sprint-02-Routen; HL7-Validator-Integration und technische Release-Abnahme
+sind offen. Er ersetzt nicht
 [RFC-0016](../../rfc/0016-platform-api-contract-standards.md). FHIR-R4-Profile:
 [Patient](../fhir/profiles/core_patient_profile.md) und
 [Coverage](../fhir/profiles/core_coverage_profile.md). Nur synthetische Daten.
@@ -123,8 +124,13 @@ importiertem Wert angezeigt. Für jedes abweichende Feld muss der Benutzer
 ausdrücklich „Vorhandenen Wert beibehalten“ oder „Importwert übernehmen“
 wählen; ohne vollständige Feldentscheidungen ist der Commit gesperrt.
 Zusammenführungen übernehmen ausschließlich Felder, für die der Importwert
-gewählt wurde. Coverage-
-Konflikte werden über Identifier, MedicationStatement-Konflikte über
+gewählt wurde. Nach erfolgreichem Commit lädt die Desktop-App die
+Patientenliste und die Daten des ausgewählten Patienten erneut; das
+Patientenformular wird ohne erneute Anmeldung aktualisiert. Dabei können
+ungespeicherte Formulareingaben überschrieben werden. Scheitert die
+Aktualisierung, bleibt der erfolgreiche Import gespeichert und die App zeigt
+einen Fehler an. Coverage-Konflikte werden über Identifier,
+MedicationStatement-Konflikte über
 Ressourcen-ID oder Identifier und DocumentReference-Konflikte über
 Ressourcen-ID oder Attachment-Hash gefunden. Ein identischer Dokument-Hash
 wird zur Vermeidung eines Duplikats zwingend übersprungen. Wiederholte
@@ -227,9 +233,10 @@ Gepinnt sind HL7 Validator `6.5.17`, `hl7.fhir.r4.core#4.0.1` und
 [Lockdatei](../fhir/validator-lock.md) eingetragen. Entpackte Pakete liegen vor;
 die Core-Archivprüfsumme und Herkunft sind nicht verifiziert. Die freigegebene
 R4-Variante wurde bereitgestellt und lokal gehasht; ein Registerabgleich fehlt.
-Der Validator benötigt zudem Cross-Version- und R4-Terminologiepakete, die
-noch nicht für die Anwendung bereitgestellt und vollständig lizenzgeprüft
-sind. Nach temporärer Bereitstellung versucht er weiterhin
+Der Validator benötigt zudem Cross-Version- und R4-Terminologiepakete. Das
+R4-Terminologiearchiv liegt im Repository, ist aber ebenso wie die temporär
+bereitgestellten Cross-Version-Dateien noch nicht für die Anwendung
+bereitgestellt und vollständig lizenzgeprüft. Nach temporärer Bereitstellung versucht er weiterhin
 `hl7.terminology#null` online aufzulösen. Die
 Java-Runtime und ein erfolgreicher Offline-Lauf der
 vorhandenen Profile und positiven/negativen Fixtures fehlen noch. Diese Lücken
