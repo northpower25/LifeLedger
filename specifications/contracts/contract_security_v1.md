@@ -192,21 +192,29 @@ Plugins may never own identity.
 
 # Authentication Requirements
 
-Supported V1
+The First Offline Slice currently implements local Owner credentials. The
+Sprint 03 product-owner decision dated 2026-12-02 adds two required local
+authentication methods for the same LifeLedger User ID:
 
 ```text
-Local User
+LifeLedger username + password + TOTP
+Current Windows user + Windows Hello + TOTP
 ```
 
-Future
+TOTP is mandatory for both methods. Neither Windows login nor Windows Hello
+alone is sufficient. Authentication and method changes work offline. Cloud
+components, Microsoft Accounts, Google Accounts, and external identity
+providers are outside Sprint 03 scope. Windows Hello is a local-device factor;
+recovery must not depend exclusively on one device or TPM.
 
-```text
-Passkeys
-OIDC
-External Identity
-```
-
-Not required in V1.
+The detailed product requirements are in
+[`identity-authentication-sprint03.md`](../security/identity-authentication-sprint03.md).
+The Windows protocol, DEK wrapping, recovery, and API schemas require a
+reviewed technical specification before implementation. Target platforms are
+Windows 11 and Windows 10 22H2 or newer. Windows Hello PIN, fingerprint and
+facial recognition are in scope; passkeys use native Windows Hello providers
+subject to verified offline support and compatible APIs. This scope decision
+does not assert that these methods are implemented.
 
 ---
 
@@ -217,6 +225,11 @@ Minimum Length
 ```text
 14 characters
 ```
+
+The Sprint 03 owner decision confirms this minimum for LifeLedger passwords.
+The current First Offline Slice accepts 12 characters; handling existing
+synthetic accounts and password-length measurement requires a transition
+specification. This password decision does not change backup-passphrase rules.
 
 Recommended
 
@@ -265,19 +278,11 @@ Plaintext
 
 # Multi Factor Authentication
 
-Architecture must support MFA.
-
-Offline capable.
-
-Allowed
-
-```text
-TOTP
-```
-
-Not mandatory for V1 user workflows.
-
-MFA support remains required in architecture. 
+MFA is mandatory in the Sprint 03 authentication workflows, not merely an
+architectural capability. TOTP is required for both normal login methods. A
+reviewed Authentication Recovery flow may replace a lost TOTP factor only
+after its specified ownership proof; it must not disable every factor or
+recover/decrypt health data.
 
 ---
 
@@ -343,6 +348,15 @@ Documents
 Exports
 ```
 
+Sprint 03 requires full encryption at rest of local data stores, including the
+database, WAL, SHM, temporary files, backups and document storage. The current
+Slice encrypts resource payloads but leaves SQLite operational metadata
+visible and does not meet the new target. The concrete implementation,
+including journal, snapshots, OS-created artifacts, crash recovery and proof
+that sensitive plaintext is not persisted, must be specified and verified.
+Do not assume main-database encryption automatically covers WAL, SHM or
+temporary files.
+
 ---
 
 # Key Management
@@ -374,6 +388,13 @@ Integration
 Storage Adapter
 ```
 
+For Sprint 03 the DEK must remain recoverable after loss/replacement of the
+Windows device. The owner-approved product model requires password-derived,
+Backup Recovery Secret, and optional TPM/Windows Hello protection. Exact
+wrapping, composition, rotation, and recovery procedures are not yet
+specified. Authentication Recovery codes and the Backup Recovery Secret are
+separate systems; neither may be silently substituted for the other.
+
 
 
 ---
@@ -394,6 +415,12 @@ Restore requires:
 Passphrase
 Integrity Verification
 ```
+
+The Sprint 03 Data Recovery flow adds a Backup Recovery Secret for recovery
+after device loss or reinstallation. Its relationship to the existing backup
+passphrase and the backup envelope/DEK wrappers must be defined in the
+reviewed Backup & Restore contract before implementation. This secret is not
+an Authentication Recovery code.
 
 ---
 

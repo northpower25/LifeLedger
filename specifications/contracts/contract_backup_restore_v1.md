@@ -18,6 +18,44 @@ oder wiederhergestellt. Ein v1-Backup ist sichtbar als inkompatibel
 abzuweisen. Es gibt keine automatische Retention oder physische
 Ressourcenlöschung.
 
+## Sprint 03 Recovery Decision
+
+Am 2026-12-02 hat der Projekteigentümer zwei getrennte Recovery-Ziele
+festgelegt:
+
+- **Authentication Recovery:** Recovery-Codes zur Wiederherstellung des
+  Anmeldezugangs nach Verlust des TOTP-Geräts. Diese Codes sind kein
+  Datenentschlüsselungs- oder Backup-Credential und dürfen nicht alle Faktoren
+  deaktivieren oder ohne Eigentumsnachweis Zugang gewähren.
+- **Data Recovery:** Ein Backup Recovery Secret für verschlüsselte Daten nach
+  Geräteverlust oder Anwendungsneuinstallation. Die Wiederherstellung darf
+  nicht ausschließlich vom ursprünglichen TPM oder Windows Hello abhängen.
+  Sie setzt ein intaktes, zugängliches Backup und das zugehörige Secret
+  voraus; nach dem letzten Backup entstandene Änderungen sind nicht enthalten.
+
+Das DEK soll laut Produktentscheidung durch passwortbasierte Ableitung, Backup
+Recovery Secret und optional TPM/Windows Hello geschützt werden. Die genaue
+Schlüsselhierarchie, Envelope-Form, Secret-Erzeugung und -Rotation, die
+Bestätigung des Eigentums, der Wiederherstellungsablauf und der Umgang mit
+Authentifizierungs-Credentials im Backup sind noch nicht technisch
+spezifiziert. Insbesondere ist offen, ob das bestehende Backup-Passphrase-
+Verfahren bestehen bleibt oder durch ein separates Recovery Secret ergänzt
+wird. Keines der Verfahren darf implementiert oder als verfügbar beschrieben
+werden, bevor diese Punkte in einem geprüften Vertragsupdate festgelegt sind.
+
+Sprint 03 verlangt vollständige Verschlüsselung lokaler Datenbestände im
+Ruhezustand, einschließlich Datenbank, WAL, SHM, temporärer Dateien, Backups
+und Dokumentenspeicher. Der First Offline Slice verschlüsselt Payloads, lässt
+aber SQLite-Metadaten sichtbar und erfüllt das neue Ziel nicht. Die konkrete
+Umsetzung und der Nachweis für Journale, Backup-Snapshots, Absturzpfade und
+betriebssystemseitig erzeugte Artefakte sind noch zu spezifizieren.
+Same-User-Isolation ist ausdrücklich nicht zugesichert.
+
+Für den Backup-Restore gilt als Sprint-03-Abnahmeziel ≤ 30 Sekunden mit einem
+synthetischen Testdatensatz. Datensatz, Testhardware, Messgrenzen und Verfahren
+müssen vor der Abnahme dokumentiert werden; das ältere allgemeine 60-Sekunden-
+Ziel unten ist für diese Sprint-03-Abnahme nicht maßgeblich.
+
 ---
 
 # Purpose
