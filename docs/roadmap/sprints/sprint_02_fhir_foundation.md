@@ -164,6 +164,9 @@ erfüllt und mit synthetischen Testdaten nachgewiesen sind:
       physischem Löschen behandelt.
 - [ ] FHIR-Import einschließlich feldweiser Konfliktentscheidung und
       fehlgeschlagenem atomarem Import ist mit synthetischen Daten geprüft.
+- [ ] Nach erfolgreichem Import oder Zusammenführen werden die Patientendaten
+      in der geöffneten Sitzung ohne erneute Anmeldung aktualisiert und
+      angezeigt.
 
 ## Technische und FHIR-Abnahme
 

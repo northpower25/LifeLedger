@@ -302,7 +302,7 @@ export default function App() {
     setPatientPostalCode(typeof address?.postalCode === "string" ? address.postalCode : "");
     setPatientCity(typeof address?.city === "string" ? address.city : "");
     setPatientCountry(typeof address?.country === "string" ? address.country : "");
-  }, [selectedPatient]);
+  }, [patients, selectedPatient]);
 
   async function setup(event: FormEvent) {
     await submit(event, async () => {

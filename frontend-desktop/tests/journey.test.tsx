@@ -267,6 +267,65 @@ test("FHIR import previews unsupported-resource warnings and requires an explici
   expect((await screen.findByRole("status")).textContent).toContain("importierte Ressourcen: 1");
 });
 
+test("FHIR import refreshes the selected patient's editable data immediately after merge", async () => {
+  let imported = false;
+  const patient = (gender: string) => ({
+    id: "existing-patient", active: true, current_name: "Max Mustermann",
+    previous_names: [], birth_date: "1985-03-10", gender, telecom: [], addresses: [],
+  });
+  const preview = {
+    preview_id: "preview-patient-refresh", source: "EXTERNAL_FHIR_FILE",
+    resource_count: 1, supported_count: 1, unsupported_count: 0, field_count: 1,
+    warning_count: 0, warnings: [],
+    resources: [{
+      key: "patient", resource_type: "Patient", original_id: "external-patient",
+      patient_reference: null, display: "Max Mustermann", deduplicate: false,
+      field_count: 1, warnings: [], matches: [{
+        id: "existing-patient", label: "Max Mustermann", reason: "name_and_birth_date",
+        field_options: [{ path: "gender", current: "male", imported: "female", repeating: false }],
+      }],
+    }],
+  };
+  mocks.api.mockImplementation(async (path: string, options: RequestInit = {}) => {
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
+    if (path === "/owner/unlock") return { access_token: "synthetic-token" };
+    if (path === "/backup/history") return [];
+    if (path === "/patients") return [patient(imported ? "female" : "male")];
+    if (path === "/import/fhir/preview") return preview;
+    if (path === "/import/fhir/commit") {
+      expect(JSON.parse(String(options.body))).toEqual({
+        preview_id: "preview-patient-refresh",
+        decisions: [{
+          candidate_key: "patient",
+          action: "merge",
+          target_id: "existing-patient",
+          fields: ["gender"],
+        }],
+      });
+      imported = true;
+      return { resource_count: 1, field_count: 1, unsupported_count: 0, warning_count: 0, warnings: [] };
+    }
+    if (path.endsWith("/coverage-dates") || path.startsWith("/coverages?beneficiary_id=") || path.endsWith("/timeline")) return [];
+    throw new Error(`Unexpected request: ${path}`);
+  });
+
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 12 Zeichen)"), { target: { value: "synthetic-password" } });
+  fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
+  await waitFor(() => expect((screen.getByLabelText("Geschlecht") as HTMLSelectElement).value).toBe("male"));
+
+  const file = new File(['{"resourceType":"Patient"}'], "synthetic-fhir.json", { type: "application/json" });
+  Object.defineProperty(file, "text", { value: async () => '{"resourceType":"Patient"}' });
+  fireEvent.change(screen.getByLabelText("FHIR-JSON-Datei"), { target: { files: [file] } });
+  fireEvent.click(screen.getByRole("button", { name: "FHIR-Import prüfen" }));
+  fireEvent.change(await screen.findByLabelText("Aktion: Max Mustermann"), { target: { value: "merge" } });
+  fireEvent.click(screen.getByLabelText(/Importwert übernehmen/));
+  fireEvent.click(screen.getByRole("button", { name: "FHIR-Import übernehmen" }));
+
+  await waitFor(() => expect((screen.getByLabelText("Geschlecht") as HTMLSelectElement).value).toBe("female"));
+});
+
 test("FHIR import requires explicit conflict and field choices", async () => {
   const preview = {
     preview_id: "preview-conflict", source: "LIFELEDGER_EXPORT",
