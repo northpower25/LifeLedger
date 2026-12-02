@@ -533,13 +533,19 @@ export default function App() {
       setFhirActions({});
       setFhirFile(undefined);
       if (fhirFileInput.current) fhirFileInput.current.value = "";
-      await refreshPatients();
-      if (selectedPatientRef.current) {
-        await Promise.all([refreshTimeline(), refreshCoverages()]);
+      try {
+        await refreshPatients();
+        if (selectedPatientRef.current) {
+          await Promise.all([refreshTimeline(), refreshCoverages()]);
+        }
+      } catch {
+        setError(text("fhirImportRefreshFailed"));
       }
     } catch (failure) {
       const code = failure instanceof Error ? ` (${failure.message})` : "";
-      setError(`${text("fhirImportFailed")}${code}`);
+      setError(failure instanceof Error && failure.message === "import_patient_mismatch"
+        ? text("fhirImportPatientMismatch")
+        : `${text("fhirImportFailed")}${code}`);
       setFhirPreview(undefined);
       setFhirActions({});
     } finally {
@@ -971,6 +977,9 @@ export default function App() {
                                     {item.matches.map((match) => <option key={match.id} value={match.id}>{match.label}</option>)}
                                   </select>
                                 </label>
+                              )}
+                              {item.matches.length === 1 && target && (
+                                <p>{text("fhirMatchTarget")}: {target.label}</p>
                               )}
                               {target && target.field_options.map((field) => (
                                 <label key={field.path} className="fhir-import-field">

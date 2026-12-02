@@ -127,6 +127,17 @@ Feldeinträge werden nicht nach Array-Position zusammengeführt: eine eindeutige
 fachliche Zuordnung wird verwendet, bei Mehrdeutigkeit bleibt der Eintrag
 separat.
 
+Mehrere Coverage-Ressourcen in derselben Datei dürfen trotz gleicher
+Versicherungsnummer eigenständige Datensätze sein, etwa bei unterschiedlichen
+Statuswerten. Sie werden mit einer Warnung getrennt vorgeschlagen. Vorhandene
+Coverage-Treffer erscheinen jeweils zur ausdrücklichen Auswahl; „Neu anlegen“
+bleibt auch bei bereits angezeigten Treffern möglich. Bei „Neu anlegen“ wird
+eine neue Vorschau verlangt, wenn sich die Treffermenge oder ein angezeigter
+Treffer geändert hat; bei „Zusammenführen“ wird das gewählte Ziel geprüft.
+Ein vorhandener Datensatz darf beim Zusammenführen nicht unbemerkt einem
+anderen Patienten zugeordnet werden; bei unterschiedlicher Zuordnung wird der
+gesamte Import mit `import_patient_mismatch` abgebrochen.
+
 Eingebettete Attachments werden lokal dekodiert und auf 10 MiB begrenzt.
 Remote-URLs werden weder abgerufen noch validiert; sie bleiben als URL erhalten
 und werden in der UI als offline nicht verfügbar markiert. Nicht unterstützte

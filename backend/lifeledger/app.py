@@ -2086,6 +2086,13 @@ def create_app(
                 if duplicate:
                     if item["resource_type"] == "DocumentReference":
                         item["deduplicate"] = True
+                    elif item["resource_type"] == "Coverage":
+                        warning = (
+                            "Multiple Coverage resources in this file share an identifier; "
+                            "they remain separate records."
+                        )
+                        item["warnings"].append(warning)
+                        warnings.append(warning)
                     else:
                         raise ImportProblem(
                             "duplicate_import_resource",
@@ -2211,7 +2218,14 @@ def create_app(
                 ]
             match_data = []
             for resource_id, current, reason in matches:
-                label = _patient_dto(current)["current_name"] if resource_type == "Patient" else resource_id
+                if resource_type == "Patient":
+                    label = _patient_dto(current)["current_name"]
+                elif resource_type == "Coverage":
+                    payors = current.get("payor", [])
+                    display = payors[0].get("display", "Coverage") if payors else "Coverage"
+                    label = f"{display} — {current.get('status', '')} — {resource_id}"
+                else:
+                    label = resource_id
                 match_data.append({
                     "id": resource_id,
                     "label": label,
@@ -2356,14 +2370,24 @@ def create_app(
                     f'SELECT resource_id, payload FROM "{table}" WHERE owner_id = ?',
                     (session.owner_id,),
                 ).fetchall()
-                if any(
-                    _import_identity_matches(
+                current_matches = {
+                    row["resource_id"]: current
+                    for row in rows
+                    for current in [
+                        _open_resource(session.key, table, row["resource_id"], row["payload"])
+                    ]
+                    if _import_identity_matches(
                         resource_type,
-                        _open_resource(session.key, table, row["resource_id"], row["payload"]),
+                        current,
                         item["resource"],
                         item["original_id"],
                     )
-                    for row in rows
+                }
+                preview_match_ids = {match["id"] for match in item["matches"]}
+                snapshots = dict(preview["existing"].get(resource_type, []))
+                if (
+                    set(current_matches) != preview_match_ids
+                    or any(current != snapshots.get(resource_id) for resource_id, current in current_matches.items())
                 ):
                     raise HTTPException(status.HTTP_409_CONFLICT, "import_target_changed")
 
@@ -2485,7 +2509,7 @@ def create_app(
                 if not match_info:
                     raise HTTPException(status.HTTP_400_BAD_REQUEST, "import_match_not_allowed")
                 row = connection.execute(
-                    f'SELECT payload FROM "{table}" WHERE owner_id = ? AND resource_id = ?',
+                    f'SELECT patient_id, payload FROM "{table}" WHERE owner_id = ? AND resource_id = ?',
                     (session.owner_id, decision.target_id),
                 ).fetchone()
                 expected = next(
@@ -2494,6 +2518,8 @@ def create_app(
                 )
                 if row is None or expected is None:
                     raise HTTPException(status.HTTP_409_CONFLICT, "import_target_changed")
+                if row["patient_id"] != patient_id:
+                    raise HTTPException(status.HTTP_409_CONFLICT, "import_patient_mismatch")
                 existing = _open_resource(session.key, table, decision.target_id, row["payload"])
                 if import_source_hash(json.dumps(existing, sort_keys=True)) != import_source_hash(json.dumps(expected, sort_keys=True)):
                     raise HTTPException(status.HTTP_409_CONFLICT, "import_target_changed")

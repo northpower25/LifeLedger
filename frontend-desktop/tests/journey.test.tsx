@@ -267,6 +267,65 @@ test("FHIR import previews unsupported-resource warnings and requires an explici
   expect((await screen.findByRole("status")).textContent).toContain("importierte Ressourcen: 1");
 });
 
+test("FHIR import requires explicit conflict and field choices", async () => {
+  const preview = {
+    preview_id: "preview-conflict", source: "LIFELEDGER_EXPORT",
+    resource_count: 2, supported_count: 2, unsupported_count: 0, field_count: 5,
+    warning_count: 0, warnings: [],
+    resources: [{
+      key: "patient", resource_type: "Patient", original_id: "patient-source",
+      patient_reference: null, display: "Testperson", deduplicate: false,
+      field_count: 2, warnings: [], matches: [{
+        id: "patient-existing", label: "Testperson", reason: "name_and_birth_date",
+        field_options: [{ path: "gender", current: "unknown", imported: "female", repeating: false }],
+      }],
+    }, {
+      key: "coverage", resource_type: "Coverage", original_id: "coverage-source",
+      patient_reference: "patient-source", display: "Testversicherung", deduplicate: false,
+      field_count: 3, warnings: [], matches: [
+        { id: "active", label: "Testversicherung — active — active", reason: "coverage_identifier", field_options: [] },
+        { id: "cancelled", label: "Testversicherung — cancelled — cancelled", reason: "coverage_identifier", field_options: [] },
+      ],
+    }],
+  };
+  mocks.api.mockImplementation(async (path: string, options: RequestInit = {}) => {
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
+    if (path === "/owner/unlock") return { access_token: "synthetic-token" };
+    if (path === "/backup/history" || path === "/patients") return [];
+    if (path === "/import/fhir/preview") return preview;
+    if (path === "/import/fhir/commit") {
+      expect(JSON.parse(String(options.body))).toEqual({
+        preview_id: "preview-conflict",
+        decisions: [
+          { candidate_key: "patient", action: "merge", target_id: "patient-existing", fields: ["gender"] },
+          { candidate_key: "coverage", action: "merge", target_id: "cancelled", fields: [] },
+        ],
+      });
+      return { resource_count: 2, field_count: 1, unsupported_count: 0, warning_count: 0, warnings: [] };
+    }
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 12 Zeichen)"), { target: { value: "synthetic-password" } });
+  fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
+  const input = await screen.findByLabelText("FHIR-JSON-Datei");
+  const file = new File(["{}"], "synthetic.json", { type: "application/json" });
+  Object.defineProperty(file, "text", { value: async () => "{}" });
+  fireEvent.change(input, { target: { files: [file] } });
+  fireEvent.click(screen.getByRole("button", { name: "FHIR-Import prüfen" }));
+  const commit = await screen.findByRole("button", { name: "FHIR-Import übernehmen" }) as HTMLButtonElement;
+  expect(commit.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText("Aktion: Testperson"), { target: { value: "merge" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: /gender:/ }));
+  fireEvent.change(screen.getByLabelText("Aktion: Testversicherung"), { target: { value: "merge" } });
+  expect(commit.disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText("Bestehender Datensatz: Testversicherung"), { target: { value: "cancelled" } });
+  expect(commit.disabled).toBe(false);
+  fireEvent.click(commit);
+  expect((await screen.findByRole("status")).textContent).toContain("importierte Ressourcen: 2");
+});
+
 test("a delayed coverage response cannot replace the newly selected patient's coverages", async () => {
   let resolveFirst!: (value: unknown) => void;
   const pending = new Promise((resolve) => { resolveFirst = resolve; });

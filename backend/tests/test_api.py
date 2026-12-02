@@ -269,6 +269,118 @@ def test_fhir_import_bundle_resolves_full_url_and_accepts_external_coverage(tmp_
     assert coverages.json()[0]["identifier"] == []
 
 
+def test_fhir_import_export_with_shared_coverage_identifier(tmp_path):
+    source, _, _, _ = create_client(tmp_path / "source")
+    patient_id = source.post("/api/v1/patients", json=patient_request()).json()["id"]
+    first = source.post("/api/v1/coverages", json=coverage_request(patient_id))
+    second = source.post("/api/v1/coverages", json=coverage_request(patient_id))
+    assert first.status_code == second.status_code == 201
+    assert source.delete(f"/api/v1/coverages/{first.json()['id']}").status_code == 204
+    exported = source.get("/api/v1/export/fhir").json()
+
+    empty, _, _, _ = create_client(tmp_path / "empty")
+    response = empty.post("/api/v1/import/fhir/preview", json={"content": json.dumps(exported)})
+    assert response.status_code == 200, response.text
+    preview = response.json()
+    assert len(preview["resources"]) == 3
+    assert any("share an identifier" in warning for warning in preview["warnings"])
+    result = empty.post("/api/v1/import/fhir/commit", json={
+        "preview_id": preview["preview_id"],
+        "decisions": [{"candidate_key": item["key"], "action": "new"} for item in preview["resources"]],
+    })
+    assert result.status_code == 200, result.text
+    imported_patient = empty.get("/api/v1/patients").json()[0]
+    coverages = empty.get(
+        "/api/v1/coverages", params={"beneficiary_id": imported_patient["id"]}
+    ).json()
+    assert len(coverages) == 2
+    assert {coverage["status"] for coverage in coverages} == {"active", "cancelled"}
+    assert len({coverage["id"] for coverage in coverages}) == 2
+    assert all(coverage["beneficiary"]["reference"] == f"Patient/{imported_patient['id']}" for coverage in coverages)
+
+    response = source.post("/api/v1/import/fhir/preview", json={"content": json.dumps(exported)})
+    assert response.status_code == 200, response.text
+    preview = response.json()
+    decisions = []
+    for item in preview["resources"]:
+        matches = item["matches"]
+        if item["resource_type"] == "Patient":
+            assert len(matches) == 1
+            target_id = matches[0]["id"]
+        else:
+            assert len(matches) == 2
+            target_id = item["original_id"]
+            assert target_id in {match["id"] for match in matches}
+        decisions.append({
+            "candidate_key": item["key"], "action": "merge",
+            "target_id": target_id, "fields": [],
+        })
+    result = source.post("/api/v1/import/fhir/commit", json={
+        "preview_id": preview["preview_id"], "decisions": decisions,
+    })
+    assert result.status_code == 200, result.text
+    assert len(source.get("/api/v1/patients").json()) == 1
+    assert len(source.get("/api/v1/coverages", params={"beneficiary_id": patient_id}).json()) == 2
+
+    preview = source.post(
+        "/api/v1/import/fhir/preview", json={"content": json.dumps(exported)}
+    ).json()
+    invalid_decisions = [{
+        "candidate_key": item["key"],
+        "action": "new" if item["resource_type"] == "Patient" else "merge",
+        **({} if item["resource_type"] == "Patient" else {
+            "target_id": item["original_id"], "fields": [],
+        }),
+    } for item in preview["resources"]]
+    invalid = source.post("/api/v1/import/fhir/commit", json={
+        "preview_id": preview["preview_id"], "decisions": invalid_decisions,
+    })
+    assert invalid.status_code == 409
+    assert invalid.json()["detail"] == "import_patient_mismatch"
+    assert len(source.get("/api/v1/patients").json()) == 1
+    assert len(source.get("/api/v1/coverages", params={"beneficiary_id": patient_id}).json()) == 2
+
+    preview = source.post(
+        "/api/v1/import/fhir/preview", json={"content": json.dumps(exported)}
+    ).json()
+    assert all(item["matches"] for item in preview["resources"])
+    result = source.post("/api/v1/import/fhir/commit", json={
+        "preview_id": preview["preview_id"],
+        "decisions": [{"candidate_key": item["key"], "action": "new"} for item in preview["resources"]],
+    })
+    assert result.status_code == 200, result.text
+    patients = source.get("/api/v1/patients").json()
+    assert len(patients) == 2
+    new_patient_id = next(patient["id"] for patient in patients if patient["id"] != patient_id)
+    new_coverages = source.get(
+        "/api/v1/coverages", params={"beneficiary_id": new_patient_id}
+    ).json()
+    assert len(new_coverages) == 2
+    assert {coverage["status"] for coverage in new_coverages} == {"active", "cancelled"}
+
+
+def test_fhir_import_new_decision_rejects_matches_created_after_preview(tmp_path):
+    client, _, _, _ = create_client(tmp_path)
+    resource = {
+        "resourceType": "Patient",
+        "name": [{"use": "official", "text": "Synthetic patient"}],
+        "birthDate": "1985-03-10",
+        "gender": "unknown",
+    }
+    preview = client.post(
+        "/api/v1/import/fhir/preview", json={"content": json.dumps(resource)}
+    ).json()
+    assert not preview["resources"][0]["matches"]
+    assert client.post("/api/v1/patients", json=patient_request()).status_code == 201
+    response = client.post("/api/v1/import/fhir/commit", json={
+        "preview_id": preview["preview_id"],
+        "decisions": [{"candidate_key": preview["resources"][0]["key"], "action": "new"}],
+    })
+    assert response.status_code == 409
+    assert response.json()["detail"] == "import_target_changed"
+    assert len(client.get("/api/v1/patients").json()) == 1
+
+
 def test_fhir_import_round_trip_is_idempotent_for_document_hashes(tmp_path):
     client, _, _, _ = create_client(tmp_path)
     attachment = base64.b64encode(b"Synthetic import round trip").decode()
