@@ -252,6 +252,11 @@ is not yet the versioned Sprint 03 API schema. Before implementing either
 method, update and version the API schemas, routes, errors, audit behavior,
 and session invalidation rules against
 [`identity-authentication-sprint03.md`](../security/identity-authentication-sprint03.md).
+Authentication-method changes require re-authentication, new-method
+registration and atomic storage; failed registration or storage leaves the
+previous method active. After a successful commit the session ends and only
+the new method may be used. Detailed request/response and crash-safe rollback
+semantics remain to be specified.
 
 ---
 

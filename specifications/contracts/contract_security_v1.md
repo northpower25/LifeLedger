@@ -202,15 +202,18 @@ Current Windows user + Windows Hello + TOTP
 ```
 
 TOTP is mandatory for both methods. Neither Windows login nor Windows Hello
-alone is sufficient. Authentication and method changes work offline. No cloud
-component, Microsoft Account, Google Account, or external identity provider
-may be required. Windows Hello is a local-device factor; recovery must not
-depend exclusively on one device or TPM.
+alone is sufficient. Authentication and method changes work offline. Cloud
+components, Microsoft Accounts, Google Accounts, and external identity
+providers are outside Sprint 03 scope. Windows Hello is a local-device factor;
+recovery must not depend exclusively on one device or TPM.
 
 The detailed product requirements are in
 [`identity-authentication-sprint03.md`](../security/identity-authentication-sprint03.md).
 The Windows protocol, DEK wrapping, recovery, and API schemas require a
-reviewed technical specification before implementation. This scope decision
+reviewed technical specification before implementation. Target platforms are
+Windows 11 and Windows 10 22H2 or newer. Windows Hello PIN, fingerprint and
+facial recognition are in scope; passkeys use native Windows Hello providers
+subject to verified offline support and compatible APIs. This scope decision
 does not assert that these methods are implemented.
 
 ---
@@ -222,6 +225,11 @@ Minimum Length
 ```text
 14 characters
 ```
+
+The Sprint 03 owner decision confirms this minimum for LifeLedger passwords.
+The current First Offline Slice accepts 12 characters; handling existing
+synthetic accounts and password-length measurement requires a transition
+specification. This password decision does not change backup-passphrase rules.
 
 Recommended
 
@@ -340,12 +348,14 @@ Documents
 Exports
 ```
 
-Sprint 03 additionally requires a DEK-protected local database and acceptance
-evidence for encryption at rest. The current Slice implementation encrypts
-resource payloads but leaves SQLite operational metadata visible; this
-existing behavior alone does not demonstrate full database-file encryption.
-The approved at-rest boundary, including WAL, journal, temporary files, and
-crash recovery, must be specified before implementation.
+Sprint 03 requires full encryption at rest of local data stores, including the
+database, WAL, SHM, temporary files, backups and document storage. The current
+Slice encrypts resource payloads but leaves SQLite operational metadata
+visible and does not meet the new target. The concrete implementation,
+including journal, snapshots, OS-created artifacts, crash recovery and proof
+that sensitive plaintext is not persisted, must be specified and verified.
+Do not assume main-database encryption automatically covers WAL, SHM or
+temporary files.
 
 ---
 

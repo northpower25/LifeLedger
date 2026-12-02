@@ -1,9 +1,9 @@
 # Sprint 03 Identity & Authentication Requirements
 
-Version: 0.1
+Version: 0.2
 
-Status: Product-owner decisions recorded; technical contract and security
-review required before implementation.
+Status: Product-owner decisions recorded; technical details and contract
+alignment remain to be completed for each affected implementation work item.
 
 Decision date: 2026-12-02
 
@@ -18,6 +18,8 @@ select cryptographic key-wrapping, Windows APIs, or recovery protocol details.
   or mandatory network connection.
 - Extend identity and authentication only. Health-data features and formats
   are unchanged. Use synthetic data for all development and acceptance tests.
+- Continue the existing slice's single local Primary Owner per database; a
+  multi-user or family expansion is not introduced by these decisions.
 - Identity, authentication, consent, capability enforcement, and resource
   access remain separate. Every health-data operation continues through the
   existing authorized VitaFabric boundary.
@@ -39,9 +41,26 @@ Both methods are supported for the same internal user:
 | LifeLedger user | LifeLedger username, password, and TOTP authenticator |
 | Windows user | Current Windows user, Windows Hello (PIN, biometrics, or supported passkey), and TOTP authenticator |
 
+Target platforms are Windows 11 and Windows 10 version 22H2 or newer.
+Windows Hello PIN, fingerprint and facial recognition are in scope; passkeys
+are to use native Windows Hello providers. Availability, offline behavior,
+and security properties of the actual provider, API and hardware combinations
+must be verified; do not assume Windows Hello and a passkey are identical.
+Microsoft documents [Windows WebAuthn APIs](https://learn.microsoft.com/en-us/windows/security/identity-protection/hello-for-business/webauthn-apis)
+for Windows 10 and 11, with some features varying by Windows version; this
+does not prove the selected LifeLedger integration meets the offline and
+local-account requirements.
+The Identity Service owns the internal user identity; a Windows user is an
+alternative authenticator, not another LifeLedger identity.
+
 Neither a Windows login alone nor Windows Hello alone is sufficient.
 Password-only access is prohibited. TOTP remains mandatory in both methods.
 Core authentication must work offline.
+
+The LifeLedger password has a minimum length of 14 characters. This decision
+does not change the separate backup passphrase rules. The current slice
+accepts 12-character passwords; existing synthetic test accounts require an
+explicit handling decision, not a silent lockout or reset.
 
 The Windows method binds the current Windows identity to the existing
 LifeLedger User ID; it does not create another LifeLedger identity or rely on
@@ -62,10 +81,12 @@ User ID. On successful registration, the current session is ended, the user
 is logged out, and the next login accepts only the newly selected method.
 There is no health-data migration.
 
-The registration/change operation must not leave the account with an
-unintended combination of old and new methods after interruption. Exact
-atomicity, rollback, and recovery behavior are technical contract decisions
-that must be settled before implementation.
+Registration followed by saving the new active method must be atomic from the
+user's perspective. If registration or storage fails, the old method remains
+active. On successful commit, the old session ends, logout follows, and only
+the new method may authenticate. Failure and interruption handling must not
+leave an unintended combination of methods; crash-safe commit, rollback of
+native registration and cross-process session behavior need technical design.
 
 ## 4. Recovery domains
 
@@ -83,6 +104,10 @@ that must be settled before implementation.
 
 - A Backup Recovery Secret supports encrypted-data recovery after device loss
   or application reinstallation.
+- Device-loss recovery depends on an intact, accessible backup and the
+  corresponding recovery secret. Changes made after the last backup cannot
+  be recovered from that backup; recovery from missing or corrupt backups is
+  not guaranteed.
 - Data recovery and Authentication Recovery are separate systems, credentials,
   procedures, and audit events. Neither secret may silently act as the other.
 - Recovery must work without cloud services and must survive device/TPM loss.
@@ -106,12 +131,18 @@ DEK or combines factors, wrapper KDF/parameters, rotation, revocation,
 backup representation, and crash-safe update behavior are intentionally not
 specified yet.
 
-The acceptance requirement says the database is encrypted at rest. The
-existing slice instead encrypts resource payloads while exposing SQLite schema
-and operational metadata. The required at-rest boundary—including SQLite
-metadata, WAL/journal/temp files, and crash recovery—must be decided and
-verified; payload encryption alone must not be reported as satisfying full
-database-file encryption.
+The Sprint 03 target is full at-rest encryption for all local data stores:
+database, WAL, SHM, temporary files, backups and document storage. The existing
+slice encrypts resource payloads but exposes SQLite schema and operational
+metadata, and therefore does not meet that target. The chosen design must
+cover these artifacts, journals, snapshots and interrupted writes, and
+demonstrate that no sensitive plaintext is persisted, including by components
+outside the application's direct file writes. In particular, verify how the
+chosen SQLite encryption implementation handles SHM and temporary files;
+do not assume that encryption of the main database automatically covers them.
+OS swap, crash dumps, installer and platform-created artifacts need an explicit
+threat/boundary assessment. Any uncovered persistent artifact is a gap, not a
+completed encryption claim.
 
 Required algorithms include Argon2id and AES-256-GCM. This does not by itself
 define a complete key hierarchy or establish that a database implementation
@@ -134,6 +165,9 @@ must be defined without weakening fail-closed data access.
 Use synthetic accounts and records only. At minimum verify:
 
 - valid and invalid LifeLedger username/password/TOTP authentication;
+- passwords shorter than 14 characters are rejected for new LifeLedger
+  credentials; passwords meeting the minimum follow the applicable remaining
+  password rules;
 - invalid TOTP and password are denied without exposing which credential
   component was correct;
 - recovery code after TOTP-device loss, including reuse/revocation behavior;
@@ -143,33 +177,51 @@ Use synthetic accounts and records only. At minimum verify:
   User ID/data preservation, old-method rejection, and interrupted change;
 - data recovery after reinstall and onto a replacement device without the
   original TPM/Hello device, using only the defined Data Recovery procedure;
-- encrypted database and backup at rest, including any temporary database
-  artifacts within the agreed boundary;
+- encrypted local database, WAL, SHM, temporary files, backups and document
+  storage at rest, including crash/interruption scenarios;
 - offline use and system/application restart;
 - audit coverage, session invalidation, and no secret leakage in logs.
 
 Tests must state that Same-User-Isolation is not assessed or claimed.
 
-## 8. Decisions and evidence required before implementation
+### Performance acceptance targets
 
-The product scope above is decided. The following technical details are not:
+- Cold start: ≤ 5 seconds.
+- Login: ≤ 2 seconds.
+- Backup restore: ≤ 30 seconds with a synthetic test dataset.
 
-1. **Identity model and username:** Whether the existing single local
-   Owner/User maps one-to-one to a LifeLedger username or whether Sprint 03
-   introduces multiple local users; define username normalization/case rules,
-   uniqueness, authentication-method binding, and recovery/change behavior.
-   The current slice exposes `display_name`, not a login username.
+The test hardware, dataset size/content, timing start/end points, measurement
+method, treatment of human Windows Hello/TOTP interaction, and repeatability
+must be documented before acceptance. The numbers are targets, not measured
+results. Do not silently reinterpret the limits or weaken Argon2id/MFA to
+meet them.
+
+## 8. Remaining technical design and evidence
+
+The product decisions above permit the start of 03A preparation and
+contract-compatible work. The following details are technical work items,
+not a blanket block on the whole sprint. Affected implementation must not
+proceed until its relevant design and contracts are resolved; an actual
+product tradeoff must be escalated rather than silently decided.
+
+1. **Identity model and username:** Bind the existing single local Owner/User
+   to one stable internal ID. Define username normalization/case rules,
+   authentication-method binding, and recovery/change behavior. The current
+   slice exposes `display_name`, not a login username.
 2. **Factor composition:** How Windows identity, Hello cryptographic proof,
    and TOTP are verified and bound together. Specify supported Windows
-   versions, local account types, PIN/biometric/passkey semantics, offline
-   behavior, and whether an unlocked OS session alone has any authority.
+   local account types, native provider/API capabilities, PIN/biometric/passkey
+   semantics, offline behavior, and confirmation that an unlocked OS session
+   alone has no LifeLedger access authority. Verify the supported Windows
+   versions and hardware in the decided platform matrix.
 3. **DEK wrapping:** Specify exact key hierarchy and wrappers for password,
    recovery secret, and TPM/Hello, including entropy/KDF parameters, key
    rotation, revocation, zeroization, and what each successful login proves.
-4. **Database-at-rest boundary:** Decide full database-file encryption versus
-   a narrower explicitly accepted boundary; cover WAL, journal, temporary
-   files, crash recovery, backup snapshots, metadata leakage, and verification
-   method. This must reconcile with the current slice contract before coding.
+4. **Database-at-rest design:** Implement the decided full-encryption target
+   without silently narrowing it; identify and verify DB, WAL, SHM, journal,
+   temp files, snapshots, metadata, crash recovery and relevant OS artifacts.
+   Reconcile the current slice contract before coding; an infeasible boundary
+   requires explicit product escalation.
 5. **Recovery semantics:** Define authentication-code generation and
    ownership proof; define Backup Recovery Secret generation, entropy,
    confirmation, safe offline handoff, number of uses, storage, rotation,
@@ -181,33 +233,36 @@ The product scope above is decided. The following technical details are not:
 6. **Backup relationship:** Decide how Backup Recovery Secret relates to the
    current backup passphrase, whether backups contain the DEK wrapper set, and
    how a recovery secret can recover data without restoring a lost device key.
-7. **Method-change transaction:** Define re-authentication requirements,
-   new-method proof, atomic commit/rollback on interruption, session
+7. **Method-change transaction:** Implement the decided re-authentication,
+   new-method registration and atomic rollback requirements; specify new-method
+   proof, native-registration cleanup on interruption, session
    invalidation, old-wrapper removal, and behavior if the new method becomes
    unavailable mid-change.
-8. **Current security-contract discrepancies:** The approved security
-   contract says a 14-character minimum and disallows usernames in passwords;
-   the running slice accepts passwords from 12 characters. Decide whether
-   Sprint 03 preserves the 14-character rule and how existing test accounts
-   are handled. Resolve the legacy username-only API example and the older
-   statement that MFA is not mandatory.
+8. **Password compatibility:** The 14-character minimum is decided; define
+   handling of existing 12–13 character synthetic accounts and the meaning
+   of length (including Unicode). Do not alter the separate backup-passphrase
+   rule without a decision.
 9. **Threat model and review:** Define the protected attacker/platform boundary
-   beyond the explicit Same-User-Isolation exclusion; name architecture,
-   Windows-platform, and independent security reviewers; specify test hardware
-   and evidence artifacts. No real-health-data or production-security
-   approval is implied.
-10. **Performance and resource budgets:** Set measurable login/setup latency,
-    Argon2id memory/CPU, database read/write overhead, backup/restore duration,
-    and recovery limits on supported hardware. Whole-database encryption,
-    repeated key derivation, and Windows Hello prompts may affect responsiveness,
-    memory use, import time, and restore time; no target or benchmark hardware
-    has been selected.
+   beyond the explicit Same-User-Isolation exclusion. The product decision
+   does not require an independent security reviewer for synthetic Sprint 03
+   work; independent review remains a prerequisite for production/beta/public
+   release. Repository governance still requires security-sensitive changes
+   to receive a security review by the applicable maintainer; if no specialist
+   is assigned, repository maintainers provide interim review. Record the
+   actual review and evidence, not an assumed approval.
+10. **Performance measurement:** Apply the decided cold-start, login and
+    restore targets above. Define and document hardware, dataset and timing
+    methodology; report measurements. Whole-database encryption, repeated key
+    derivation and Windows Hello prompts may affect responsiveness, memory,
+    import time and restore time.
 
 ## 9. Contract status
 
 This specification captures the product-owner decisions dated 2026-12-02.
-Before implementation it must be reviewed and cross-linked from the
-Security, Backup/Restore, API, and First Offline Slice contracts. Technical
-choices above require explicit decisions and a reviewed migration plan for
-authentication credentials and DEK wrappers. Database-format migration and
-health-data migration are not part of Sprint 03.
+The Security, Backup/Restore, API, and First Offline Slice contracts must be
+kept consistent and reviewed for each affected work item. Technical choices
+require an appropriate design and reviewed transition plan for authentication
+credentials and DEK wrappers. Database-format migration and health-data
+migration from earlier product versions are not part of Sprint 03; whether
+existing synthetic data are reset or retained for the new encrypted storage
+must still be handled explicitly.

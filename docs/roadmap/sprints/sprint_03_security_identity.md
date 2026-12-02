@@ -1,9 +1,10 @@
 # Sprint 03 – Security & Identity
 
 **Status: Produktscope vom Projekteigentümer am 02.12.2026 entschieden;
-technische Umsetzung gesperrt, bis Spezifikation, Vertragsabgleich und
-Security-Review abgeschlossen sind.** Es wird kein Code im Rahmen dieser
-Planungsänderung umgesetzt.
+Sprint 03A kann mit Vorbereitung und vertragskonformer Arbeit beginnen.**
+Technische Entwürfe und Vertragsabgleich erfolgen vor der jeweils betroffenen
+Implementierung; Governance-Reviews bleiben erforderlich. Im Rahmen dieser
+Planungsänderung wird kein Code umgesetzt.
 
 Die verbindlichen Produktanforderungen und offenen technischen Entscheidungen
 stehen in der [Sprint-03-Identity-Spezifikation](../../../specifications/security/identity-authentication-sprint03.md).
@@ -30,8 +31,10 @@ neue Identität, Datenbank oder Gesundheitsdaten. Unterstützt werden beide
 Wechselrichtungen. Der Wechsel erfordert Re-Authentifizierung mit der
 aktuellen Methode, Registrierung der neuen Methode, Session-Ende und
 automatische Abmeldung; der nächste Login akzeptiert ausschließlich die neue
-Methode. Es findet keine Gesundheitsdaten- oder Produktversionsmigration
-statt.
+Methode. Registrierung und Speicherung erfolgen atomar: Scheitert eines
+davon, bleibt die alte Methode aktiv. Es findet keine Gesundheitsdaten- oder
+Produktversionsmigration statt. Das LifeLedger-Passwort hat mindestens
+14 Zeichen; die Backup-Passphrase ist separat zu betrachten.
 
 Recovery ist in zwei getrennte Systeme aufgeteilt:
 
@@ -46,7 +49,9 @@ Der DEK schützt Datenbank, Dokumente, Anhänge und lokale Datenbestände.
 Vorgesehen sind Passwort-basierte Ableitung, Backup Recovery Secret sowie
 TPM/Windows Hello, wenn verfügbar. Hardwareverlust darf die Daten nicht
 unwiederbringlich machen. AES-256-GCM, Argon2id und verschlüsselte Backups
-bleiben verpflichtend.
+bleiben verpflichtend. Sprint 03 verlangt vollständige Verschlüsselung der
+lokalen Datenbestände einschließlich Datenbank, WAL, SHM, temporärer Dateien,
+Backups und Dokumentenspeicher.
 
 ## Umsetzungsschnitt
 
@@ -60,7 +65,7 @@ bleiben verpflichtend.
   falls nach Contract-Review erforderlich.
 - Recovery-Codes und Backup Recovery Secret als getrennte, offlinefähige
   Abläufe spezifizieren und nach Freigabe umsetzen.
-- DEK-Wrapping und at-rest Verschlüsselungsgrenze so spezifizieren, dass
+- DEK-Wrapping und vollständige at-rest Verschlüsselung so spezifizieren, dass
   Recovery unabhängig vom verlorenen Gerät funktioniert.
 
 ### Sprint 03B – Windows-Anmeldung
@@ -69,14 +74,13 @@ bleiben verpflichtend.
   integrieren.
 - Beide Methodenwechsel mit Re-Authentifizierung und ausschließlicher
   Aktivierung des Zielverfahrens umsetzen.
-- Windows-Versionen, unterstützte Konto-/Hello-Typen und Gerätewechsel anhand
-  der vorab freigegebenen Spezifikation testen.
+- Windows 11 und Windows 10 ab 22H2 unterstützen. Windows Hello per PIN,
+  Fingerabdruck oder Gesichtserkennung sowie Passkeys über native Windows-
+  Hello-Provider vorsehen; Gerätewechsel und Offline-Betrieb nachweisen.
 
 03B ist Teil des entschiedenen Sprint-03-Produktscopes, keine optionale
-Vision. Seine konkrete Windows-API und unterstützte Plattformmatrix sind noch
-nicht festgelegt. Kein Arbeitspaket darf eine Authentifizierungsmethode
-einführen, bevor die offenen Spezifikationspunkte entschieden und reviewed
-sind.
+Vision. Konkrete Windows-APIs und deren Offline-Verfügbarkeit auf der
+festgelegten Plattformmatrix sind vor der entsprechenden Umsetzung zu prüfen.
 
 ## Abnahme
 
@@ -95,24 +99,31 @@ erfordert mindestens:
   einschließlich der vereinbarten temporären Datenbankdateien.
 - Offline-Betrieb, System-/App-Neustart, Session-Widerruf und Audit ohne
   Geheimnis- oder Gesundheitsdaten in Logs.
-- Gemessene Login-/Setup-Latenz, Datenbank-Overhead und Backup-/Restore-Zeit
-  gegen vorab festgelegte Budgets auf unterstützter Hardware.
+- Cold Start ≤ 5 s, Login ≤ 2 s und Backup-Restore ≤ 30 s bei synthetischem
+  Testdatensatz. Testhardware, Datensatz, Messgrenzen und menschliche Eingabe
+  müssen vor der Abnahme festgelegt und dokumentiert werden.
 - Keine Behauptung von Same-User-Isolation.
 
-## Vor Implementierung verpflichtend
+## Start und verbleibende technische Arbeit
 
-1. Offene Entscheidungen aus Abschnitt 8 der
+1. Vorbereitung und Arbeiten innerhalb bestehender Verträge können beginnen.
+   Die technischen Punkte aus Abschnitt 8 der
    [Identity-Spezifikation](../../../specifications/security/identity-authentication-sprint03.md)
-   schließen: Username-Modell, Windows-Faktorprüfung, DEK- und
-   Datenbankverschlüsselung, beide Recovery-Protokolle, Backup-Beziehung,
-   atomarer Methodenwechsel, Passwortgrenze sowie Bedrohungsmodell und Review.
-2. Security-, Backup/Restore-, API- und Slice-Verträge konsistent aktualisieren;
-   RFC-/ADR- und Sicherheitsreview gemäß Governance durchführen.
+   sind vor der jeweiligen Funktion zu klären: Windows-Faktorprüfung, DEK-
+   Wrapping, vollständige Datenbankverschlüsselung, Recovery-Protokolle,
+   Backup-Beziehung und unterbrechungssicherer Methodenwechsel.
+2. Security-, Backup/Restore-, API- und Slice-Verträge vor der jeweils
+   betroffenen Implementierung konsistent aktualisieren; RFC-/ADR- und
+   Security-Review gemäß Repository-Governance durchführen. Ist kein
+   Spezialist benannt, übernehmen Repository-Maintainer das interimistische
+   Review. Ein unabhängiger Security-Reviewer ist für synthetische Sprint-03-
+   Arbeit nicht zusätzlich verlangt, bleibt aber vor Beta-, Public Release
+   oder echten Daten erforderlich.
 3. Implementierungs-, Test- und Migrationsplan für Authentifizierungs-
    Credentials und DEK-Wrapper freigeben. Gesundheitsdaten- und
    Produktversionsmigration sind explizit nicht Teil des Sprints.
-4. Unterstützte Windows-Umgebung, Testgeräte und geforderte Nachweisartefakte
-   festlegen. Offene Sprint-05-Laufzeit-/IPC-Gates bleiben separate Befunde.
+4. Konkrete Testgeräte, Messmethode und Nachweisartefakte festlegen. Offene
+   Sprint-05-Laufzeit-/IPC-Gates bleiben separate Befunde.
 
 Diese Planungsfreigabe ist weder eine Produktionsfreigabe noch eine Freigabe
 für echte Gesundheitsdaten.

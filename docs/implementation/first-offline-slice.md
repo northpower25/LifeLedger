@@ -17,7 +17,9 @@ and [Sprint 03 plan](../roadmap/sprints/sprint_03_security_identity.md).
 Those decisions require reviewed technical contracts before implementation.
 The authentication, recovery, DEK-wrapping, and SQLite-at-rest assumptions
 below describe the original slice and do not claim that the Sprint 03
-requirements are implemented.
+requirements are implemented. Sprint 03A preparation and work compatible with
+existing contracts may begin; the relevant technical design and contract
+changes must be resolved before implementing each affected feature.
 
 **Acceptance update, 2026-12-01:** Sprint-01 functional acceptance was
 reported successful by the project owner with synthetic data. The immediate

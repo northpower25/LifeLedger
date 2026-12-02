@@ -20,8 +20,9 @@ Die ersten vier Dokumente stammen aus einer früheren, breiteren Planung.
 Sprint 02 wurde inzwischen erweitert und Sprint 03 durch den Projekteigentümer
 inhaltlich entschieden und in 03A/03B aufgeteilt. Der Review ist eine
 historische Bewertung, keine aktuelle Umsetzungsvorgabe. Die Sprint-03-
-Produkterfordernisse sind festgelegt; technische Recovery-, Schlüssel- und
-Windows-Verträge sowie Security-Review bleiben Implementierungsvoraussetzungen.
+Produkterfordernisse sind festgelegt; Technische Recovery-, Schlüssel- und
+Windows-Verträge sowie Governance-Review bleiben für die jeweils betroffene
+Implementierung erforderlich; 03A-Vorbereitung kann beginnen.
 
 ## Abgeleitete Folge-Sprints
 
