@@ -562,6 +562,57 @@
         }
       }
     },
+    "/api/v1/patients/{patient_id}/coverage-dates": {
+      "get": {
+        "tags": [
+          "Coverage"
+        ],
+        "summary": "Coverage Dates",
+        "operationId": "coverage_dates_api_v1_patients__patient_id__coverage_dates_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "patient_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Patient Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/CoverageDates"
+                  },
+                  "title": "Response Coverage Dates Api V1 Patients  Patient Id  Coverage Dates Get"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/coverages/{coverage_id}": {
       "get": {
         "tags": [
@@ -1475,6 +1526,38 @@
           "synthetic"
         ],
         "title": "CoverageCreate"
+      },
+      "CoverageDates": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "cancelled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancelled At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "created_at",
+          "cancelled_at"
+        ],
+        "title": "CoverageDates"
       },
       "DocumentAttachment": {
         "properties": {

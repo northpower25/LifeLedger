@@ -23,6 +23,7 @@ Coverage-Operationen sind:
 | `GET /api/v1/patients` | Patient DTOs auflisten | `READ_PATIENT` |
 | `GET /api/v1/coverages/{id}` | einzelne Coverage lesen: `200`, `404` | `READ_COVERAGE` |
 | `GET /api/v1/coverages?beneficiary_id={id}` | Coverage für einen Patienten auflisten | `READ_COVERAGE` |
+| `GET /api/v1/patients/{id}/coverage-dates` | lokale Anlage- und Stornozeitpunkte der Versicherungen | `READ_COVERAGE` |
 | `POST /api/v1/coverages` | Coverage anlegen | `WRITE_COVERAGE` |
 | `PUT /api/v1/coverages/{id}` | Coverage vollständig ersetzen | `WRITE_COVERAGE` |
 | `DELETE /api/v1/coverages/{id}` | Coverage soft-deaktivieren | `WRITE_COVERAGE` |
@@ -54,6 +55,11 @@ synthetische Kennzeichnung. Die Versicherungsnummer wird in
 Versicherungsland wird über die profilierte Extension
 `urn:lifeledger:fhir:StructureDefinition:coverage-country` (Version 1.0.0,
 `valueString`, ISO-3166-1-alpha-2) übertragen. `PUT` ist vollständiger Ersatz.
+Der separate Metadaten-Endpunkt liefert je Versicherung `id`, `created_at`
+und `cancelled_at` (UTC-Zeitstempel bzw. `null`, wenn nicht sicher bekannt).
+Er ermittelt den Zeitpunkt des aktuellen Stornozustands aus dem Audit; alte
+Audit-Einträge ohne ausreichende Statusinformation führen zu `null`, nicht zu
+einem geschätzten Datum. `PUT`-Statuswechsel und `DELETE` sind berücksichtigt.
 API-Fehler folgen dem RFC-0016-Fehlermodell: `400` Validierungsfehler, `401`
 nicht authentifiziert, `403` Consent/Capability verweigert, `404` nicht
 verfügbar, `409` Konflikt, `500` interner Fehler. Fehlerkörper enthalten
@@ -82,11 +88,27 @@ Coverage Payors enthalten nur `Reference.display`, keine Organization-
 Ressource. Der Export ist atomar hinsichtlich Autorisierung: fehlt Consent
 oder Lesefähigkeit für einen enthaltenen Ressourcentyp, wird der gesamte
 Export verweigert und kein partielles Bundle geliefert.
-Im aktuellen Import und künftig enthält `DocumentReference.content.attachment.hash`
+Im Export enthält `DocumentReference.content.attachment.hash`
 SHA-256. Der Hash wird beim Export unverändert übernommen. Dies ist die
 ausdrückliche Sprint-02-Ausnahme von FHIR R4 Attachment.hash (SHA-1), ohne
 Rekalkulation oder Migration; siehe
 [Validator-Konfiguration](../fhir/validators/validator_configuration.md).
+
+## 2a. FHIR-Import (Ziel, noch nicht implementiert)
+
+Der Nutzer entscheidet bei Konflikten durch Checkboxen pro Datenfeld zwischen
+vorhandenem und importiertem Wert. Bei wiederholbaren Elementen wie Adressen
+und Telefonnummern werden Einträge und deren Felder einzeln entschieden; die
+Zuordnung vorhandener und importierter Einträge darf nicht stillschweigend
+aus ihrer Reihenfolge abgeleitet werden. Vor einer Persistierung sind mindestens
+Vorschau, explizite Bestätigung, Schutz gegen Änderungen seit der Vorschau,
+Validierung, Referenzintegrität und Autorisierung für alle betroffenen
+Ressourcen sicherzustellen. Ressourcen, Audit und Outbox müssen atomar
+gespeichert werden; ein Fehler darf keine Teiländerungen hinterlassen. Das
+konkrete Zuordnungsverfahren wiederholbarer Elemente und der Umfang
+unterstützter Eingaben bedürfen vor der Implementierung weiterer Spezifikation. Bis dahin und
+solange die geforderte Offline-Validierung nicht nachgewiesen ist, existiert
+kein freigegebener Importpfad.
 
 ## 3. Consent, Capability und Audit
 
@@ -144,11 +166,16 @@ Validierungsfälle sind einzubeziehen. Der Windows Clean Environment Test ist
 Freigabekriterium, aber kein Blocker für Implementierung und lokale Tests.
 
 Gepinnt sind HL7 Validator `6.5.17`, `hl7.fhir.r4.core#4.0.1` und
-`hl7.fhir.uv.extensions#5.2.0`; der Validator-JAR-Hash ist in der
-[Lockdatei](../fhir/validator-lock.md) eingetragen. Paketprüfsummen konnten
-wegen nicht auflösbarer offizieller Registry-Hosts noch nicht erstellt werden.
-Auch die Java-Runtime, ausführbare StructureDefinitions und ein erfolgreicher
-Offline-Lauf der positiven/negativen Fixtures fehlen noch. Diese Lücken
+`hl7.fhir.uv.extensions.r4#5.2.0`; der Validator-JAR-Hash ist in der
+[Lockdatei](../fhir/validator-lock.md) eingetragen. Entpackte Pakete liegen vor;
+die Core-Archivprüfsumme und Herkunft sind nicht verifiziert. Die freigegebene
+R4-Variante wurde bereitgestellt und lokal gehasht; ein Registerabgleich fehlt.
+Der Validator benötigt zudem Cross-Version- und R4-Terminologiepakete, die
+noch nicht für die Anwendung bereitgestellt und vollständig lizenzgeprüft
+sind. Nach temporärer Bereitstellung versucht er weiterhin
+`hl7.terminology#null` online aufzulösen. Die
+Java-Runtime und ein erfolgreicher Offline-Lauf der
+vorhandenen Profile und positiven/negativen Fixtures fehlen noch. Diese Lücken
 blockieren nicht die Datenmodell-, API-, Frontend- und Migrationsarbeit,
 blockieren aber den Nachweis der Offline-Profilvalidierung und die Sprint-
 Freigabe.

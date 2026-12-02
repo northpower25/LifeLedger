@@ -422,6 +422,12 @@ class PatientDto(BaseModel):
     addresses: list[PatientAddress]
 
 
+class CoverageDates(BaseModel):
+    id: str
+    created_at: datetime
+    cancelled_at: datetime | None
+
+
 class DocumentCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     patient_id: str
@@ -848,6 +854,7 @@ def _record_resource(
     _audit(connection, session.owner_id, session.key, "FHIR_CREATED", {
         "resource_type": resource_type,
         "resource_id": resource_id,
+        **({"coverage_status": resource["status"]} if resource_type == "Coverage" else {}),
     })
     _outbox(
         connection,
@@ -1308,6 +1315,62 @@ def create_app(
         return resource
 
     @app.get(
+        "/api/v1/patients/{patient_id}/coverage-dates",
+        response_model=list[CoverageDates],
+        tags=["Coverage"],
+    )
+    def coverage_dates(patient_id: str, session: SessionDependency) -> list[dict[str, Any]]:
+        with transaction(db_path) as connection:
+            _authorize(connection, session, "Coverage", "read")
+            rows = connection.execute(
+                "SELECT resource_id, created_at, payload FROM coverages "
+                "WHERE owner_id = ? AND patient_id = ? ORDER BY created_at",
+                (session.owner_id, patient_id),
+            ).fetchall()
+            result = {
+                row["resource_id"]: {
+                    "id": row["resource_id"],
+                    "created_at": row["created_at"],
+                    "cancelled_at": None,
+                }
+                for row in rows
+            }
+            unresolved = {
+                row["resource_id"] for row in rows
+                if _open_resource(session.key, "coverages", row["resource_id"], row["payload"])["status"] == "cancelled"
+            }
+            if unresolved:
+                events = connection.execute(
+                    "SELECT event_id, event_type, occurred_at, payload FROM audit "
+                    "WHERE owner_id = ? AND event_type IN ('FHIR_CREATED', 'FHIR_UPDATED', 'FHIR_DELETED') "
+                    "ORDER BY rowid DESC",
+                    (session.owner_id,),
+                )
+                for event in events:
+                    details = _open(session.key, "audit", event["event_id"], event["payload"])
+                    resource_id = details.get("resource_id")
+                    if details.get("resource_type") != "Coverage" or resource_id not in unresolved:
+                        continue
+                    if event["event_type"] == "FHIR_UPDATED":
+                        before = details.get("coverage_status_before")
+                        after = details.get("coverage_status_after")
+                        if before == after == "cancelled":
+                            continue
+                        if before is not None and after == "cancelled":
+                            result[resource_id]["cancelled_at"] = event["occurred_at"]
+                    elif event["event_type"] == "FHIR_DELETED" or details.get("coverage_status") == "cancelled":
+                        result[resource_id]["cancelled_at"] = event["occurred_at"]
+                    unresolved.remove(resource_id)
+                    if not unresolved:
+                        break
+            for resource_id in result:
+                _audit(connection, session.owner_id, session.key, "FHIR_READ", {
+                    "resource_type": "Coverage",
+                    "resource_id": resource_id,
+                })
+            return list(result.values())
+
+    @app.get(
         "/api/v1/coverages",
         response_model=list[FhirCoverage],
         response_model_exclude_none=True,
@@ -1378,12 +1441,13 @@ def create_app(
         patient_id = _validate_coverage(resource, coverage_id)
         with transaction(db_path) as connection:
             _authorize(connection, session, "Coverage", "write")
-            exists = connection.execute(
-                "SELECT 1 FROM coverages WHERE owner_id = ? AND resource_id = ?",
+            existing = connection.execute(
+                "SELECT payload FROM coverages WHERE owner_id = ? AND resource_id = ?",
                 (session.owner_id, coverage_id),
             ).fetchone()
-            if exists is None:
+            if existing is None:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, "coverage_not_found")
+            previous = _open_resource(session.key, "coverages", coverage_id, existing["payload"])
             patient = connection.execute(
                 "SELECT 1 FROM patients WHERE owner_id = ? AND resource_id = ?",
                 (session.owner_id, patient_id),
@@ -1403,6 +1467,8 @@ def create_app(
             _audit(connection, session.owner_id, session.key, "FHIR_UPDATED", {
                 "resource_type": "Coverage",
                 "resource_id": coverage_id,
+                "coverage_status_before": previous["status"],
+                "coverage_status_after": resource["status"],
             })
             _outbox(connection, session.owner_id, session.key, "fhir.updated.v1", coverage_id)
         return resource

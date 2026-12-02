@@ -63,6 +63,16 @@ String-Array), `city`, `postalCode` und `country`. Diese Elemente sind optional
 und werden als FHIR-Strings gespeichert. Länderwerte werden nicht aus anderen
 Adressbestandteilen abgeleitet.
 
+Die Desktopmaske erfasst Straße, Hausnummer, PLZ und Ort offline. Neue
+Straßen- und Hausnummerneingaben werden als separate Einträge von `line`
+gespeichert; bestehende weitere Adresszeilen bleiben erhalten. Vorhandene
+Zeilen werden nicht automatisch in Straße und Hausnummer aufgeteilt. Die
+Länderauswahl unterstützt deutsche und englische Namen sowie ISO-3166-1-
+Alpha-2-Codes und speichert bei neuen/geänderten Werten den ISO-Code.
+Adressbestandteile werden nicht online ergänzt oder gegen eine Datenquelle
+geprüft; die Auswahl eines Dienstes und dessen Datenschutz sind später zu
+entscheiden. Bestehende unveränderte Länderwerte bleiben erhalten.
+
 ## 5. Export und Validierung
 
 Vorgesehen sind FHIR-JSON als einzelne Ressource und als Bestandteil eines

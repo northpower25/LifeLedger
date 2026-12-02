@@ -174,6 +174,9 @@ def test_coverage_crud_export_and_soft_delete(tmp_path):
     assert client.delete(f"/api/v1/coverages/{coverage_id}").status_code == 204
     assert client.delete(f"/api/v1/coverages/{coverage_id}").status_code == 204
     assert client.get(f"/api/v1/coverages/{coverage_id}").json()["status"] == "cancelled"
+    dates_before_backup = client.get(f"/api/v1/patients/{patient['id']}/coverage-dates").json()
+    assert dates_before_backup[0]["id"] == coverage_id
+    assert dates_before_backup[0]["cancelled_at"] is not None
     bundle = client.get("/api/v1/export/fhir")
     assert bundle.status_code == 200, bundle.text
     exported = bundle.json()
@@ -198,6 +201,49 @@ def test_coverage_crud_export_and_soft_delete(tmp_path):
     assert unlocked.status_code == 200
     client.headers["Authorization"] = f"Bearer {unlocked.json()['access_token']}"
     assert client.get(f"/api/v1/coverages/{coverage_id}").json()["status"] == "cancelled"
+    assert client.get(f"/api/v1/patients/{patient['id']}/coverage-dates").json() == dates_before_backup
+
+
+def test_coverage_dates_track_status_transitions_and_unknown_legacy_dates(tmp_path, monkeypatch):
+    client, _, _, _ = create_client(tmp_path)
+    patient_id = client.post("/api/v1/patients", json=patient_request()).json()["id"]
+    now = ["2026-01-01T10:00:00+00:00"]
+    monkeypatch.setattr(app_module, "utc_now", lambda: now[0])
+    request = coverage_request(patient_id)
+    coverage_id = client.post("/api/v1/coverages", json=request).json()["id"]
+    url = f"/api/v1/patients/{patient_id}/coverage-dates"
+    token = client.headers.pop("Authorization")
+    assert client.get(url).status_code == 401
+    client.headers["Authorization"] = token
+    dates = client.get(url).json()[0]
+    assert dates["created_at"].startswith("2026-01-01T10:00:00")
+    assert dates["cancelled_at"] is None
+
+    now[0] = "2026-02-01T10:00:00+00:00"
+    request["resource"]["status"] = "cancelled"
+    assert client.put(f"/api/v1/coverages/{coverage_id}", json=request).status_code == 200
+    assert client.get(url).json()[0]["cancelled_at"].startswith("2026-02-01T10:00:00")
+    now[0] = "2026-03-01T10:00:00+00:00"
+    assert client.put(f"/api/v1/coverages/{coverage_id}", json=request).status_code == 200
+    assert client.get(url).json()[0]["cancelled_at"].startswith("2026-02-01T10:00:00")
+    request["resource"]["status"] = "active"
+    assert client.put(f"/api/v1/coverages/{coverage_id}", json=request).status_code == 200
+    assert client.get(url).json()[0]["cancelled_at"] is None
+    now[0] = "2026-04-01T10:00:00+00:00"
+    assert client.delete(f"/api/v1/coverages/{coverage_id}").status_code == 204
+    assert client.get(url).json()[0]["cancelled_at"].startswith("2026-04-01T10:00:00")
+
+    original_audit = app_module._audit
+    def legacy_audit(connection, owner_id, key, event_type, details):
+        details = {key: value for key, value in details.items() if not key.startswith("coverage_status")}
+        return original_audit(connection, owner_id, key, event_type, details)
+
+    monkeypatch.setattr(app_module, "_audit", legacy_audit)
+    assert client.put(f"/api/v1/coverages/{coverage_id}", json=request).status_code == 200
+    request["resource"]["status"] = "cancelled"
+    assert client.put(f"/api/v1/coverages/{coverage_id}", json=request).status_code == 200
+    monkeypatch.setattr(app_module, "_audit", original_audit)
+    assert client.get(url).json()[0]["cancelled_at"] is None
 
 
 def test_schema_v1_requires_explicit_discard_and_v2_is_initialized_fresh(tmp_path):

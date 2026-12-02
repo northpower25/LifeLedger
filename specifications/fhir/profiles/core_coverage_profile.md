@@ -121,4 +121,12 @@ Versicherungsnummer und Land sind eigenständige FHIR-Werte und werden nicht
 daraus abgeleitet. Ausführbare positive und negative Fixtures sind Teil der
 Sprint-Abnahme.
 
+Die Desktopanzeige zeigt Versicherer und Versicherungsnummer sowie das lokale
+Anlagedatum und bei stornierten Versicherungen das Stornodatum. Diese
+Zeitangaben sind lokale Metadaten, keine nachträglich erfundenen FHIR-
+Coverage-Felder: das Anlagedatum stammt aus der Datenbank, der Beginn des
+aktuellen Stornozustands aus dem verschlüsselten Audit. Ist dieser für einen
+Bestandsdatensatz nicht sicher bestimmbar, erscheint „Unbekannt“. Die Audit-
+und Datenbankdaten sind Bestandteil von Backup/Restore.
+
 FHIR-R4-Referenz: [Coverage](https://hl7.org/fhir/R4/coverage.html).

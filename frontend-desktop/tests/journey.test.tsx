@@ -25,6 +25,7 @@ test("a new patient can immediately receive a document and medication even while
     if (path === "/backup/history") return [];
     if (path === "/patients" && options.method === "POST") return patient;
     if (path === "/patients") return pendingPatients;
+    if (path.endsWith("/coverage-dates")) return [];
     if (path === "/coverages?beneficiary_id=new") return [];
     if (path === "/coverages?beneficiary_id=old") return [];
     if (path === "/patients/new/timeline") return [...records];
@@ -107,6 +108,7 @@ test("a delayed timeline response cannot replace the newly selected patient's re
     if (path === "/owner/unlock") return { access_token: "synthetic-token" };
     if (path === "/backup/history") return [];
     if (path === "/patients") return [first, second];
+    if (path.endsWith("/coverage-dates")) return [];
     if (path.startsWith("/coverages?beneficiary_id=")) return [];
     if (path === "/patients/first/timeline") return firstTimeline;
     if (path === "/patients/second/timeline") return [
@@ -124,4 +126,136 @@ test("a delayed timeline response cannot replace the newly selected patient's re
   await act(async () => resolveFirst([{ occurred_at: "2026-01-01T00:00:00Z", resource_type: "Patient", resource: { resourceType: "Patient", id: "first", name: [{ text: "Alpha" }] } }]));
   expect(document.querySelector(".timeline")?.textContent).toContain("Beta");
   expect(document.querySelector(".timeline")?.textContent).not.toContain("Alpha");
+});
+
+test("patient selection loads editable data and preserves additional contacts and addresses", async () => {
+  const first = {
+    id: "first", active: true, current_name: "Alpha", previous_names: ["Name, früher"],
+    birth_date: "1985-03-10", gender: "unknown",
+    telecom: [{ system: "phone", value: "12345", use: "work" }, { system: "phone", value: "67890", use: "mobile" }],
+    addresses: [{ line: ["Altstraße 3", "Hinterhaus", "Etage 2"], city: "Berlin", postalCode: "10115", country: "DE" },
+      { line: ["Zweite Adresse"], city: "Bonn", country: "DE" }],
+  };
+  const second = { ...first, id: "second", current_name: "Beta", telecom: [], addresses: [] };
+  mocks.api.mockImplementation(async (path: string, options: RequestInit = {}) => {
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
+    if (path === "/owner/unlock") return { access_token: "synthetic-token" };
+    if (path === "/backup/history") return [];
+    if (path === "/patients") return [first, second];
+    if (path.endsWith("/coverage-dates")) return [];
+    if (path.startsWith("/coverages?beneficiary_id=") || path.endsWith("/timeline")) return [];
+    if (path === "/patients/first" && options.method === "PUT") {
+      const body = JSON.parse(String(options.body));
+      return { ...first, ...body };
+    }
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 12 Zeichen)"), { target: { value: "synthetic-password" } });
+  fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
+  await waitFor(() => expect((screen.getByLabelText("Synthetischer Patientenname") as HTMLInputElement).value).toBe("Alpha"));
+  fireEvent.change(screen.getByRole("combobox", { name: "Patient" }), { target: { value: "second" } });
+  await waitFor(() => expect((screen.getByLabelText("Synthetischer Patientenname") as HTMLInputElement).value).toBe("Beta"));
+  fireEvent.change(screen.getByRole("combobox", { name: "Patient" }), { target: { value: "first" } });
+  await waitFor(() => expect((screen.getByLabelText("Stadt") as HTMLInputElement).value).toBe("Berlin"));
+  expect((screen.getByLabelText("Hausnummer") as HTMLInputElement).value).toBe("");
+  fireEvent.change(screen.getByLabelText("Synthetischer Patientenname"), { target: { value: "Alpha bearbeitet" } });
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
+  await waitFor(() => expect(mocks.api).toHaveBeenCalledWith(
+    "/patients/first", expect.objectContaining({ method: "PUT" }), "synthetic-token",
+  ));
+  const put = mocks.api.mock.calls.find(([path, options]) => path === "/patients/first" && options?.method === "PUT");
+  const body = JSON.parse(String(put![1].body));
+  expect(body.current_name).toBe("Alpha bearbeitet");
+  expect(body.previous_names).toEqual(["Name, früher"]);
+  expect(body.telecom).toEqual(first.telecom);
+  expect(body.addresses).toEqual(first.addresses);
+});
+
+test("German and English country names are stored as ISO codes", async () => {
+  mocks.api.mockImplementation(async (path: string, options: RequestInit = {}) => {
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
+    if (path === "/owner/unlock") return { access_token: "synthetic-token" };
+    if (path === "/backup/history" || (path === "/patients" && !options.method)) return [];
+    if (path.endsWith("/coverage-dates")) return [];
+    if (path === "/patients" && options.method === "POST") {
+      const body = JSON.parse(String(options.body));
+      return { id: "new", active: true, ...body };
+    }
+    if (path.startsWith("/coverages?beneficiary_id=") || path.endsWith("/timeline")) return [];
+    if (path === "/coverages" && options.method === "POST") {
+      return {};
+    }
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 12 Zeichen)"), { target: { value: "synthetic-password" } });
+  fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
+  fireEvent.change(await screen.findByLabelText("Synthetischer Patientenname"), { target: { value: "Test" } });
+  fireEvent.change(screen.getByLabelText("Straße"), { target: { value: "Teststraße" } });
+  fireEvent.change(screen.getByLabelText("Hausnummer"), { target: { value: "12" } });
+  fireEvent.change(screen.getByLabelText("Postleitzahl"), { target: { value: "10115" } });
+  fireEvent.change(screen.getByLabelText("Stadt"), { target: { value: "Berlin" } });
+  fireEvent.change(screen.getByLabelText("Land (ISO Alpha-2)"), { target: { value: "Deutschland" } });
+  fireEvent.click(screen.getByRole("button", { name: "Patient anlegen" }));
+  fireEvent.change(await screen.findByLabelText("Versicherer"), { target: { value: "Testversicherung" } });
+  fireEvent.change(screen.getByLabelText("Versicherungsnummer"), { target: { value: "123" } });
+  fireEvent.change(screen.getByLabelText("Versicherungsland (ISO Alpha-2)"), { target: { value: "Germany" } });
+  fireEvent.click(screen.getByRole("button", { name: "Versicherung anlegen" }));
+  await waitFor(() => expect(mocks.api).toHaveBeenCalledWith("/coverages", expect.objectContaining({ method: "POST" }), "synthetic-token"));
+  const patientPost = mocks.api.mock.calls.find(([path, options]) => path === "/patients" && options?.method === "POST");
+  const coveragePost = mocks.api.mock.calls.find(([path, options]) => path === "/coverages" && options?.method === "POST");
+  expect(JSON.parse(String(patientPost![1].body)).addresses[0]).toEqual({ line: ["Teststraße", "12"], postalCode: "10115", city: "Berlin", country: "DE" });
+  expect(JSON.parse(String(coveragePost![1].body)).resource.extension[0].valueString).toBe("DE");
+});
+
+test("a delayed coverage response cannot replace the newly selected patient's coverages", async () => {
+  let resolveFirst!: (value: unknown) => void;
+  const pending = new Promise((resolve) => { resolveFirst = resolve; });
+  const patient = (id: string) => ({ id, active: true, current_name: id, previous_names: [], birth_date: "1985-03-10", gender: "unknown", telecom: [], addresses: [] });
+  const coverage = (id: string) => ({ id, resourceType: "Coverage", status: "active", identifier: [{ system: "urn:lifeledger:coverage:insurance-number", value: id }], payor: [{ display: id }] });
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
+    if (path === "/owner/unlock") return { access_token: "synthetic-token" };
+    if (path === "/backup/history") return [];
+    if (path === "/patients") return [patient("first"), patient("second")];
+    if (path.endsWith("/coverage-dates")) return [];
+    if (path === "/coverages?beneficiary_id=first") return pending;
+    if (path === "/coverages?beneficiary_id=second") return [coverage("second-insurer")];
+    if (path.endsWith("/timeline")) return [];
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 12 Zeichen)"), { target: { value: "synthetic-password" } });
+  fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
+  await waitFor(() => expect(mocks.api).toHaveBeenCalledWith("/coverages?beneficiary_id=first", {}, "synthetic-token"));
+  fireEvent.change(screen.getByRole("combobox", { name: "Patient" }), { target: { value: "second" } });
+  await screen.findByText(/second-insurer — second-insurer/);
+  await act(async () => resolveFirst([coverage("first-insurer")]));
+  expect(screen.queryByText(/first-insurer/)).toBeNull();
+});
+
+test("coverage dates display known timestamps and do not invent missing cancellation dates", async () => {
+  const patient = { id: "p", active: true, current_name: "Test", previous_names: [], birth_date: "1985-03-10", gender: "unknown", telecom: [], addresses: [] };
+  const coverage = { resourceType: "Coverage", id: "c", status: "cancelled", identifier: [{ system: "urn:lifeledger:coverage:insurance-number", value: "ABC" }], payor: [{ display: "Versicherung" }] };
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
+    if (path === "/owner/unlock") return { access_token: "synthetic-token" };
+    if (path === "/backup/history") return [];
+    if (path === "/patients") return [patient];
+    if (path === "/coverages?beneficiary_id=p") return [coverage];
+    if (path === "/patients/p/coverage-dates") return [{ id: "c", created_at: "2026-01-05T12:00:00Z", cancelled_at: null }];
+    if (path.endsWith("/timeline")) return [];
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 12 Zeichen)"), { target: { value: "synthetic-password" } });
+  fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
+  expect(await screen.findByText(/Versicherung — ABC — cancelled/)).toBeTruthy();
+  expect(screen.getByText(/Angelegt: 5\.1\.2026/)).toBeTruthy();
+  expect(screen.getByText("Storniert: Unbekannt")).toBeTruthy();
 });

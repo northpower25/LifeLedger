@@ -5,15 +5,17 @@
 - FHIR-Version: R4 (4.0.1)
 - HL7-FHIR-Validator-Version: 6.5.17 (JAR-Hash in `../validator-lock.md`)
 - Offline-Pakete: `hl7.fhir.r4.core#4.0.1`,
-  `hl7.fhir.uv.extensions#5.2.0`
-- Paket-Hashes, Lizenzmetadaten und Java-Runtime-Pin: noch ausstehend
+  `hl7.fhir.uv.extensions.r4#5.2.0`
+- Core-Archiv-Hash, Prüfung zusätzlicher Validatorpakete und Java-Runtime-Pin:
+  noch ausstehend; der bereitgestellte R4-Extensions-Archivhash ist gelockt
 - Kein Terminologieserver; der HL7-Lauf muss mit `-tx n/a` erfolgen
 - Unknown Code: bei required binding nicht still akzeptieren
 
-Die Versionen sind verbindlich, aber Package-Checksummen konnten wegen
-nicht erreichbarem Registry-DNS noch nicht eingetragen werden. Die
-Validatorausführung und Release-Abnahme bleiben bis zum Download, Hash-/Lizenz-
-Check und erfolgreichen Offline-Lauf offen.
+Die Versionen sind verbindlich. Der Hash des R4-Extensionsarchivs ist erfasst;
+ein Core-Originalarchiv sowie zusätzliche vom Validator verlangte Pakete
+fehlen für den reproduzierbaren Betrieb. Die Validatorausführung und
+Release-Abnahme bleiben bis zu vollständigem Hash-/Lizenz-Check und einem
+erfolgreichen Offline-Lauf offen.
 
 ## Exit Policy
 

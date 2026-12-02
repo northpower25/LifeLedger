@@ -15,10 +15,23 @@ erstem erfolgreichem Download ergänzt.
 Die Java-Runtime ist noch nicht gepinnt; für die HL7-Validator-Ausführung ist
 ein festes Runtime-Artefakt vor der Release-Abnahme erforderlich.
 
-Offline erforderlich sind `hl7.fhir.r4.core#4.0.1` und
-`hl7.fhir.uv.extensions#5.2.0`, beide mit HL7 FHIR License. SNOMED CT,
+Als Offline-Pakete beschlossen sind `hl7.fhir.r4.core#4.0.1` und
+`hl7.fhir.uv.extensions.r4#5.2.0`. Das bereitgestellte R4-Archiv und seine
+Metadaten sind geprüft; ein Abgleich mit dem Originalregister steht aus. Das
+bereitgestellte Paket ohne
+Suffix `.r4` deklariert FHIR R5 und eine R5-Terminologieabhängigkeit und ist
+nicht mit der freigegebenen R4-Variante identisch; siehe
+[Lockdatei](../validator-lock.md). SNOMED CT,
 nationale Terminologieserver und proprietäre Erweiterungen sind ausgeschlossen.
 Fehlende Pflicht-Assets dürfen nicht als erfolgreiche Validierung gelten.
+
+Der netzwerkisolierte Startversuch des Validators verlangte zusätzlich
+`hl7.fhir.xver-extensions#0.1.0` und `hl7.terminology.r4#6.2.0`. Nach deren
+temporärer Bereitstellung versucht er weiterhin `hl7.terminology#null`
+online aufzulösen; die Ursache ist offen. Die zusätzlichen Pakete sind noch
+nicht für die Anwendung ausgeliefert oder vollständig lizenzrechtlich geprüft.
+Ein Terminologiepaket ist kein Terminologieserver; ausgeschlossene oder
+lizenzpflichtige Inhalte dürfen nicht ungeprüft übernommen werden.
 
 ## 2. Pipeline und Fehlerbehandlung
 

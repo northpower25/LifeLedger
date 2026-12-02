@@ -61,6 +61,12 @@ FHIR Patient
 
 Lokale Eingabeform
 
+Patient und Versicherungen gemeinsam einklappbar; die Auswahl eines
+Patienten lädt seine vorhandenen Daten zur Bearbeitung. Straße, Hausnummer,
+PLZ und Ort sind offline eingebbar. Länder können über deutsche oder englische
+Namen bzw. ISO-Codes gewählt werden. Eine Online-Adressvervollständigung und
+-prüfung ist später nach Dienst- und Datenschutzentscheidung vorgesehen.
+
 Intern:
 
 - ISO Datum
@@ -76,10 +82,25 @@ Intern:
 - KV Name
 - Land
 - Versicherungsnummer
+- Anlagedatum und, soweit nachvollziehbar, Stornodatum
 
 ## Speicherung
 
 FHIR Coverage
+
+Stammdaten-Zeitpunkte werden getrennt von der FHIR-Ressource angezeigt;
+unbekannte historische Stornodaten bleiben unbekannt.
+
+## FHIR-Import (ausstehend)
+
+Neben dem Export ist ein sicherer Import vorgesehen. Konflikte werden nach
+Nutzerentscheidung pro Datenfeld mittels Checkboxen bestätigt, bei
+wiederholbaren Elementen für jeden Eintrag und seine Felder einzeln; atomare
+Speicherung, Berechtigungsprüfung, Referenzprüfung und Schutz vor Änderungen
+seit der Vorschau sind Pflicht. Die Zuordnung wiederholbarer FHIR-Elemente ist
+noch zu spezifizieren und darf nicht allein aufgrund ihrer Reihenfolge erfolgen.
+Ein Import ist derzeit nicht
+implementiert und darf ohne nachgewiesene Validierung nicht freigegeben werden.
 
 ---
 
@@ -131,6 +152,8 @@ erfüllt und mit synthetischen Testdaten nachgewiesen sind:
       -land gemäß Coverage-Profil.
 - [ ] Patient, Coverage und DocumentReference werden per Soft Delete statt
       physischem Löschen behandelt.
+- [ ] FHIR-Import einschließlich feldweiser Konfliktentscheidung und
+      fehlgeschlagenem atomarem Import ist mit synthetischen Daten geprüft.
 
 ## Technische und FHIR-Abnahme
 
@@ -155,7 +178,7 @@ erfüllt und mit synthetischen Testdaten nachgewiesen sind:
 ## Offline-, Sicherheits- und Regressionsprüfung
 
 - [ ] Die Tests laufen offline mit HL7 FHIR Validator 6.5.17 und den
-      gehashten Paketen R4 Core 4.0.1 und Extensions 5.2.0; fehlende Assets
+      gehashten Paketen R4 Core 4.0.1 und Extensions R4 5.2.0; fehlende Assets
       führen sichtbar zum Fehler. Ein Terminologieserver oder Internetzugriff
       ist nicht erforderlich.
 - [ ] Consent-, Capability-, Audit- und Outbox-Prüfungen gelten unverändert
@@ -197,11 +220,16 @@ Ausführung der gepinnten HL7-Validator-Pakete und die Sprint-Freigabe bleiben
 gesperrt, bis alle nachfolgend genannten Validator-Artefakte und Nachweise
 vorliegen:
 
-- Die Validator-Version `6.5.17`, Core `4.0.1` und Extensions `5.2.0` sind
+- Die Validator-Version `6.5.17`, Core `4.0.1` und Extensions R4 `5.2.0` sind
   festgelegt. Die Validator-JAR-Prüfsumme ist in
   [validator-lock.md](../../../specifications/fhir/validator-lock.md)
-  festgehalten; Paketprüfsummen fehlen, da die offiziellen Registry-Hosts in
-  der Entwicklungsumgebung nicht auflösbar waren. Der Java-Runtime-Pin und
+  festgehalten; das R4-Extensionsarchiv liegt vor und wurde lokal gehasht,
+  seine Herkunft und die Core-Archivprüfsumme sind nicht verifiziert.
+  Ein netzwerkisolierter Validatorstart verlangt zusätzlich Cross-Version-
+  und R4-Terminologiepakete, die noch nicht ausgeliefert und vollständig
+  geprüft sind; nach deren temporärer Bereitstellung versucht der Validator
+  weiterhin `hl7.terminology#null` online aufzulösen.
+  Der Java-Runtime-Pin und
   reproduzierbare offline Validator-Läufe stehen ebenfalls noch aus.
 - Maschinenlesbare Patient-/Coverage-`StructureDefinition`-, ValueSet- und
   Länder-Extension-Dateien sowie positive/negative Fixture-Paare sind
