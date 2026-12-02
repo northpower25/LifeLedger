@@ -189,6 +189,7 @@ test("German and English country names are stored as ISO codes", async () => {
     }
     throw new Error(`Unexpected request: ${path}`);
   });
+
   render(<App />);
   fireEvent.change(await screen.findByLabelText("Passwort (mindestens 12 Zeichen)"), { target: { value: "synthetic-password" } });
   fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
@@ -209,6 +210,61 @@ test("German and English country names are stored as ISO codes", async () => {
   const coveragePost = mocks.api.mock.calls.find(([path, options]) => path === "/coverages" && options?.method === "POST");
   expect(JSON.parse(String(patientPost![1].body)).addresses[0]).toEqual({ line: ["Teststraße", "12"], postalCode: "10115", city: "Berlin", country: "DE" });
   expect(JSON.parse(String(coveragePost![1].body)).resource.extension[0].valueString).toBe("DE");
+});
+
+test("FHIR import previews unsupported-resource warnings and requires an explicit commit", async () => {
+  const patient = {
+    id: "imported-patient", active: true, current_name: "Import Person",
+    previous_names: [], birth_date: "1985-03-10", gender: "unknown", telecom: [], addresses: [],
+  };
+  const preview = {
+    preview_id: "preview-1",
+    source: "EXTERNAL_FHIR_FILE",
+    resource_count: 2,
+    supported_count: 1,
+    unsupported_count: 1,
+    field_count: 4,
+    warning_count: 1,
+    warnings: ["Unsupported resource type Observation was skipped."],
+    resources: [{
+      key: "resource-0", resource_type: "Patient", original_id: "external-1",
+      patient_reference: null, display: "Import Person", matches: [], deduplicate: false,
+      field_count: 4, warnings: [],
+    }],
+  };
+  let imported = false;
+  mocks.api.mockImplementation(async (path: string, options: RequestInit = {}) => {
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
+    if (path === "/owner/unlock") return { access_token: "synthetic-token" };
+    if (path === "/backup/history") return [];
+    if (path === "/patients") return imported ? [patient] : [];
+    if (path === "/import/fhir/preview") {
+      expect(JSON.parse(String(options.body))).toEqual({ content: '{"resourceType":"Patient"}' });
+      return preview;
+    }
+    if (path === "/import/fhir/commit") {
+      expect(JSON.parse(String(options.body))).toEqual({
+        preview_id: "preview-1",
+        decisions: [{ candidate_key: "resource-0", action: "new", fields: [] }],
+      });
+      imported = true;
+      return { resource_count: 1, field_count: 4, unsupported_count: 1, warning_count: 1, warnings: preview.warnings };
+    }
+    if (path.endsWith("/coverage-dates") || path.startsWith("/coverages?beneficiary_id=") || path.endsWith("/timeline")) return [];
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 12 Zeichen)"), { target: { value: "synthetic-password" } });
+  fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
+  await screen.findByRole("button", { name: "FHIR-Bundle exportieren" });
+  const file = new File(['{"resourceType":"Patient"}'], "synthetic-fhir.json", { type: "application/json" });
+  Object.defineProperty(file, "text", { value: async () => '{"resourceType":"Patient"}' });
+  fireEvent.change(screen.getByLabelText("FHIR-JSON-Datei"), { target: { files: [file] } });
+  fireEvent.click(screen.getByRole("button", { name: "FHIR-Import prüfen" }));
+  expect(await screen.findByText("Unsupported resource type Observation was skipped.")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "FHIR-Import übernehmen" }));
+  expect((await screen.findByRole("status")).textContent).toContain("importierte Ressourcen: 1");
 });
 
 test("a delayed coverage response cannot replace the newly selected patient's coverages", async () => {

@@ -91,16 +91,26 @@ FHIR Coverage
 Stammdaten-Zeitpunkte werden getrennt von der FHIR-Ressource angezeigt;
 unbekannte historische Stornodaten bleiben unbekannt.
 
-## FHIR-Import (ausstehend)
+## FHIR-Import
 
-Neben dem Export ist ein sicherer Import vorgesehen. Konflikte werden nach
-Nutzerentscheidung pro Datenfeld mittels Checkboxen bestätigt, bei
-wiederholbaren Elementen für jeden Eintrag und seine Felder einzeln; atomare
-Speicherung, Berechtigungsprüfung, Referenzprüfung und Schutz vor Änderungen
-seit der Vorschau sind Pflicht. Die Zuordnung wiederholbarer FHIR-Elemente ist
-noch zu spezifizieren und darf nicht allein aufgrund ihrer Reihenfolge erfolgen.
-Ein Import ist derzeit nicht
-implementiert und darf ohne nachgewiesene Validierung nicht freigegeben werden.
+Ein erster erweiterbarer Importpfad ist umgesetzt: JSON-Einzelressourcen und
+R4-Bundles mit `Patient`, `Coverage`, `MedicationStatement` und
+`DocumentReference`; andere Ressourcentypen werden gezählt, protokolliert und
+übersprungen. Die Desktop-App zeigt eine Vorschau und verlangt bei möglichen
+Treffern eine ausdrückliche Aktion. Feldänderungen werden einzeln bestätigt;
+wiederholte Einträge werden nicht nach Array-Position zugeordnet. Schreib-
+Autorisierung, Patientreferenzen, Vorschauablauf, Dokumenthash-Deduplizierung
+und atomare Commit-/Rollback-Grenzen werden serverseitig geprüft.
+
+Der Import bleibt offline: remote Attachment-URLs werden nicht geladen,
+sondern erhalten und als offline nicht verfügbar angezeigt. Inline-Dokumente
+sind auf 10 MiB begrenzt; Eingabedateien auf 20 MiB und 500 Ressourcen.
+Provenienz liegt als verschlüsselter LifeLedger-Umschlag vor, nicht als
+FHIR-`Provenance`-Ressource. Der Parser/Normalisierer ersetzt keine vollständige
+FHIR-R4-Struktur- oder Profilvalidierung; die Validierung mit dem gepinnten
+HL7-Validator und der nachgewiesene Offline-Lauf bleiben Release-Gates. Details
+und die verbleibenden Grenzen stehen im
+[Sprint-02-API-Vertrag](../../../specifications/contracts/sprint02_api_contract.md).
 
 ---
 

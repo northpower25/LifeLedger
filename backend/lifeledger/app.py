@@ -44,6 +44,12 @@ from .crypto import (
     verify_password,
 )
 from .database import SCHEMA_VERSION, connect, connection, transaction
+from .fhir_import import (
+    ImportProblem,
+    import_source_hash,
+    normalize_resource,
+    parse_document,
+)
 
 PHONE_PATTERN = re.compile(r"^\+?[0-9 ()\-]{3,30}$")
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -267,23 +273,33 @@ def _open(key: bytes, table: str, resource_id: str, payload: bytes) -> Any:
 
 
 def _seal_resource(
-    key: bytes, table: str, resource_id: str, resource: dict[str, Any]
+    key: bytes,
+    table: str,
+    resource_id: str,
+    resource: dict[str, Any],
+    provenance: dict[str, Any] | None = None,
 ) -> bytes:
     original_id = resource_id
     transformations: list[str] = []
     if resource["resourceType"] == "DocumentReference":
         attachment = resource["content"][0]["attachment"]
-        original_id = attachment["hash"]
-        transformations = ["base64_decode", "mime_signature_check"]
+        original_id = attachment.get("hash") or resource_id
+        transformations = (
+            ["base64_decode", "mime_signature_check"]
+            if attachment.get("data")
+            else ["remote_url_preserved_without_download"]
+        )
     envelope = {
         "resource": resource,
         "provenance": {
-            "source": "MANUAL_ENTRY",
+            "source": (provenance or {}).get("source", "MANUAL_ENTRY"),
             "connector_id": None,
-            "original_id": original_id,
-            "recorded_at": utc_now(),
+            "original_id": (provenance or {}).get("original_id", original_id),
+            "recorded_at": (provenance or {}).get("imported_at", utc_now()),
             "version": 1,
-            "transformations": transformations,
+            "transformations": (provenance or {}).get("transformations", transformations),
+            **({"import_id": provenance["import_id"]} if provenance and provenance.get("import_id") else {}),
+            **({"previous": provenance["previous"]} if provenance and provenance.get("previous") else {}),
         },
     }
     return _seal(key, table, resource_id, envelope)
@@ -364,27 +380,27 @@ class FhirReference(BaseModel):
 
 
 class FhirExtension(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="allow")
     url: str
     valueBoolean: bool | None = None
     valueString: str | None = None
 
 
 class FhirIdentifier(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="allow")
     system: str
     value: str
 
 
 class FhirCoding(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="allow")
     system: str | None = None
     code: str | None = None
     display: str | None = None
 
 
 class FhirCodeableConcept(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="allow")
     coding: list[FhirCoding] = Field(default_factory=list)
     text: str | None = None
 
@@ -395,9 +411,9 @@ class FhirCoverage(BaseModel):
     id: str | None = None
     meta: dict[str, Any] | None = None
     status: Literal["active", "cancelled", "draft", "entered-in-error"]
-    identifier: list[FhirIdentifier]
+    identifier: list[FhirIdentifier] = Field(default_factory=list)
     beneficiary: FhirReference
-    payor: list[FhirReference]
+    payor: list[FhirReference] = Field(default_factory=list)
     relationship: FhirCodeableConcept | None = None
     type: FhirCodeableConcept | None = None
     class_: list[dict[str, Any]] | None = Field(default=None, alias="class")
@@ -426,6 +442,81 @@ class CoverageDates(BaseModel):
     id: str
     created_at: datetime
     cancelled_at: datetime | None
+
+
+class FhirImportPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content: Annotated[str, StringConstraints(min_length=2, max_length=28_000_000)]
+
+
+class FhirImportDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    candidate_key: Annotated[str, StringConstraints(min_length=1, max_length=80)]
+    action: Literal["new", "merge", "skip"]
+    target_id: str | None = None
+    fields: list[Annotated[str, StringConstraints(max_length=500)]] = Field(default_factory=list)
+
+
+class FhirImportCommitRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    preview_id: Annotated[str, StringConstraints(min_length=1, max_length=80)]
+    decisions: list[FhirImportDecision]
+
+
+class FhirImportFieldOption(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    path: str
+    current: Any
+    imported: Any
+    repeating: bool
+
+
+class FhirImportMatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    label: str
+    reason: Literal[
+        "name_and_birth_date", "coverage_identifier", "resource_id",
+        "identifier", "attachment_hash",
+    ]
+    field_options: list[FhirImportFieldOption]
+
+
+class FhirImportCandidate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: str
+    resource_type: Literal["Patient", "Coverage", "MedicationStatement", "DocumentReference"]
+    original_id: str | None
+    patient_reference: str | None
+    warnings: list[str]
+    display: str
+    matches: list[FhirImportMatch]
+    deduplicate: bool
+    field_count: int
+
+
+class FhirImportPreviewResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    preview_id: str
+    source: Literal["LIFELEDGER_EXPORT", "EXTERNAL_FHIR_FILE"]
+    resource_count: int
+    supported_count: int
+    unsupported_count: int
+    field_count: int
+    warning_count: int
+    warnings: list[str]
+    resources: list[FhirImportCandidate]
+
+
+class FhirImportSummary(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    import_id: str
+    source: Literal["LIFELEDGER_EXPORT", "EXTERNAL_FHIR_FILE"]
+    resource_count: int
+    field_count: int
+    unsupported_count: int
+    warning_count: int
+    warnings: list[str]
 
 
 class DocumentCreate(BaseModel):
@@ -587,11 +678,13 @@ class PatientResource(BaseModel):
 
 
 class DocumentAttachment(BaseModel):
-    contentType: Literal["application/pdf", "text/plain", "image/png"]
-    title: str
-    size: int
-    hash: str
-    data: str
+    model_config = ConfigDict(extra="allow")
+    contentType: str | None = None
+    title: str | None = None
+    size: int | None = None
+    hash: str | None = None
+    data: str | None = None
+    url: str | None = None
 
 
 class DocumentContent(BaseModel):
@@ -601,9 +694,9 @@ class DocumentContent(BaseModel):
 class DocumentReferenceResource(BaseModel):
     resourceType: Literal["DocumentReference"]
     id: str
-    status: Literal["current", "entered-in-error"]
+    status: Literal["current", "superseded", "entered-in-error"]
     subject: FhirReference
-    date: datetime
+    date: datetime | None = None
     content: list[DocumentContent]
     extension: list[FhirExtension]
 
@@ -615,11 +708,11 @@ class MedicationConcept(BaseModel):
 class MedicationStatementResource(BaseModel):
     resourceType: Literal["MedicationStatement"]
     id: str
-    status: Literal["active", "completed", "not-taken", "on-hold", "stopped", "unknown"]
+    status: Literal["active", "completed", "not-taken", "on-hold", "stopped", "unknown", "entered-in-error"]
     medicationCodeableConcept: MedicationConcept
     subject: FhirReference
     effectiveDateTime: datetime
-    dateAsserted: datetime
+    dateAsserted: datetime | None = None
     extension: list[FhirExtension]
 
 
@@ -808,10 +901,11 @@ def _record_resource(
     resource_id: str,
     patient_id: str | None,
     resource: dict[str, Any],
+    provenance: dict[str, Any] | None = None,
 ) -> None:
     table, _ = TABLES[resource_type]
     created_at = utc_now()
-    payload = _seal_resource(session.key, table, resource_id, resource)
+    payload = _seal_resource(session.key, table, resource_id, resource, provenance)
     if resource_type == "Patient":
         connection.execute(
             "INSERT INTO patients(resource_id, owner_id, created_at, payload) "
@@ -865,6 +959,274 @@ def _record_resource(
     )
 
 
+def _import_identity_matches(
+    resource_type: str,
+    current: dict[str, Any],
+    incoming: dict[str, Any],
+    original_id: str | None,
+) -> bool:
+    if resource_type == "Patient":
+        def patient_name(resource: dict[str, Any]) -> str:
+            return next(
+                (name.get("text", "") for name in resource.get("name", [])
+                 if isinstance(name, dict) and name.get("use") == "official"),
+                "",
+            )
+        return (
+            patient_name(current).casefold() == patient_name(incoming).casefold()
+            and current.get("birthDate") == incoming.get("birthDate")
+        )
+    if resource_type == "Coverage":
+        incoming_ids = {
+            (item.get("system"), item.get("value"))
+            for item in incoming.get("identifier", [])
+            if isinstance(item, dict)
+        }
+        return bool(incoming_ids.intersection({
+            (item.get("system"), item.get("value"))
+            for item in current.get("identifier", [])
+            if isinstance(item, dict)
+        }))
+    if resource_type == "MedicationStatement":
+        if original_id and original_id == current.get("id"):
+            return True
+        incoming_ids = {
+            (item.get("system"), item.get("value"))
+            for item in incoming.get("identifier", [])
+            if isinstance(item, dict)
+        }
+        return bool(incoming_ids.intersection({
+            (item.get("system"), item.get("value"))
+            for item in current.get("identifier", [])
+            if isinstance(item, dict)
+        }))
+    if resource_type == "DocumentReference":
+        if original_id and original_id == current.get("id"):
+            return True
+        incoming_content = incoming.get("content", [])
+        current_content = current.get("content", [])
+        incoming_attachment = (
+            incoming_content[0].get("attachment", {})
+            if incoming_content and isinstance(incoming_content[0], dict) else {}
+        )
+        current_attachment = (
+            current_content[0].get("attachment", {})
+            if current_content and isinstance(current_content[0], dict) else {}
+        )
+        incoming_hash = incoming_attachment.get("hash") if isinstance(incoming_attachment, dict) else None
+        return bool(incoming_hash and incoming_hash == (
+            current_attachment.get("hash") if isinstance(current_attachment, dict) else None
+        ))
+    return False
+
+
+def _import_field_values(resource: dict[str, Any], prefix: str = "") -> list[tuple[str, Any]]:
+    fields: list[tuple[str, Any]] = []
+    for key, value in resource.items():
+        if (
+            key in {"resourceType", "meta"}
+            or (not prefix and key == "id")
+            or (key == "url" and prefix.startswith("extension["))
+        ):
+            continue
+        path = f"{prefix}.{key}" if prefix else key
+        if isinstance(value, dict):
+            fields.extend(_import_field_values(value, path))
+        elif isinstance(value, list):
+            if prefix and not (key == "line" and prefix.startswith("address[")):
+                continue
+            for index, item in enumerate(value):
+                if key == "extension" and isinstance(item, dict) and item.get("url") == "urn:lifeledger:synthetic-data":
+                    continue
+                item_path = f"{path}[{index}]"
+                if isinstance(item, dict):
+                    fields.extend(_import_field_values(item, item_path))
+                else:
+                    fields.append((item_path, item))
+        else:
+            fields.append((path, value))
+    return fields
+
+
+def _import_repeated_match(
+    key: str,
+    existing: list[Any],
+    incoming: dict[str, Any],
+    incoming_collection: list[Any],
+) -> dict[str, Any] | None:
+    candidates = [item for item in existing if isinstance(item, dict)]
+    incoming_items = [item for item in incoming_collection if isinstance(item, dict)]
+
+    def equal_identity(left: dict[str, Any], right: dict[str, Any]) -> bool:
+        if key == "extension":
+            return bool(left.get("url")) and left.get("url") == right.get("url")
+        if key == "name":
+            return bool(left.get("use")) and left.get("use") == right.get("use")
+        if key == "identifier":
+            return bool(left.get("system")) and left.get("system") == right.get("system")
+        if key == "telecom":
+            return (
+                left.get("system") == right.get("system")
+                and left.get("use") == right.get("use")
+            )
+        if key == "address":
+            if left.get("use") and left.get("use") == right.get("use"):
+                return True
+            return (
+                left.get("country") == right.get("country")
+                and left.get("postalCode") == right.get("postalCode")
+            )
+        if key == "content":
+            left_attachment = left.get("attachment", {})
+            right_attachment = right.get("attachment", {})
+            left_hash = left_attachment.get("hash") if isinstance(left_attachment, dict) else None
+            right_hash = right_attachment.get("hash") if isinstance(right_attachment, dict) else None
+            return bool(left_hash) and left_hash == right_hash
+        if key == "class":
+            return bool(left.get("name")) and left.get("name") == right.get("name")
+        return False
+
+    matching_existing = [item for item in candidates if equal_identity(item, incoming)]
+    matching_incoming = [item for item in incoming_items if equal_identity(item, incoming)]
+    if len(matching_existing) == len(matching_incoming) == 1:
+        return matching_existing[0]
+    if key in {"address", "content"} and not matching_existing and len(candidates) == len(incoming_items) == 1:
+        return candidates[0]
+    return None
+
+
+def _get_path_value(resource: dict[str, Any], path: str) -> Any:
+    current: Any = resource
+    for token in path.split("."):
+        match = re.fullmatch(r"([A-Za-z][A-Za-z0-9]*)(?:\[(\d+)\])?", token)
+        if match is None or not isinstance(current, dict):
+            return None
+        key, index = match.groups()
+        current = current.get(key)
+        if index is not None:
+            if not isinstance(current, list) or int(index) >= len(current):
+                return None
+            current = current[int(index)]
+    return current
+
+
+def _set_path_value(resource: dict[str, Any], path: str, value: Any) -> None:
+    current: dict[str, Any] | list[Any] = resource
+    tokens = path.split(".")
+    for position, token in enumerate(tokens):
+        match = re.fullmatch(r"([A-Za-z][A-Za-z0-9]*)(?:\[(\d+)\])?", token)
+        if match is None or not isinstance(current, dict):
+            raise HTTPException(status.HTTP_409_CONFLICT, "import_field_type_conflict")
+        key, index = match.groups()
+        last = position == len(tokens) - 1
+        if index is None:
+            if last:
+                current[key] = value
+                return
+            child = current.setdefault(key, {})
+            if not isinstance(child, (dict, list)):
+                raise HTTPException(status.HTTP_409_CONFLICT, "import_field_type_conflict")
+            current = child
+            continue
+        collection = current.setdefault(key, [])
+        if not isinstance(collection, list):
+            raise HTTPException(status.HTTP_409_CONFLICT, "import_field_type_conflict")
+        item_index = int(index)
+        while len(collection) <= item_index:
+            collection.append(None)
+        if last:
+            collection[item_index] = value
+            return
+        child = collection[item_index]
+        if child is None:
+            child = {}
+            collection[item_index] = child
+        if not isinstance(child, (dict, list)):
+            raise HTTPException(status.HTTP_409_CONFLICT, "import_field_type_conflict")
+        current = child
+
+
+def _import_existing_value(
+    existing: dict[str, Any], incoming: dict[str, Any], path: str
+) -> Any:
+    repeated = re.fullmatch(r"([A-Za-z][A-Za-z0-9]*)\[(\d+)\]\.(.+)", path)
+    if repeated:
+        key, index, field_path = repeated.groups()
+        existing_collection = existing.get(key, [])
+        incoming_collection = incoming.get(key, [])
+        if not isinstance(existing_collection, list) or not isinstance(incoming_collection, list):
+            return None
+        incoming_index = int(index)
+        if incoming_index >= len(incoming_collection) or not isinstance(incoming_collection[incoming_index], dict):
+            return None
+        incoming_item = incoming_collection[incoming_index]
+        candidate = _import_repeated_match(
+            key, existing_collection, incoming_item, incoming_collection
+        )
+        return _get_path_value(candidate, field_path) if candidate is not None else None
+    return _get_path_value(existing, path)
+
+
+def _import_field_options(
+    existing: dict[str, Any], incoming: dict[str, Any]
+) -> list[dict[str, Any]]:
+    options = []
+    for path, value in _import_field_values(incoming):
+        current = _import_existing_value(existing, incoming, path)
+        if current != value:
+            options.append({
+                "path": path,
+                "current": current,
+                "imported": value,
+                "repeating": "[" in path,
+            })
+    return options
+
+
+def _merge_import_fields(
+    existing: dict[str, Any], incoming: dict[str, Any], selected: set[str]
+) -> dict[str, Any]:
+    merged = json.loads(json.dumps(existing))
+    repeated_fields: dict[tuple[str, int], list[tuple[str, Any]]] = {}
+    for path, value in _import_field_values(incoming):
+        if path not in selected:
+            continue
+        repeated = re.fullmatch(r"([A-Za-z][A-Za-z0-9]*)\[(\d+)\]\.(.+)", path)
+        if repeated:
+            key, index, field_path = repeated.groups()
+            collection = incoming.get(key, [])
+            source_item = collection[int(index)] if int(index) < len(collection) else None
+            if not isinstance(source_item, dict):
+                raise HTTPException(status.HTTP_409_CONFLICT, "import_field_type_conflict")
+            marker = (key, int(index))
+            repeated_fields.setdefault(marker, []).append((field_path, value))
+            continue
+        _set_path_value(merged, path, value)
+    for (key, index), fields in repeated_fields.items():
+        collection = merged.setdefault(key, [])
+        source_item = incoming[key][index]
+        if not isinstance(collection, list) or not isinstance(source_item, dict):
+            raise HTTPException(status.HTTP_409_CONFLICT, "import_field_type_conflict")
+        existing_item = _import_repeated_match(
+            key, collection, source_item, incoming.get(key, [])
+        )
+        if existing_item is not None:
+            for path, value in fields:
+                _set_path_value(existing_item, path, value)
+        else:
+            item: dict[str, Any] = {}
+            for path, value in fields:
+                _set_path_value(item, path, value)
+            for identity_field in ("use", "system", "name", "url"):
+                if identity_field in source_item:
+                    item.setdefault(identity_field, source_item[identity_field])
+            if key == "telecom" and "use" in source_item:
+                item.setdefault("use", source_item["use"])
+            if item not in collection:
+                collection.append(item)
+    return merged
+
+
 def create_app(
     database_path: str | Path | None = None,
     *,
@@ -877,6 +1239,8 @@ def create_app(
     )
     db_path = Path(configured_path)
     sessions = SessionStore()
+    import_previews: dict[str, dict[str, Any]] = {}
+    import_previews_lock = threading.Lock()
     app = FastAPI(
         title="LifeLedger Offline Slice API",
         version="1.0.0",
@@ -1678,6 +2042,508 @@ def create_app(
                 for row in rows
             ]
 
+    @app.post(
+        "/api/v1/import/fhir/preview",
+        response_model=FhirImportPreviewResponse,
+        tags=["Import"],
+    )
+    def preview_fhir_import(
+        request: FhirImportPreviewRequest, session: SessionDependency
+    ) -> dict[str, Any]:
+        try:
+            resources, source, unsupported_count = parse_document(request.content)
+            normalized_resources = []
+            warnings: list[str] = []
+            for index, resource in enumerate(resources):
+                if resource.get("resourceType") not in {
+                    "Patient", "Coverage", "MedicationStatement", "DocumentReference"
+                }:
+                    warnings.append(
+                        f"Unsupported resource type {resource.get('resourceType', 'unknown')} was skipped."
+                    )
+                    continue
+                resource_type, normalized, original_id, resource_warnings = normalize_resource(resource)
+                normalized_resources.append({
+                    "key": f"resource-{index}",
+                    "resource_type": resource_type,
+                    "original_id": original_id,
+                    "reference_id": resource.get("__import_reference_id") or original_id,
+                    "resource": normalized,
+                    "warnings": resource_warnings,
+                })
+                warnings.extend(resource_warnings)
+            for index, item in enumerate(normalized_resources):
+                duplicate = any(
+                    previous["resource_type"] == item["resource_type"]
+                    and _import_identity_matches(
+                        item["resource_type"],
+                        previous["resource"],
+                        item["resource"],
+                        item["original_id"],
+                    )
+                    for previous in normalized_resources[:index]
+                )
+                if duplicate:
+                    if item["resource_type"] == "DocumentReference":
+                        item["deduplicate"] = True
+                    else:
+                        raise ImportProblem(
+                            "duplicate_import_resource",
+                            "FHIR import contains duplicate non-document resource identities.",
+                        )
+        except ImportProblem as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, exc.code) from exc
+
+        supported_types = {item["resource_type"] for item in normalized_resources}
+        lookup_types = supported_types | (
+            {"Patient"}
+            if supported_types & {"Coverage", "MedicationStatement", "DocumentReference"}
+            else set()
+        )
+        with transaction(db_path) as connection:
+            for resource_type in lookup_types:
+                _authorize(connection, session, resource_type, "read")
+            for resource_type in supported_types:
+                _authorize(connection, session, resource_type, "write")
+            existing: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+            for resource_type in lookup_types:
+                table, _ = TABLES[resource_type]
+                rows = connection.execute(
+                    f'SELECT resource_id, payload FROM "{table}" WHERE owner_id = ?',
+                    (session.owner_id,),
+                ).fetchall()
+                existing[resource_type] = [
+                    (
+                        row["resource_id"],
+                        _open_resource(session.key, table, row["resource_id"], row["payload"]),
+                    )
+                    for row in rows
+                ]
+            _audit(connection, session.owner_id, session.key, "FHIR_IMPORT_PREVIEW", {
+                "source": source,
+                "resource_count": len(resources),
+                "supported_count": len(normalized_resources),
+                "unsupported_count": unsupported_count,
+                "warning_count": len(warnings),
+            })
+
+        by_original_patient_id = {
+            item["reference_id"]: item for item in normalized_resources
+            if item["resource_type"] == "Patient" and item["reference_id"]
+        }
+        local_patient_ids = {resource_id for resource_id, _ in existing.get("Patient", [])}
+        for item in normalized_resources:
+            resource = item["resource"]
+            reference = (
+                resource.get("beneficiary", {}).get("reference")
+                if item["resource_type"] == "Coverage"
+                else resource.get("subject", {}).get("reference")
+                if item["resource_type"] in {"MedicationStatement", "DocumentReference"}
+                else None
+            )
+            match = re.fullmatch(r"Patient/([A-Za-z0-9.-]{1,64})", reference or "")
+            if match and match.group(1) not in by_original_patient_id and match.group(1) not in local_patient_ids:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "missing_patient")
+            item["patient_reference"] = match.group(1) if match else None
+
+        candidates = []
+        imported_field_count = 0
+        existing_by_type = existing
+        for item in normalized_resources:
+            resource_type = item["resource_type"]
+            resource = item["resource"]
+            if resource_type == "Patient":
+                matches = [
+                    (resource_id, current, "name_and_birth_date")
+                    for resource_id, current in existing_by_type.get("Patient", [])
+                    if _patient_dto(current)["current_name"].casefold()
+                    == _patient_dto(resource)["current_name"].casefold()
+                    and current.get("birthDate") == resource.get("birthDate")
+                ]
+            elif resource_type == "Coverage":
+                identity = {
+                    (value.get("system"), value.get("value"))
+                    for value in resource.get("identifier", [])
+                    if isinstance(value, dict)
+                }
+                matches = [
+                    (resource_id, current, "coverage_identifier")
+                    for resource_id, current in existing_by_type.get("Coverage", [])
+                    if identity.intersection({
+                        (value.get("system"), value.get("value"))
+                        for value in current.get("identifier", [])
+                        if isinstance(value, dict)
+                    })
+                ]
+            elif resource_type == "MedicationStatement":
+                identifiers = resource.get("identifier", [])
+                matches = [
+                    (resource_id, current, "resource_id")
+                    for resource_id, current in existing_by_type.get("MedicationStatement", [])
+                    if item["original_id"] and item["original_id"] == current.get("id")
+                ]
+                if not matches and identifiers:
+                    identity = {
+                        (value.get("system"), value.get("value"))
+                        for value in identifiers if isinstance(value, dict)
+                    }
+                    matches = [
+                        (resource_id, current, "identifier")
+                        for resource_id, current in existing_by_type.get("MedicationStatement", [])
+                        if identity.intersection({
+                            (value.get("system"), value.get("value"))
+                            for value in current.get("identifier", [])
+                            if isinstance(value, dict)
+                        })
+                    ]
+            else:
+                attachment = resource["content"][0]["attachment"]
+                matches = [
+                    (resource_id, current, "attachment_hash")
+                    for resource_id, current in existing_by_type.get("DocumentReference", [])
+                    if (
+                        item["original_id"] and item["original_id"] == current.get("id")
+                    ) or (
+                        attachment.get("hash")
+                        and current.get("content", [{}])[0].get("attachment", {}).get("hash")
+                        == attachment["hash"]
+                    )
+                ]
+            match_data = []
+            for resource_id, current, reason in matches:
+                label = _patient_dto(current)["current_name"] if resource_type == "Patient" else resource_id
+                match_data.append({
+                    "id": resource_id,
+                    "label": label,
+                    "reason": reason,
+                    "field_options": _import_field_options(current, resource),
+                })
+                imported_field_count += len(_import_field_values(resource))
+            if matches and resource_type == "DocumentReference" and any(reason == "attachment_hash" for _, _, reason in matches):
+                item["deduplicate"] = True
+            item["matches"] = match_data
+            candidates.append({
+                **{key: item[key] for key in ("key", "resource_type", "original_id", "patient_reference", "warnings")},
+                "display": (
+                    _patient_dto(resource)["current_name"]
+                    if resource_type == "Patient"
+                    else resource.get("payor", [{}])[0].get("display", resource_type)
+                    if resource_type == "Coverage"
+                    else resource.get("medicationCodeableConcept", {}).get("text", resource_type)
+                    if resource_type == "MedicationStatement"
+                    else resource.get("content", [{}])[0].get("attachment", {}).get("title", resource_type)
+                ),
+                "matches": match_data,
+                "deduplicate": bool(item.get("deduplicate")),
+                "field_count": len(_import_field_values(resource)),
+            })
+
+        preview_id = str(uuid.uuid4())
+        with import_previews_lock:
+            now = time.monotonic()
+            for key, value in list(import_previews.items()):
+                if value["expires_at"] <= now or value["owner_id"] == session.owner_id:
+                    del import_previews[key]
+            if len(import_previews) >= 4:
+                oldest = min(import_previews, key=lambda key: import_previews[key]["expires_at"])
+                del import_previews[oldest]
+            matched_ids = {
+                item["resource_type"]: {
+                    match["id"] for candidate in normalized_resources
+                    if candidate["resource_type"] == item["resource_type"]
+                    for match in candidate.get("matches", [])
+                }
+                for item in normalized_resources
+            }
+            existing_snapshot = {
+                resource_type: [
+                    (resource_id, resource)
+                    for resource_id, resource in records
+                    if resource_id in matched_ids.get(resource_type, set())
+                ]
+                for resource_type, records in existing.items()
+            }
+            import_previews[preview_id] = {
+                "owner_id": session.owner_id,
+                "content_hash": import_source_hash(request.content),
+                "source": source,
+                "resources": normalized_resources,
+                "existing": existing_snapshot,
+                "expires_at": now + 600,
+                "warnings": warnings,
+                "unsupported_count": unsupported_count,
+            }
+        return {
+            "preview_id": preview_id,
+            "source": source,
+            "resource_count": len(resources),
+            "supported_count": len(normalized_resources),
+            "unsupported_count": unsupported_count,
+            "field_count": sum(item["field_count"] for item in candidates),
+            "warning_count": len(warnings),
+            "warnings": warnings,
+            "resources": candidates,
+        }
+
+    @app.post(
+        "/api/v1/import/fhir/commit",
+        response_model=FhirImportSummary,
+        tags=["Import"],
+    )
+    def commit_fhir_import(
+        request: FhirImportCommitRequest, session: SessionDependency
+    ) -> dict[str, Any]:
+        with import_previews_lock:
+            preview = import_previews.get(request.preview_id)
+            if (
+                preview is not None
+                and preview["expires_at"] > time.monotonic()
+                and preview["owner_id"] == session.owner_id
+            ):
+                import_previews.pop(request.preview_id)
+            else:
+                preview = None
+        if preview is None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "import_preview_expired")
+        planned = {item["key"]: item for item in preview["resources"]}
+        decisions = {item.candidate_key: item for item in request.decisions}
+        if len(decisions) != len(request.decisions) or set(decisions) != set(planned):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "import_decisions_incomplete")
+        imported_at = utc_now()
+        import_id = str(uuid.uuid4())
+        summary = {
+            "import_id": import_id,
+            "source": preview["source"],
+            "resource_count": 0,
+            "field_count": 0,
+            "unsupported_count": preview["unsupported_count"],
+            "warning_count": len(preview["warnings"]),
+            "warnings": preview["warnings"],
+        }
+        patient_id_map: dict[str, str] = {}
+        decisions_list = sorted(
+            preview["resources"],
+            key=lambda item: (item["resource_type"] != "Patient", item["key"]),
+        )
+        with transaction(db_path) as connection:
+            for item in decisions_list:
+                decision = decisions[item["key"]]
+                if item.get("deduplicate") and decision.action != "skip":
+                    raise HTTPException(status.HTTP_400_BAD_REQUEST, "duplicate_document_must_be_skipped")
+                if decision.action == "skip":
+                    continue
+                if decision.action == "merge":
+                    match = next(
+                        (candidate for candidate in item.get("matches", []) if candidate["id"] == decision.target_id),
+                        None,
+                    )
+                    if match is None:
+                        raise HTTPException(status.HTTP_400_BAD_REQUEST, "import_match_not_allowed")
+                    if not set(decision.fields).issubset({field["path"] for field in match["field_options"]}):
+                        raise HTTPException(status.HTTP_400_BAD_REQUEST, "import_field_not_allowed")
+                elif decision.target_id or decision.fields:
+                    raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid_new_resource_decision")
+                # All write grants are checked again at commit; authorization
+                # is never inferred from the preview response.
+                _authorize(connection, session, item["resource_type"], "write")
+
+            for item in decisions_list:
+                if decisions[item["key"]].action != "new":
+                    continue
+                resource_type = item["resource_type"]
+                table, _ = TABLES[resource_type]
+                rows = connection.execute(
+                    f'SELECT resource_id, payload FROM "{table}" WHERE owner_id = ?',
+                    (session.owner_id,),
+                ).fetchall()
+                if any(
+                    _import_identity_matches(
+                        resource_type,
+                        _open_resource(session.key, table, row["resource_id"], row["payload"]),
+                        item["resource"],
+                        item["original_id"],
+                    )
+                    for row in rows
+                ):
+                    raise HTTPException(status.HTTP_409_CONFLICT, "import_target_changed")
+
+            for item in decisions_list:
+                decision = decisions[item["key"]]
+                if item["resource_type"] != "Patient" or decision.action == "skip":
+                    continue
+                resource = item["resource"]
+                if decision.action == "new":
+                    resource_id = str(uuid.uuid4())
+                    resource["id"] = resource_id
+                    _record_resource(
+                        connection, session, "Patient", resource_id, None, resource,
+                        {
+                            "source": preview["source"],
+                            "original_id": item["original_id"],
+                            "imported_at": imported_at,
+                            "import_id": import_id,
+                        },
+                    )
+                    summary["resource_count"] += 1
+                    summary["field_count"] += len(_import_field_values(resource))
+                else:
+                    resource_id = decision.target_id
+                    match_info = next(
+                        (match for match in item.get("matches", []) if match["id"] == resource_id),
+                        None,
+                    )
+                    if not match_info:
+                        raise HTTPException(status.HTTP_400_BAD_REQUEST, "import_match_not_allowed")
+                    row = connection.execute(
+                        "SELECT payload FROM patients WHERE owner_id = ? AND resource_id = ?",
+                        (session.owner_id, resource_id),
+                    ).fetchone()
+                    if row is None:
+                        raise HTTPException(status.HTTP_409_CONFLICT, "import_target_changed")
+                    existing = _open_resource(session.key, "patients", resource_id, row["payload"])
+                    expected = next(
+                        (old for old_id, old in preview["existing"].get("Patient", []) if old_id == resource_id),
+                        None,
+                    )
+                    if expected is None or import_source_hash(json.dumps(existing, sort_keys=True)) != import_source_hash(json.dumps(expected, sort_keys=True)):
+                        raise HTTPException(status.HTTP_409_CONFLICT, "import_target_changed")
+                    allowed_fields = {field["path"] for field in match_info["field_options"]}
+                    if not set(decision.fields).issubset(allowed_fields):
+                        raise HTTPException(status.HTTP_400_BAD_REQUEST, "import_field_not_allowed")
+                    resource = _merge_import_fields(existing, resource, set(decision.fields))
+                    resource["id"] = resource_id
+                    prior = _open(session.key, "patients", resource_id, row["payload"]).get("provenance")
+                    connection.execute(
+                        "UPDATE patients SET payload = ? WHERE owner_id = ? AND resource_id = ?",
+                        (
+                            _seal_resource(session.key, "patients", resource_id, resource, {
+                                "source": preview["source"],
+                                "original_id": item["original_id"],
+                                "imported_at": imported_at,
+                                "import_id": import_id,
+                                "previous": prior,
+                            }),
+                            session.owner_id,
+                            resource_id,
+                        ),
+                    )
+                    _audit(connection, session.owner_id, session.key, "FHIR_UPDATED", {
+                        "resource_type": "Patient", "resource_id": resource_id, "source": preview["source"],
+                    })
+                    _outbox(connection, session.owner_id, session.key, "fhir.updated.v1", resource_id)
+                    summary["resource_count"] += 1
+                    summary["field_count"] += len(decision.fields)
+                if item["original_id"]:
+                    patient_id_map[item["original_id"]] = resource_id
+                if item["reference_id"]:
+                    patient_id_map[item["reference_id"]] = resource_id
+
+            for item in decisions_list:
+                if item["resource_type"] == "Patient":
+                    continue
+                decision = decisions[item["key"]]
+                if decision.action == "skip":
+                    continue
+                resource_type = item["resource_type"]
+                resource = json.loads(json.dumps(item["resource"]))
+                patient_reference = item["patient_reference"]
+                patient_id = patient_id_map.get(patient_reference or "", patient_reference)
+                if patient_id:
+                    patient_exists = connection.execute(
+                        "SELECT 1 FROM patients WHERE owner_id = ? AND resource_id = ?",
+                        (session.owner_id, patient_id),
+                    ).fetchone()
+                    if patient_exists is None:
+                        raise HTTPException(status.HTTP_400_BAD_REQUEST, "missing_patient")
+                else:
+                    raise HTTPException(status.HTTP_400_BAD_REQUEST, "missing_patient")
+                if resource_type == "Coverage":
+                    resource["beneficiary"] = {"reference": f"Patient/{patient_id}"}
+                else:
+                    resource["subject"] = {"reference": f"Patient/{patient_id}"}
+                if decision.action == "new":
+                    resource_id = str(uuid.uuid4())
+                    resource["id"] = resource_id
+                    _record_resource(
+                        connection, session, resource_type, resource_id, patient_id, resource,
+                        {
+                            "source": preview["source"],
+                            "original_id": item["original_id"],
+                            "imported_at": imported_at,
+                            "import_id": import_id,
+                        },
+                    )
+                    summary["resource_count"] += 1
+                    summary["field_count"] += len(_import_field_values(resource))
+                    continue
+
+                table, _ = TABLES[resource_type]
+                match_info = next(
+                    (match for match in item.get("matches", []) if match["id"] == decision.target_id),
+                    None,
+                )
+                if not match_info:
+                    raise HTTPException(status.HTTP_400_BAD_REQUEST, "import_match_not_allowed")
+                row = connection.execute(
+                    f'SELECT payload FROM "{table}" WHERE owner_id = ? AND resource_id = ?',
+                    (session.owner_id, decision.target_id),
+                ).fetchone()
+                expected = next(
+                    (old for old_id, old in preview["existing"].get(resource_type, []) if old_id == decision.target_id),
+                    None,
+                )
+                if row is None or expected is None:
+                    raise HTTPException(status.HTTP_409_CONFLICT, "import_target_changed")
+                existing = _open_resource(session.key, table, decision.target_id, row["payload"])
+                if import_source_hash(json.dumps(existing, sort_keys=True)) != import_source_hash(json.dumps(expected, sort_keys=True)):
+                    raise HTTPException(status.HTTP_409_CONFLICT, "import_target_changed")
+                allowed_fields = {field["path"] for field in match_info["field_options"]}
+                if not set(decision.fields).issubset(allowed_fields):
+                    raise HTTPException(status.HTTP_400_BAD_REQUEST, "import_field_not_allowed")
+                resource = _merge_import_fields(existing, resource, set(decision.fields))
+                resource["id"] = decision.target_id
+                if resource_type == "Coverage":
+                    resource["beneficiary"] = {"reference": f"Patient/{patient_id}"}
+                    if resource.get("status") not in {"active", "cancelled", "draft", "entered-in-error"}:
+                        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_coverage_status")
+                    if not isinstance(resource.get("payor"), list) or not resource["payor"]:
+                        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_payor")
+                elif resource_type in {"MedicationStatement", "DocumentReference"}:
+                    resource["subject"] = {"reference": f"Patient/{patient_id}"}
+                prior = _open(session.key, table, decision.target_id, row["payload"]).get("provenance")
+                connection.execute(
+                    f'UPDATE "{table}" SET patient_id = ?, payload = ? WHERE owner_id = ? AND resource_id = ?',
+                    (
+                        patient_id,
+                        _seal_resource(session.key, table, decision.target_id, resource, {
+                            "source": preview["source"],
+                            "original_id": item["original_id"],
+                            "imported_at": imported_at,
+                            "import_id": import_id,
+                            "previous": prior,
+                        }),
+                        session.owner_id,
+                        decision.target_id,
+                    ),
+                )
+                _audit(connection, session.owner_id, session.key, "FHIR_UPDATED", {
+                    "resource_type": resource_type,
+                    "resource_id": decision.target_id,
+                    "source": preview["source"],
+                })
+                _outbox(connection, session.owner_id, session.key, "fhir.updated.v1", decision.target_id)
+                summary["resource_count"] += 1
+                summary["field_count"] += len(decision.fields)
+            _audit(connection, session.owner_id, session.key, "FHIR_IMPORT", {
+                "import_id": import_id,
+                "source": preview["source"],
+                "resource_count": summary["resource_count"],
+                "field_count": summary["field_count"],
+                "unsupported_count": summary["unsupported_count"],
+                "warning_count": summary["warning_count"],
+            })
+        return summary
+
     @app.get("/api/v1/export/fhir", tags=["Export"])
     def export_fhir(session: SessionDependency) -> dict[str, Any]:
         resource_tables = (
@@ -1714,6 +2580,10 @@ def create_app(
             })
         return {
             "resourceType": "Bundle",
+        "identifier": {
+            "system": "urn:lifeledger:export",
+            "value": "LifeLedger FHIR export",
+        },
             "type": "collection",
             "entry": entries,
         }

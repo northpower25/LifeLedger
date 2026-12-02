@@ -94,21 +94,62 @@ ausdrückliche Sprint-02-Ausnahme von FHIR R4 Attachment.hash (SHA-1), ohne
 Rekalkulation oder Migration; siehe
 [Validator-Konfiguration](../fhir/validators/validator_configuration.md).
 
-## 2a. FHIR-Import (Ziel, noch nicht implementiert)
+## 2a. FHIR-Import
 
-Der Nutzer entscheidet bei Konflikten durch Checkboxen pro Datenfeld zwischen
-vorhandenem und importiertem Wert. Bei wiederholbaren Elementen wie Adressen
-und Telefonnummern werden Einträge und deren Felder einzeln entschieden; die
-Zuordnung vorhandener und importierter Einträge darf nicht stillschweigend
-aus ihrer Reihenfolge abgeleitet werden. Vor einer Persistierung sind mindestens
-Vorschau, explizite Bestätigung, Schutz gegen Änderungen seit der Vorschau,
-Validierung, Referenzintegrität und Autorisierung für alle betroffenen
-Ressourcen sicherzustellen. Ressourcen, Audit und Outbox müssen atomar
-gespeichert werden; ein Fehler darf keine Teiländerungen hinterlassen. Das
-konkrete Zuordnungsverfahren wiederholbarer Elemente und der Umfang
-unterstützter Eingaben bedürfen vor der Implementierung weiterer Spezifikation. Bis dahin und
-solange die geforderte Offline-Validierung nicht nachgewiesen ist, existiert
-kein freigegebener Importpfad.
+`POST /api/v1/import/fhir/preview` nimmt `{"content": "<FHIR-JSON>"}` an;
+`POST /api/v1/import/fhir/commit` nimmt eine Vorschau-ID und für jeden
+unterstützten Ressourcen-Kandidaten eine explizite Aktion (`new`, `merge` oder
+`skip`) an. Die Desktop-App stellt Dateiauswahl, Vorschau, Konfliktfelder und
+Ergebnisübersicht bereit. Einzelressourcen und FHIR-R4-Bundles sind erlaubt.
+Der Import ist auf 20 MiB und 500 Ressourcen begrenzt; ein eingebetteter
+Dokumentanhang darf höchstens 10 MiB groß sein.
+
+Unterstützt werden `Patient`, `Coverage`, `MedicationStatement` und
+`DocumentReference`. Andere Ressourcentypen werden gezählt, übersprungen und
+als Warnung angezeigt. Nicht abgebildete Felder erzeugen ebenfalls Warnungen;
+sie werden nicht automatisch in das lokale DTO übernommen. Fehlendes JSON,
+ungültige Pflichtwerte der unterstützten Ressourcen und nicht auflösbare
+Patientenreferenzen weisen die Vorschau zurück. Ein Patient in einem Bundle
+kann über `entry.fullUrl` referenziert werden; ansonsten muss die Referenz auf
+einen vorhandenen lokalen Patientendatensatz zeigen. Externe Organisationen
+werden nicht nachgeladen. Bei einer Coverage ohne lokale Länder-Extension oder
+lokale Versicherungsnummer wird kein VitaFabric-Coverage-Profil behauptet.
+
+Patienten werden anhand von Name und Geburtsdatum als mögliche Konflikte
+angezeigt; es gibt keine automatische Zusammenführung. Der Benutzer muss bei
+jedem Treffer ausdrücklich Neu, Zusammenführen oder Überspringen wählen.
+Zusammenführungen übernehmen ausschließlich angehakte Felder. Coverage-
+Konflikte werden über Identifier, MedicationStatement-Konflikte über
+Ressourcen-ID oder Identifier und DocumentReference-Konflikte über
+Ressourcen-ID oder Attachment-Hash gefunden. Ein identischer Dokument-Hash
+wird zur Vermeidung eines Duplikats zwingend übersprungen. Wiederholte
+Feldeinträge werden nicht nach Array-Position zusammengeführt: eine eindeutige
+fachliche Zuordnung wird verwendet, bei Mehrdeutigkeit bleibt der Eintrag
+separat.
+
+Eingebettete Attachments werden lokal dekodiert und auf 10 MiB begrenzt.
+Remote-URLs werden weder abgerufen noch validiert; sie bleiben als URL erhalten
+und werden in der UI als offline nicht verfügbar markiert. Nicht unterstützte
+Viewer-MIME-Typen werden aufbewahrt, aber nicht geöffnet. Hashes für importierte
+Inline-Dokumente werden lokal als SHA-256 berechnet; abweichende Quellhashes
+werden als Warnung gemeldet.
+
+Vorschauen sind pro Owner höchstens zehn Minuten im Prozessspeicher gültig,
+werden bei Neustart verworfen und beim Commit einmalig verbraucht. Fehler im
+Commit rollen alle Ressourcen-, Audit- und Outbox-Änderungen zurück; danach ist
+eine neue Vorschau erforderlich. Consent und Capability werden für Lesen,
+Referenzauflösung und Schreiben serverseitig geprüft. Jeder Importversuch
+erzeugt ein Audit; erfolgreiche Ressourcen folgen zusätzlich dem bestehenden
+`FHIR_CREATED`-/`FHIR_UPDATED`-Audit und Outbox-Vertrag. Importquelle,
+Zeitstempel, Original-ID und Import-ID liegen im verschlüsselten
+LifeLedger-Provenienzumschlag. Es wird keine FHIR-`Provenance`-Ressource
+erzeugt.
+
+Die aktuelle Implementierung verwendet einen begrenzten lokalen Parser und
+Normalisierer, **nicht** den gepinnten HL7 FHIR Validator. Die Vorschau ist
+daher keine vollständige FHIR-R4- oder Profilvalidierung. Der Validator-
+Offline-Nachweis bleibt vor Sprintfreigabe erforderlich; SHA-256 in
+`Attachment.hash` bleibt die dokumentierte FHIR-R4-Abweichung.
 
 ## 3. Consent, Capability und Audit
 

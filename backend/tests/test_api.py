@@ -25,6 +25,7 @@ from fastapi.testclient import TestClient
 from fastapi import HTTPException
 
 from lifeledger.app import BACKUP_AAD, BackupRestore, create_app, decrypt_backup, parse_ipc_bootstrap
+from lifeledger.app import _merge_import_fields
 from lifeledger.crypto import b64decode, b64encode, derive_key
 from lifeledger.database import transaction
 import lifeledger.app as app_module
@@ -202,6 +203,319 @@ def test_coverage_crud_export_and_soft_delete(tmp_path):
     client.headers["Authorization"] = f"Bearer {unlocked.json()['access_token']}"
     assert client.get(f"/api/v1/coverages/{coverage_id}").json()["status"] == "cancelled"
     assert client.get(f"/api/v1/patients/{patient['id']}/coverage-dates").json() == dates_before_backup
+
+
+def test_fhir_import_bundle_resolves_full_url_and_accepts_external_coverage(tmp_path):
+    client, _, _, _ = create_client(tmp_path)
+    bundle = {
+        "resourceType": "Bundle",
+        "type": "collection",
+        "entry": [
+            {
+                "fullUrl": "urn:uuid:external-patient",
+                "resource": {
+                    "resourceType": "Patient",
+                    "name": [{"use": "official", "family": "Mustermann", "given": ["Max"]}],
+                    "birthDate": "1985-03-10",
+                    "gender": "male",
+                },
+            },
+            {
+                "fullUrl": "urn:uuid:external-coverage",
+                "resource": {
+                    "resourceType": "Coverage",
+                    "status": "active",
+                    "beneficiary": {"reference": "urn:uuid:external-patient"},
+                    "payor": [{"reference": "Organization/external-insurer"}],
+                },
+            },
+            {
+                "resource": {
+                    "resourceType": "Observation",
+                    "status": "final",
+                },
+            },
+        ],
+    }
+    preview_response = client.post(
+        "/api/v1/import/fhir/preview",
+        json={"content": json.dumps(bundle)},
+    )
+    assert preview_response.status_code == 200, preview_response.text
+    preview = preview_response.json()
+    assert preview["resource_count"] == 3
+    assert preview["supported_count"] == 2
+    assert preview["unsupported_count"] == 1
+    patient_candidate, coverage_candidate = preview["resources"]
+    assert coverage_candidate["patient_reference"] == "bundle-0"
+    assert any("no VitaFabric country extension" in warning for warning in preview["warnings"])
+
+    committed = client.post("/api/v1/import/fhir/commit", json={
+        "preview_id": preview["preview_id"],
+        "decisions": [
+            {"candidate_key": patient_candidate["key"], "action": "new"},
+            {"candidate_key": coverage_candidate["key"], "action": "new"},
+        ],
+    })
+    assert committed.status_code == 200, committed.text
+    assert committed.json()["resource_count"] == 2
+    patients = client.get("/api/v1/patients").json()
+    assert len(patients) == 1
+    coverages = client.get(
+        "/api/v1/coverages", params={"beneficiary_id": patients[0]["id"]}
+    )
+    assert coverages.status_code == 200, coverages.text
+    assert coverages.json()[0]["payor"][0]["display"] == "Organization/external-insurer"
+    assert coverages.json()[0]["identifier"] == []
+
+
+def test_fhir_import_round_trip_is_idempotent_for_document_hashes(tmp_path):
+    client, _, _, _ = create_client(tmp_path)
+    attachment = base64.b64encode(b"Synthetic import round trip").decode()
+    bundle = {
+        "resourceType": "Bundle",
+        "type": "collection",
+        "entry": [
+            {
+                "fullUrl": "urn:uuid:source-patient",
+                "resource": {
+                    "resourceType": "Patient",
+                    "id": "source-patient",
+                    "name": [{"use": "official", "text": "Round Trip Patient"}],
+                    "birthDate": "1985-03-10",
+                    "gender": "unknown",
+                },
+            },
+            {
+                "fullUrl": "urn:uuid:source-document",
+                "resource": {
+                    "resourceType": "DocumentReference",
+                    "id": "source-document",
+                    "status": "current",
+                    "subject": {"reference": "urn:uuid:source-patient"},
+                    "content": [{"attachment": {
+                        "contentType": "text/plain",
+                        "title": "Synthetic round trip",
+                        "data": attachment,
+                    }}],
+                },
+            },
+        ],
+    }
+    first_preview = client.post(
+        "/api/v1/import/fhir/preview", json={"content": json.dumps(bundle)}
+    ).json()
+    first_commit = client.post("/api/v1/import/fhir/commit", json={
+        "preview_id": first_preview["preview_id"],
+        "decisions": [
+            {"candidate_key": item["key"], "action": "new"}
+            for item in first_preview["resources"]
+        ],
+    })
+    assert first_commit.status_code == 200, first_commit.text
+    replayed_commit = client.post("/api/v1/import/fhir/commit", json={
+        "preview_id": first_preview["preview_id"],
+        "decisions": [
+            {"candidate_key": item["key"], "action": "skip"}
+            for item in first_preview["resources"]
+        ],
+    })
+    assert replayed_commit.status_code == 409
+
+    exported_before = client.get("/api/v1/export/fhir").json()
+    second_preview = client.post(
+        "/api/v1/import/fhir/preview", json={"content": json.dumps(exported_before)}
+    )
+    assert second_preview.status_code == 200, second_preview.text
+    preview = second_preview.json()
+    patient_candidate = next(item for item in preview["resources"] if item["resource_type"] == "Patient")
+    document_candidate = next(item for item in preview["resources"] if item["resource_type"] == "DocumentReference")
+    assert patient_candidate["matches"]
+    assert document_candidate["deduplicate"] is True
+    second_commit = client.post("/api/v1/import/fhir/commit", json={
+        "preview_id": preview["preview_id"],
+        "decisions": [
+            {
+                "candidate_key": patient_candidate["key"],
+                "action": "merge",
+                "target_id": patient_candidate["matches"][0]["id"],
+                "fields": [],
+            },
+            {"candidate_key": document_candidate["key"], "action": "skip"},
+        ],
+    })
+    assert second_commit.status_code == 200, second_commit.text
+    assert second_commit.json()["resource_count"] == 1
+    exported_after = client.get("/api/v1/export/fhir").json()
+    assert len(exported_after["entry"]) == len(exported_before["entry"]) == 2
+
+
+def test_fhir_import_preserves_remote_attachment_without_fetching_it(tmp_path, monkeypatch):
+    client, _, _, _ = create_client(tmp_path)
+    patient_id = client.post(
+        "/api/v1/patients", json=patient_request("Remote attachment patient")
+    ).json()["id"]
+    existing_attachment = base64.b64encode(b"Existing local file").decode()
+    existing_document = client.post(f"/api/v1/patients/{patient_id}/documents", json={
+        "patient_id": patient_id,
+        "title": "Existing local document",
+        "content_type": "text/plain",
+        "content_base64": existing_attachment,
+        "synthetic": True,
+    })
+    assert existing_document.status_code == 201, existing_document.text
+    resource = {
+        "resourceType": "DocumentReference",
+        "id": "external-document",
+        "status": "current",
+        "subject": {"reference": f"Patient/{patient_id}"},
+        "content": [{"attachment": {
+            "contentType": "application/pdf",
+            "title": "Remote synthetic document",
+            "url": "https://example.invalid/synthetic.pdf",
+        }}],
+    }
+
+    def reject_network(*_args, **_kwargs):
+        raise AssertionError("FHIR import must not fetch remote attachments")
+
+    monkeypatch.setattr("urllib.request.urlopen", reject_network)
+    preview = client.post(
+        "/api/v1/import/fhir/preview",
+        json={"content": json.dumps(resource)},
+    )
+    assert preview.status_code == 200, preview.text
+    assert any("not downloaded" in warning for warning in preview.json()["warnings"])
+    candidate = preview.json()["resources"][0]
+    committed = client.post("/api/v1/import/fhir/commit", json={
+        "preview_id": preview.json()["preview_id"],
+        "decisions": [{"candidate_key": candidate["key"], "action": "new"}],
+    })
+    assert committed.status_code == 200, committed.text
+    documents = client.get(f"/api/v1/patients/{patient_id}/documents")
+    assert documents.status_code == 200, documents.text
+    imported_document = next(
+        item for item in documents.json()
+        if item["content"][0]["attachment"]["title"] == "Remote synthetic document"
+    )
+    assert imported_document["content"][0]["attachment"]["url"] == "https://example.invalid/synthetic.pdf"
+
+
+def test_fhir_import_field_merge_uses_repeated_element_identity_not_array_order():
+    existing = {
+        "resourceType": "Patient",
+        "name": [
+            {"use": "official", "text": "Max Mustermann"},
+            {"use": "old", "text": "Max Example"},
+        ],
+    }
+    incoming = {
+        "resourceType": "Patient",
+        "name": [
+            {"use": "old", "text": "Max Former"},
+            {"use": "official", "text": "Max Mustermann"},
+        ],
+    }
+    merged = _merge_import_fields(existing, incoming, {"name[0].text"})
+    assert merged["name"] == [
+        {"use": "official", "text": "Max Mustermann"},
+        {"use": "old", "text": "Max Former"},
+    ]
+    addresses = _merge_import_fields(
+        {
+            "resourceType": "Patient",
+            "address": [{
+                "line": ["Old Street 1", "Rear building"],
+                "city": "Berlin",
+                "postalCode": "10115",
+                "country": "DE",
+            }],
+        },
+        {
+            "resourceType": "Patient",
+            "address": [{
+                "line": ["New Street 2", "Rear building"],
+                "city": "Berlin",
+                "postalCode": "10115",
+                "country": "DE",
+            }],
+        },
+        {"address[0].line[0]"},
+    )
+    assert addresses["address"][0]["line"] == ["New Street 2", "Rear building"]
+
+
+def test_fhir_import_rolls_back_earlier_patient_merge_if_later_target_changed(tmp_path):
+    client, _, _, _ = create_client(tmp_path)
+    patient_input = patient_request("Synthetic patient")
+    patient_input["addresses"] = [{
+        "line": ["Synthetic Street 1"], "city": "Berlin", "postalCode": "10115", "country": "DE",
+    }]
+    patient = client.post("/api/v1/patients", json=patient_input).json()
+    coverage = client.post(
+        "/api/v1/coverages", json=coverage_request(patient["id"])
+    ).json()
+    bundle = {
+        "resourceType": "Bundle",
+        "type": "collection",
+        "entry": [
+            {
+                "resource": {
+                    "resourceType": "Patient",
+                    "name": [{"use": "official", "text": "Synthetic patient"}],
+                    "birthDate": "1985-03-10",
+                    "gender": "unknown",
+                    "address": [{
+                        "line": ["Synthetic Street 1"], "city": "Bonn",
+                        "postalCode": "10115", "country": "DE",
+                    }],
+                },
+            },
+            {
+                "resource": {
+                    **coverage,
+                    "beneficiary": {"reference": f"Patient/{patient['id']}"},
+                    "status": "cancelled",
+                },
+            },
+        ],
+    }
+    preview = client.post(
+        "/api/v1/import/fhir/preview",
+        json={"content": json.dumps(bundle)},
+    ).json()
+    patient_candidate, coverage_candidate = preview["resources"]
+    city_field = next(
+        field["path"]
+        for field in patient_candidate["matches"][0]["field_options"]
+        if field["path"] == "address[0].city"
+    )
+    coverage_status_field = next(
+        field["path"]
+        for field in coverage_candidate["matches"][0]["field_options"]
+        if field["path"] == "status"
+    )
+    assert client.delete(f"/api/v1/coverages/{coverage['id']}").status_code == 204
+    failed = client.post("/api/v1/import/fhir/commit", json={
+        "preview_id": preview["preview_id"],
+        "decisions": [
+            {
+                "candidate_key": patient_candidate["key"],
+                "action": "merge",
+                "target_id": patient["id"],
+                "fields": [city_field],
+            },
+            {
+                "candidate_key": coverage_candidate["key"],
+                "action": "merge",
+                "target_id": coverage["id"],
+                "fields": [coverage_status_field],
+            },
+        ],
+    })
+    assert failed.status_code == 409
+    current_patient = client.get(f"/api/v1/patients/{patient['id']}").json()
+    assert current_patient["addresses"][0]["city"] == "Berlin"
 
 
 def test_coverage_dates_track_status_transitions_and_unknown_legacy_dates(tmp_path, monkeypatch):

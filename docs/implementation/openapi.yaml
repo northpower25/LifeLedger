@@ -517,6 +517,50 @@ paths:
                 title: Response List Medications Api V1 Patients  Patient Id  Medication
                   Statements Get
         '400': *id001
+  /api/v1/import/fhir/preview:
+    post:
+      tags:
+      - Import
+      summary: Preview Fhir Import
+      operationId: preview_fhir_import_api_v1_import_fhir_preview_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FhirImportPreviewRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FhirImportPreviewResponse'
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/import/fhir/commit:
+    post:
+      tags:
+      - Import
+      summary: Commit Fhir Import
+      operationId: commit_fhir_import_api_v1_import_fhir_commit_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FhirImportCommitRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FhirImportSummary'
+        '400': *id001
+      security:
+      - HTTPBearer: []
   /api/v1/export/fhir:
     get:
       tags:
@@ -843,31 +887,37 @@ components:
     DocumentAttachment:
       properties:
         contentType:
-          type: string
-          enum:
-          - application/pdf
-          - text/plain
-          - image/png
+          anyOf:
+          - type: string
+          - type: 'null'
           title: Contenttype
         title:
-          type: string
+          anyOf:
+          - type: string
+          - type: 'null'
           title: Title
         size:
-          type: integer
+          anyOf:
+          - type: integer
+          - type: 'null'
           title: Size
         hash:
-          type: string
+          anyOf:
+          - type: string
+          - type: 'null'
           title: Hash
         data:
-          type: string
+          anyOf:
+          - type: string
+          - type: 'null'
           title: Data
+        url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Url
+      additionalProperties: true
       type: object
-      required:
-      - contentType
-      - title
-      - size
-      - hash
-      - data
       title: DocumentAttachment
     DocumentContent:
       properties:
@@ -925,13 +975,16 @@ components:
           type: string
           enum:
           - current
+          - superseded
           - entered-in-error
           title: Status
         subject:
           $ref: '#/components/schemas/FhirReference'
         date:
-          type: string
-          format: date-time
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
           title: Date
         content:
           items:
@@ -949,7 +1002,6 @@ components:
       - id
       - status
       - subject
-      - date
       - content
       - extension
       title: DocumentReferenceResource
@@ -965,7 +1017,7 @@ components:
           - type: string
           - type: 'null'
           title: Text
-      additionalProperties: false
+      additionalProperties: true
       type: object
       title: FhirCodeableConcept
     FhirCoding:
@@ -985,7 +1037,7 @@ components:
           - type: string
           - type: 'null'
           title: Display
-      additionalProperties: false
+      additionalProperties: true
       type: object
       title: FhirCoding
     FhirCoverage:
@@ -1057,9 +1109,7 @@ components:
       required:
       - resourceType
       - status
-      - identifier
       - beneficiary
-      - payor
       title: FhirCoverage
     FhirExtension:
       properties:
@@ -1076,7 +1126,7 @@ components:
           - type: string
           - type: 'null'
           title: Valuestring
-      additionalProperties: false
+      additionalProperties: true
       type: object
       required:
       - url
@@ -1106,12 +1156,266 @@ components:
         value:
           type: string
           title: Value
-      additionalProperties: false
+      additionalProperties: true
       type: object
       required:
       - system
       - value
       title: FhirIdentifier
+    FhirImportCandidate:
+      properties:
+        key:
+          type: string
+          title: Key
+        resource_type:
+          type: string
+          enum:
+          - Patient
+          - Coverage
+          - MedicationStatement
+          - DocumentReference
+          title: Resource Type
+        original_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Original Id
+        patient_reference:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Patient Reference
+        warnings:
+          items:
+            type: string
+          type: array
+          title: Warnings
+        display:
+          type: string
+          title: Display
+        matches:
+          items:
+            $ref: '#/components/schemas/FhirImportMatch'
+          type: array
+          title: Matches
+        deduplicate:
+          type: boolean
+          title: Deduplicate
+        field_count:
+          type: integer
+          title: Field Count
+      additionalProperties: false
+      type: object
+      required:
+      - key
+      - resource_type
+      - original_id
+      - patient_reference
+      - warnings
+      - display
+      - matches
+      - deduplicate
+      - field_count
+      title: FhirImportCandidate
+    FhirImportCommitRequest:
+      properties:
+        preview_id:
+          type: string
+          maxLength: 80
+          minLength: 1
+          title: Preview Id
+        decisions:
+          items:
+            $ref: '#/components/schemas/FhirImportDecision'
+          type: array
+          title: Decisions
+      additionalProperties: false
+      type: object
+      required:
+      - preview_id
+      - decisions
+      title: FhirImportCommitRequest
+    FhirImportDecision:
+      properties:
+        candidate_key:
+          type: string
+          maxLength: 80
+          minLength: 1
+          title: Candidate Key
+        action:
+          type: string
+          enum:
+          - new
+          - merge
+          - skip
+          title: Action
+        target_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Target Id
+        fields:
+          items:
+            type: string
+            maxLength: 500
+          type: array
+          title: Fields
+      additionalProperties: false
+      type: object
+      required:
+      - candidate_key
+      - action
+      title: FhirImportDecision
+    FhirImportFieldOption:
+      properties:
+        path:
+          type: string
+          title: Path
+        current:
+          title: Current
+        imported:
+          title: Imported
+        repeating:
+          type: boolean
+          title: Repeating
+      additionalProperties: false
+      type: object
+      required:
+      - path
+      - current
+      - imported
+      - repeating
+      title: FhirImportFieldOption
+    FhirImportMatch:
+      properties:
+        id:
+          type: string
+          title: Id
+        label:
+          type: string
+          title: Label
+        reason:
+          type: string
+          enum:
+          - name_and_birth_date
+          - coverage_identifier
+          - resource_id
+          - identifier
+          - attachment_hash
+          title: Reason
+        field_options:
+          items:
+            $ref: '#/components/schemas/FhirImportFieldOption'
+          type: array
+          title: Field Options
+      additionalProperties: false
+      type: object
+      required:
+      - id
+      - label
+      - reason
+      - field_options
+      title: FhirImportMatch
+    FhirImportPreviewRequest:
+      properties:
+        content:
+          type: string
+          maxLength: 28000000
+          minLength: 2
+          title: Content
+      additionalProperties: false
+      type: object
+      required:
+      - content
+      title: FhirImportPreviewRequest
+    FhirImportPreviewResponse:
+      properties:
+        preview_id:
+          type: string
+          title: Preview Id
+        source:
+          type: string
+          enum:
+          - LIFELEDGER_EXPORT
+          - EXTERNAL_FHIR_FILE
+          title: Source
+        resource_count:
+          type: integer
+          title: Resource Count
+        supported_count:
+          type: integer
+          title: Supported Count
+        unsupported_count:
+          type: integer
+          title: Unsupported Count
+        field_count:
+          type: integer
+          title: Field Count
+        warning_count:
+          type: integer
+          title: Warning Count
+        warnings:
+          items:
+            type: string
+          type: array
+          title: Warnings
+        resources:
+          items:
+            $ref: '#/components/schemas/FhirImportCandidate'
+          type: array
+          title: Resources
+      additionalProperties: false
+      type: object
+      required:
+      - preview_id
+      - source
+      - resource_count
+      - supported_count
+      - unsupported_count
+      - field_count
+      - warning_count
+      - warnings
+      - resources
+      title: FhirImportPreviewResponse
+    FhirImportSummary:
+      properties:
+        import_id:
+          type: string
+          title: Import Id
+        source:
+          type: string
+          enum:
+          - LIFELEDGER_EXPORT
+          - EXTERNAL_FHIR_FILE
+          title: Source
+        resource_count:
+          type: integer
+          title: Resource Count
+        field_count:
+          type: integer
+          title: Field Count
+        unsupported_count:
+          type: integer
+          title: Unsupported Count
+        warning_count:
+          type: integer
+          title: Warning Count
+        warnings:
+          items:
+            type: string
+          type: array
+          title: Warnings
+      additionalProperties: false
+      type: object
+      required:
+      - import_id
+      - source
+      - resource_count
+      - field_count
+      - unsupported_count
+      - warning_count
+      - warnings
+      title: FhirImportSummary
     FhirNarrative:
       properties:
         status:
@@ -1213,6 +1517,7 @@ components:
           - on-hold
           - stopped
           - unknown
+          - entered-in-error
           title: Status
         medicationCodeableConcept:
           $ref: '#/components/schemas/MedicationConcept'
@@ -1223,8 +1528,10 @@ components:
           format: date-time
           title: Effectivedatetime
         dateAsserted:
-          type: string
-          format: date-time
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
           title: Dateasserted
         extension:
           items:
@@ -1239,7 +1546,6 @@ components:
       - medicationCodeableConcept
       - subject
       - effectiveDateTime
-      - dateAsserted
       - extension
       title: MedicationStatementResource
     OwnerSetup:

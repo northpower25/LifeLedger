@@ -29,6 +29,8 @@ mod tests {
         assert!(validate_api_request("PUT", "/api/v1/coverages/coverage-1").is_ok());
         assert!(validate_api_request("DELETE", "/api/v1/patients/patient-1").is_ok());
         assert!(validate_api_request("GET", "/api/v1/coverages?beneficiary_id=patient-1").is_ok());
+        assert!(validate_api_request("POST", "/api/v1/import/fhir/preview").is_ok());
+        assert!(validate_api_request("POST", "/api/v1/import/fhir/commit").is_ok());
     }
 
     #[test]

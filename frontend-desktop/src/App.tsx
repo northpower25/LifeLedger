@@ -32,6 +32,38 @@ type CoverageResource = FhirResource & {
   identifier: Array<{ system: string; value: string }>;
 };
 type CoverageDates = { id: string; created_at: string; cancelled_at: string | null };
+type ImportFieldOption = { path: string; current: unknown; imported: unknown; repeating: boolean };
+type ImportCandidate = {
+  key: string;
+  resource_type: string;
+  original_id: string | null;
+  patient_reference: string | null;
+  warnings: string[];
+  display: string;
+  matches: Array<{ id: string; label: string; reason: string; field_options: ImportFieldOption[] }>;
+  deduplicate: boolean;
+  field_count: number;
+};
+type FhirImportPreview = {
+  preview_id: string;
+  source: string;
+  resource_count: number;
+  supported_count: number;
+  unsupported_count: number;
+  field_count: number;
+  warning_count: number;
+  warnings: string[];
+  resources: ImportCandidate[];
+};
+type FhirImportAction = { action: "new" | "merge" | "skip"; target_id?: string; fields: string[] };
+type FhirImportSummary = {
+  resource_count: number;
+  field_count: number;
+  unsupported_count: number;
+  warning_count: number;
+  warnings: string[];
+};
+const MAX_FHIR_IMPORT_BYTES = 20 * 1024 * 1024;
 
 function addressLines(address?: Record<string, unknown>) {
   const lines = Array.isArray(address?.line) ? address.line as string[] : [];
@@ -148,6 +180,12 @@ export default function App() {
   const [savingBackup, setSavingBackup] = useState(false);
   const [backupHistory, setBackupHistory] = useState<BackupEntry[] | null>(null);
   const [historyError, setHistoryError] = useState(false);
+  const [fhirFile, setFhirFile] = useState<File>();
+  const [fhirPreview, setFhirPreview] = useState<FhirImportPreview>();
+  const [fhirActions, setFhirActions] = useState<Record<string, FhirImportAction | undefined>>({});
+  const [fhirSummary, setFhirSummary] = useState<FhirImportSummary>();
+  const [fhirImportBusy, setFhirImportBusy] = useState(false);
+  const fhirFileInput = useRef<HTMLInputElement>(null);
   const [now, setNow] = useState(Date.now());
   const historyVersion = useRef(0);
   const patientVersion = useRef(0);
@@ -444,6 +482,68 @@ export default function App() {
       }
     } catch {
       setError(text("error"));
+    }
+  }
+
+  async function previewFhirImport(event: FormEvent) {
+    event.preventDefault();
+    if (!fhirFile) return;
+    setError("");
+    setFhirSummary(undefined);
+    if (fhirFile.size > MAX_FHIR_IMPORT_BYTES) {
+      setError(text("fhirImportFileTooLarge"));
+      return;
+    }
+    setFhirImportBusy(true);
+    try {
+      const content = await fhirFile.text();
+      const preview = await api<FhirImportPreview>("/import/fhir/preview", {
+        method: "POST",
+        body: JSON.stringify({ content }),
+      }, token);
+      setFhirPreview(preview);
+      setFhirActions(Object.fromEntries(preview.resources.map((item) => [
+        item.key,
+        item.deduplicate ? { action: "skip", fields: [] } : item.matches.length ? undefined : { action: "new", fields: [] },
+      ])));
+    } catch (failure) {
+      const code = failure instanceof Error ? ` (${failure.message})` : "";
+      setError(`${text("fhirImportFailed")}${code}`);
+    } finally {
+      setFhirImportBusy(false);
+    }
+  }
+
+  async function commitFhirImport() {
+    if (!fhirPreview) return;
+    setError("");
+    setFhirImportBusy(true);
+    try {
+      const decisions = fhirPreview.resources.map((item) => {
+        const choice = fhirActions[item.key];
+        if (!choice) throw new Error("import_decision_required");
+        return { candidate_key: item.key, ...choice };
+      });
+      const summary = await api<FhirImportSummary>("/import/fhir/commit", {
+        method: "POST",
+        body: JSON.stringify({ preview_id: fhirPreview.preview_id, decisions }),
+      }, token);
+      setFhirSummary(summary);
+      setFhirPreview(undefined);
+      setFhirActions({});
+      setFhirFile(undefined);
+      if (fhirFileInput.current) fhirFileInput.current.value = "";
+      await refreshPatients();
+      if (selectedPatientRef.current) {
+        await Promise.all([refreshTimeline(), refreshCoverages()]);
+      }
+    } catch (failure) {
+      const code = failure instanceof Error ? ` (${failure.message})` : "";
+      setError(`${text("fhirImportFailed")}${code}`);
+      setFhirPreview(undefined);
+      setFhirActions({});
+    } finally {
+      setFhirImportBusy(false);
     }
   }
 
@@ -791,6 +891,132 @@ export default function App() {
         <>
           <section className="card">
             <button type="button" className="secondary" onClick={exportFhir}>{text("exportFhir")}</button>
+            <form className="inline-form" onSubmit={previewFhirImport}>
+              <label>{text("importFhirFile")}
+                <input
+                  ref={fhirFileInput}
+                  type="file"
+                  accept=".json,application/json,application/fhir+json"
+                  onChange={(event) => {
+                    setFhirFile(event.target.files?.[0]);
+                    setFhirPreview(undefined);
+                    setFhirActions({});
+                    setFhirSummary(undefined);
+                  }}
+                />
+              </label>
+              <button type="submit" disabled={!fhirFile || fhirImportBusy}>{text("previewFhirImport")}</button>
+            </form>
+            {fhirPreview && (
+              <div className="fhir-import-preview">
+                <h2>{text("fhirImportPreview")}</h2>
+                <p>{text("fhirImportCounts")
+                  .replace("{resources}", String(fhirPreview.resource_count))
+                  .replace("{supported}", String(fhirPreview.supported_count))
+                  .replace("{unsupported}", String(fhirPreview.unsupported_count))
+                  .replace("{warnings}", String(fhirPreview.warning_count))}</p>
+                {fhirPreview.warnings.length > 0 && (
+                  <ul aria-label={text("fhirImportWarnings")}>
+                    {fhirPreview.warnings.map((warning, index) => <li key={`${warning}-${index}`}>{warning}</li>)}
+                  </ul>
+                )}
+                {fhirPreview.resources.map((item) => {
+                  const choice = fhirActions[item.key];
+                  const target = item.matches.find((match) => match.id === choice?.target_id)
+                    ?? (item.matches.length === 1 ? item.matches[0] : undefined);
+                  return (
+                    <fieldset key={item.key}>
+                      <legend>{item.resource_type}: {item.display}</legend>
+                      {item.original_id && <p>{text("fhirOriginalId")}: {item.original_id}</p>}
+                      {item.deduplicate ? (
+                        <p>{text("fhirDuplicateDocument")}</p>
+                      ) : item.matches.length > 0 ? (
+                        <>
+                          <p>{text("fhirPossibleMatches")}</p>
+                          <label>{text("fhirImportAction")}
+                            <select
+                              aria-label={`${text("fhirImportAction")}: ${item.display}`}
+                              value={choice?.action ?? ""}
+                              onChange={(event) => {
+                                const action = event.target.value as FhirImportAction["action"] | "";
+                                setFhirActions((current) => ({
+                                  ...current,
+                                  [item.key]: action ? {
+                                    action,
+                                    target_id: action === "merge" && item.matches.length === 1 ? item.matches[0].id : undefined,
+                                    fields: [],
+                                  } : undefined,
+                                }));
+                              }}
+                            >
+                              <option value="">{text("fhirChooseAction")}</option>
+                              <option value="new">{text("fhirCreateNew")}</option>
+                              <option value="merge">{text("fhirMerge")}</option>
+                              <option value="skip">{text("fhirSkip")}</option>
+                            </select>
+                          </label>
+                          {choice?.action === "merge" && (
+                            <>
+                              {item.matches.length > 1 && (
+                                <label>{text("fhirMatchTarget")}
+                                  <select
+                                    aria-label={`${text("fhirMatchTarget")}: ${item.display}`}
+                                    value={choice.target_id ?? ""}
+                                    onChange={(event) => setFhirActions((current) => ({
+                                      ...current,
+                                      [item.key]: { ...choice, target_id: event.target.value, fields: [] },
+                                    }))}
+                                  >
+                                    <option value="">{text("fhirChooseMatch")}</option>
+                                    {item.matches.map((match) => <option key={match.id} value={match.id}>{match.label}</option>)}
+                                  </select>
+                                </label>
+                              )}
+                              {target && target.field_options.map((field) => (
+                                <label key={field.path} className="fhir-import-field">
+                                  <input
+                                    type="checkbox"
+                                    checked={choice.fields.includes(field.path)}
+                                    onChange={(event) => setFhirActions((current) => ({
+                                      ...current,
+                                      [item.key]: {
+                                        ...choice,
+                                        fields: event.target.checked
+                                          ? [...choice.fields, field.path]
+                                          : choice.fields.filter((path) => path !== field.path),
+                                      },
+                                    }))}
+                                  />
+                                  <span>{field.path}: {JSON.stringify(field.current)} → {JSON.stringify(field.imported)}</span>
+                                </label>
+                              ))}
+                            </>
+                          )}
+                        </>
+                      ) : (
+                        <p>{text("fhirNoMatch")}</p>
+                      )}
+                      {item.warnings.length > 0 && <ul>{item.warnings.map((warning, index) => <li key={`${warning}-${index}`}>{warning}</li>)}</ul>}
+                    </fieldset>
+                  );
+                })}
+                <button
+                  type="button"
+                  disabled={fhirImportBusy || fhirPreview.resources.some((item) => {
+                    const choice = fhirActions[item.key];
+                    return !choice || (choice.action === "merge" && (!choice.target_id || !item.matches.some((match) => match.id === choice.target_id)));
+                  })}
+                  onClick={() => void commitFhirImport()}
+                >{fhirImportBusy ? text("fhirImporting") : text("commitFhirImport")}</button>
+              </div>
+            )}
+            {fhirSummary && (
+              <p role="status">{text("fhirImportComplete")
+                .replace("{resources}", String(fhirSummary.resource_count))
+                .replace("{fields}", String(fhirSummary.field_count))
+                .replace("{unsupported}", String(fhirSummary.unsupported_count))
+                .replace("{warnings}", String(fhirSummary.warning_count))}</p>
+            )}
             <label>{text("patient")}
               <select value={selectedPatient} onChange={(event) => {
                 if (event.target.value) selectPatient(event.target.value);
@@ -900,7 +1126,9 @@ export default function App() {
                         ? String((entry.resource.name as Array<{ text?: string }> | undefined)?.[0]?.text ?? "")
                         : entry.resource_type === "MedicationStatement"
                           ? String((entry.resource.medicationCodeableConcept as { text?: string }).text ?? "")
-                          : ""}
+                          : entry.resource_type === "DocumentReference"
+                            ? `${String(((entry.resource.content as Array<{ attachment?: { title?: string } }> | undefined)?.[0]?.attachment?.title) ?? text("document"))} · ${text("documentUnavailableOffline")}`
+                            : ""}
                       </span>}
                   </li>
                 );

@@ -76,6 +76,16 @@ unveränderte Exportverhalten beweisen.
 
 ## 3. Profile und Nachweise
 
+### Implementierungsstatus des Importpfads
+
+Der aktuelle Desktop-Import ruft den HL7 Validator noch nicht auf. Er verwendet
+einen begrenzten lokalen JSON-Parser und Normalisierer für die dokumentierten
+Ressourcen und Regeln; dieser prüft weder sämtliche FHIR-R4-Invarianten noch
+die maschinenlesbaren Profile. Importvorschau und erfolgreiche lokale
+Normalisierung sind deshalb ausdrücklich **kein** Nachweis für HL7-
+Validierung oder vollständige FHIR-Konformität. Die Offline-Validator-
+Integration bleibt vor der Sprintfreigabe offen.
+
 Für Patient, Coverage und die Länder-Extension sind versionierte
 `StructureDefinition`-Dateien mit kanonischer URL, Basisprofil und
 Kardinalitäten sowie ValueSets vorhanden:
