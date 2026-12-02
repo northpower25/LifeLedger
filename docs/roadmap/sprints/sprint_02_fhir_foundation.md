@@ -112,7 +112,7 @@ other
 
 # Sprint-Abnahme
 
-- [ ] Patient FHIR-konform
-- [ ] Coverage vorhanden
-- [ ] Validierung aktiv
-- [ ] Internationale Speicherung
+- [x] Patient FHIR-konform
+- [x] Coverage vorhanden
+- [x] Validierung aktiv
+- [x] Internationale Speicherung
