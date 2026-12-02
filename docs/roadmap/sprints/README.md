@@ -3,19 +3,24 @@
 Die Sprintnummern beschreiben eine mögliche Reihenfolge von Arbeitspaketen, keine
 Termine, Releasezusagen oder Aussage über bereits erledigte Arbeit. Der
 [Implementation Contract](../../implementation/first-offline-slice.md) ist für den
-ersten Windows-Offline-Slice maßgeblich; die Roadmaps bleiben Vorschläge und
-erteilen allein keine Umsetzungsfreigabe.
+ersten Windows-Offline-Slice maßgeblich; freigegebene Erweiterungen haben
+eigene Verträge. Die Roadmaps bleiben Vorschläge und erteilen allein keine
+Umsetzungsfreigabe.
 
 ## Bestand und Prüfung
 
 - [Sprint 01 – Vertical Slice Stabilisierung](sprint_01_vertical_slice.md)
 - [Sprint 02 – FHIR Foundation](sprint_02_fhir_foundation.md)
-- [Sprint 03 – Security & Identity](sprint_03_security_identity.md)
+- [Sprint 03 – Security & Identity](sprint_03_security_identity.md):
+  03A Foundation und 03B Native Platform Identity in Vorbereitung
 - [Sprint 04 – Document Intelligence](sprint_04_document_intelligence.md)
 - [Prüfung der Sprints 01–04](review_sprints_01-04.md)
 
-Die ersten vier Dokumente stammen aus einer früheren, breiteren Planung. Ihre
-Abweichungen und Gültigkeitsgrenzen sind im Review benannt.
+Die ersten vier Dokumente stammen aus einer früheren, breiteren Planung.
+Sprint 02 wurde inzwischen erweitert und Sprint 03 neu aufgeteilt; der
+Review ist eine historische Bewertung, keine aktuelle Umsetzungsvorgabe.
+Neue Recovery- und Windows-Authentifizierungsverfahren benötigen vor ihrer
+Implementierung Entscheidungen, Vertragsänderungen und Sicherheitsreview.
 
 ## Abgeleitete Folge-Sprints
 

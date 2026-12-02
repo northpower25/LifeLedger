@@ -9,6 +9,14 @@ The machine-readable API contract is
 The Windows build and acceptance procedure, including a results form, is in
 [`windows-testprotokoll.md`](windows-testprotokoll.md).
 
+**Later planning:** Sprint 02 has separate owner-approved extension contracts
+with technical acceptance still open; this document retains the original slice
+baseline. The proposed
+[Sprint 03A/03B identity expansion](../roadmap/sprints/sprint_03_security_identity.md)
+does not change the assumptions below: a separate recovery secret, Windows
+account authentication, Windows Hello and passkeys require decisions, reviewed
+contract changes and a migration strategy before implementation.
+
 **Acceptance update, 2026-12-01:** Sprint-01 functional acceptance was
 reported successful by the project owner with synthetic data. The immediate
 Patient → document → medication → timeline → viewer flow was tested without
