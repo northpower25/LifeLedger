@@ -756,7 +756,7 @@ components:
         passphrase:
           type: string
           maxLength: 256
-          minLength: 12
+          minLength: 14
           title: Passphrase
       additionalProperties: false
       type: object
@@ -782,7 +782,7 @@ components:
         passphrase:
           type: string
           maxLength: 256
-          minLength: 12
+          minLength: 14
           title: Passphrase
         backup_base64:
           type: string
@@ -824,7 +824,7 @@ components:
         passphrase:
           type: string
           maxLength: 256
-          minLength: 12
+          minLength: 14
           title: Passphrase
         backup_base64:
           type: string

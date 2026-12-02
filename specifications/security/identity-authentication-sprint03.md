@@ -1,15 +1,16 @@
 # Sprint 03 Identity & Authentication Requirements
 
-Version: 0.2
+Version: 0.4
 
-Status: Product-owner decisions recorded; technical details and contract
-alignment remain to be completed for each affected implementation work item.
+Status: Product and architecture decisions consolidated; implementation
+designs, contract updates, and verification remain as engineering work.
 
 Decision date: 2026-12-02
 
 Scope: First Offline Slice identity and authentication extensions for Sprint
-03A/03B. This specification records approved product requirements; it does not
-select cryptographic key-wrapping, Windows APIs, or recovery protocol details.
+03A/03B. This specification records approved product and architecture
+requirements. It does not preselect cryptographic providers or implementation
+APIs; those must be selected and verified against these requirements.
 
 ## 1. Scope and invariants
 
@@ -28,6 +29,12 @@ select cryptographic key-wrapping, Windows APIs, or recovery protocol details.
   profile, database, health-data set, or new internal User ID.
 - Switching authentication method is an authentication migration only; it
   does not migrate health data, database formats, or product versions.
+- No migration or legacy compatibility path is developed for synthetic
+  installations during Sprint 03. An incompatible test installation or
+  backup may be explicitly discarded and initialized again.
+- Prepare version markers named `schema_version`, `identity_version`,
+  `crypto_version`, and `backup_format_version`. They are groundwork for
+  future production migrations; no production migration path is implemented.
 - Same-OS-user process isolation is explicitly out of scope. Do not claim
   protection against a fully compromised process running as the same
   operating-system user.
@@ -41,7 +48,9 @@ Both methods are supported for the same internal user:
 | LifeLedger user | LifeLedger username, password, and TOTP authenticator |
 | Windows user | Current Windows user, Windows Hello (PIN, biometrics, or supported passkey), and TOTP authenticator |
 
-Target platforms are Windows 11 and Windows 10 version 22H2 or newer.
+Target platforms are Windows 11 and Windows 10 version 22H2 or newer, using
+local Windows accounts only. Microsoft Accounts, Entra ID, Active Directory,
+domain accounts, and hybrid accounts are out of scope.
 Windows Hello PIN, fingerprint and facial recognition are in scope; passkeys
 are to use native Windows Hello providers. Availability, offline behavior,
 and security properties of the actual provider, API and hardware combinations
@@ -57,24 +66,29 @@ Neither a Windows login alone nor Windows Hello alone is sufficient.
 Password-only access is prohibited. TOTP remains mandatory in both methods.
 Core authentication must work offline.
 
-The LifeLedger password has a minimum length of 14 characters. This decision
-does not change the separate backup passphrase rules. The current slice
-accepts 12-character passwords; implementation now rejects shorter passwords
-at the API boundary. Existing synthetic installations with shorter credentials
-must not be silently erased or migrated. The project owner permits discarding
-synthetic test data only after explicit confirmation; until a reset flow is
-provided, operators may use a new synthetic test profile or manually reset
-only a confirmed synthetic test installation. Backup passphrase behavior
-remains separate from the LifeLedger-password minimum; the current Slice
-accepts 12 characters while the generic Backup & Restore contract states 14.
-Sprint 03 preserves the current Slice behavior and does not resolve that
-separate contract discrepancy.
+The LifeLedger password must contain at least 14 Unicode code points after
+Unicode NFC normalization. Do not trim it. Client and API must apply the same
+normalization and length semantics. This does not change backup passphrase
+rules. Sprint 03 does not develop compatibility or migration for synthetic
+accounts with shorter passwords: existing synthetic installations may be
+discarded and initialized again when an incompatible change requires it.
+Never silently delete data or represent that reset as a production migration.
+The current working branch implements NFC normalization and 14-to-256
+code-point validation in client and API. NFC is applied before password
+hashing and key derivation; existing synthetic credentials created with an
+incompatible representation may require an explicitly confirmed reset.
+Backup passphrases have a separate, unified minimum of 14 characters for
+Sprint 03, implemented in the current working branch. Incompatible synthetic
+backups need not be migrated.
+The owner's NFC and codepoint rule above applies to LifeLedger passwords; no
+additional backup-passphrase normalization semantics are implied.
 
 The Windows method binds the current Windows identity to the existing
 LifeLedger User ID; it does not create another LifeLedger identity or rely on
 a Microsoft Account. Windows Hello protects access on the local device; it
 must not make the health data unrecoverable after loss or replacement of that
-device.
+device. Windows Hello is only a local authenticator for the existing
+LifeLedger User ID, never an independent identity.
 
 ## 3. Authentication-method change
 
@@ -84,34 +98,47 @@ Supported directions:
 - Windows user to LifeLedger user
 
 The user initiates a change from Settings → Authentication. The current method
-must be re-authenticated. The new method is registered to the same LifeLedger
-User ID. On successful registration, the current session is ended, the user
-is logged out, and the next login accepts only the newly selected method.
-There is no health-data migration.
+must be re-authenticated. The new method is registered and tested against the
+same LifeLedger User ID before activation. On successful registration and
+verification, the new method is atomically saved and the old method revoked.
+The current session is ended, the user is logged out, and the next login
+accepts only the newly selected method. There is no health-data migration.
+The ordered lifecycle is Register → Verify → Commit → Revoke → Logout.
 
-Registration followed by saving the new active method must be atomic from the
-user's perspective. If registration or storage fails, the old method remains
-active. On successful commit, the old session ends, logout follows, and only
-the new method may authenticate. Failure and interruption handling must not
-leave an unintended combination of methods; crash-safe commit, rollback of
-native registration and cross-process session behavior need technical design.
+If registration, new-method verification, or storage fails, the old method
+remains active. Failure and interruption handling must not leave an unintended
+combination of methods. The technical design must specify crash-safe commit,
+native-registration cleanup, wrapper revocation, and session invalidation.
 
 ## 4. Recovery domains
 
 ### Authentication Recovery
 
-- Recovery codes support access recovery after loss of a TOTP device.
+- Ten recovery codes support access recovery after loss of a TOTP device.
+- Store code verifiers as hashes, not plaintext. The technical design must
+  specify generation, sufficient entropy, verification, and secure handling.
+- Codes are single-use, revocable, rotatable, and auditable.
 - Authentication recovery must not disable all security factors or permit
   access without proof of ownership.
 - Recovery codes do not recover or decrypt health data.
-- Exact factor combinations, enrollment/replacement flow, code format,
-  quantity, storage, one-time use, rotation, revocation, and audit behavior
-  remain to be specified.
+- A recovery code permits only the designed TOTP-replacement recovery flow; it
+  does not directly grant access to health data or unwrap the DEK.
+- The implementation design must specify code format, hash construction,
+  enrollment/replacement flow, ownership proof, and audit events.
 
 ### Data Recovery
 
 - A Backup Recovery Secret supports encrypted-data recovery after device loss
   or application reinstallation.
+- Both the existing Backup Passphrase and the Backup Recovery Secret may be
+  used to decrypt backups. They are Data Recovery credentials, not
+  Authentication Recovery credentials.
+- The Backup Recovery Secret is never a login method and must never directly
+  create a session, authenticate an identity, or grant application access.
+- Recovery imports the backup, uses a Data Recovery credential to decrypt it,
+  then requires new authentication credentials and TOTP enrollment bound to
+  the recovered internal LifeLedger User ID; Windows Hello may be enrolled
+  afterward. Only a subsequent normal login creates a session.
 - Device-loss recovery depends on an intact, accessible backup and the
   corresponding recovery secret. Changes made after the last backup cannot
   be recovered from that backup; recovery from missing or corrupt backups is
@@ -119,25 +146,29 @@ native registration and cross-process session behavior need technical design.
 - Data recovery and Authentication Recovery are separate systems, credentials,
   procedures, and audit events. Neither secret may silently act as the other.
 - Recovery must work without cloud services and must survive device/TPM loss.
-- The existing backup passphrase is already used to encrypt backup envelopes.
-  Whether it remains separate from, or is replaced by, the Backup Recovery
-  Secret is not decided here.
+- The Backup Passphrase remains supported; the Backup Recovery Secret is an
+  additional recovery credential, not a replacement. Both must be capable of
+  decrypting a backup without requiring the lost device key. The cryptographic
+  envelope design must define how the backup supports both credentials.
 
 ## 5. Data Encryption Key
 
-An installation creates a Data Encryption Key (DEK). The DEK protects the
-local database, documents, attachments, and local data. It must have
+An installation creates one Data Encryption Key (DEK) for all protected
+data, including the database, documents, attachments and backups. It must have
 independent recovery after device loss and is protected through:
 
 - password-derived protection;
 - Backup Recovery Secret protection; and
 - TPM / Windows Hello protection when available.
 
+The Backup Passphrase also remains a valid way to decrypt backups. A successful
+DEK unwrap is never proof of login or ownership of an authenticated session.
 Windows Hello or one TPM must not be the only way to recover data. The
-cryptographic envelope format, whether each wrapper independently wraps the
-DEK or combines factors, wrapper KDF/parameters, rotation, revocation,
-backup representation, and crash-safe update behavior are intentionally not
-specified yet.
+cryptographic envelope format, independent wrapper construction, wrapper
+KDF/parameters, rotation, revocation, backup representation, and crash-safe
+update behavior are implementation design tasks. The design must explain how
+the native Windows Hello authenticator protects the wrapper: a signing
+challenge alone does not establish a key-unwrapping primitive.
 
 The Sprint 03 target is full at-rest encryption for all local data stores:
 database, WAL, SHM, temporary files, backups and document storage. The existing
@@ -148,13 +179,23 @@ demonstrate that no sensitive plaintext is persisted, including by components
 outside the application's direct file writes. In particular, verify how the
 chosen SQLite encryption implementation handles SHM and temporary files;
 do not assume that encryption of the main database automatically covers them.
-OS swap, crash dumps, installer and platform-created artifacts need an explicit
-threat/boundary assessment. Any uncovered persistent artifact is a gap, not a
-completed encryption claim.
+The in-scope threat boundary is stolen backups, lost devices, other local
+users, and offline access to storage media. Protection is not claimed against
+Same-User-Isolation attacks, compromised processes of the same OS user, local
+administrators, kernel drivers, memory dumps, or a fully compromised OS.
+Document these exclusions and assess OS swap, crash dumps, installer and
+platform-created artifacts against them. Any uncovered in-scope persistent
+artifact is a gap, not a completed encryption claim.
 
 Required algorithms include Argon2id and AES-256-GCM. This does not by itself
 define a complete key hierarchy or establish that a database implementation
 uses authenticated encryption correctly.
+An established SQLite encryption solution, such as SQLCipher, may be
+evaluated and used if the chosen design satisfies the contract. Its page
+encryption algorithm and integrity properties, license, Windows packaging,
+offline operation, and handling of WAL, SHM, temporary files and crash paths
+must be verified; selecting SQLCipher alone does not establish AES-256-GCM
+for database pages or full artifact coverage.
 
 ## 6. Audit, sessions, and local operation
 
@@ -165,8 +206,16 @@ system restarts. Security-sensitive authentication, method-change, recovery,
 and key-management outcomes must be auditable without recording passwords,
 TOTP values, recovery codes/secrets, DEKs, bearer tokens, or health content.
 
-Audit behavior for unauthenticated failures and for audit-storage failure
-must be defined without weakening fail-closed data access.
+An audit-storage failure must not by itself block an otherwise successful
+authentication. It must be reported as a security event without secrets or
+health content, using a failure-reporting path that does not depend solely on
+the failed audit store. This exception is limited to authentication audit
+failure: failed factor verification, inability to securely persist replay
+protection or credential state, and failed authorization are not bypassed.
+Existing health-data mutation/audit transaction guarantees remain unchanged.
+The technical design must specify event delivery, persistence and visibility,
+including what happens when the fallback also fails; a failed event sink must
+never be reported as a successfully recorded security event.
 
 ## 7. Acceptance scenarios
 
@@ -179,16 +228,26 @@ Use synthetic accounts and records only. At minimum verify:
 - invalid TOTP and password are denied without exposing which credential
   component was correct;
 - recovery code after TOTP-device loss, including reuse/revocation behavior;
+- ten generated recovery codes are hash-stored and single-use; rotation and
+  revocation invalidate the intended codes without exposing them in logs;
 - Windows current-user + Hello + TOTP success and negative cases; Windows
   login or Hello without TOTP is denied;
 - both authentication-method changes, current-method re-authentication, same
   User ID/data preservation, old-method rejection, and interrupted change;
 - data recovery after reinstall and onto a replacement device without the
-  original TPM/Hello device, using only the defined Data Recovery procedure;
+  original TPM/Hello device, using each supported Data Recovery credential
+  independently, followed by new credential/TOTP enrollment and normal login;
+- 13-character backup passphrases are rejected and those meeting the
+  14-character minimum follow the applicable remaining rules;
 - encrypted local database, WAL, SHM, temporary files, backups and document
   storage at rest, including crash/interruption scenarios;
 - offline use and system/application restart;
-- audit coverage, session invalidation, and no secret leakage in logs.
+- audit coverage, session invalidation, and no secret leakage in logs;
+- a valid authentication succeeds when only audit storage fails and the
+  failure is surfaced through the security-event path; failed factors and
+  failure to persist required replay protection still prevent authentication;
+- exercise failure of both audit and fallback-event stores, report the degraded
+  state honestly, and do not claim that an event was recorded when it was not.
 
 Tests must state that Same-User-Isolation is not assessed or claimed.
 
@@ -196,82 +255,70 @@ Tests must state that Same-User-Isolation is not assessed or claimed.
 
 - Cold start: ≤ 5 seconds.
 - Login: ≤ 2 seconds.
+- Authentication-method change: ≤ 10 seconds.
 - Backup restore: ≤ 30 seconds with a synthetic test dataset.
 
-The test hardware, dataset size/content, timing start/end points, measurement
-method, treatment of human Windows Hello/TOTP interaction, and repeatability
-must be documented before acceptance. The numbers are targets, not measured
-results. Do not silently reinterpret the limits or weaken Argon2id/MFA to
-meet them.
+Reference system: Windows 10 22H2 or newer / Windows 11, 16 GB RAM, 4 CPU
+cores, SSD. Use the existing synthetic standard dataset and standard backup
+fixture. Record exact system, dataset, timing boundaries, measurement method,
+human Hello/TOTP interaction, and repeatability in the test evidence. The
+numbers are targets, not measured results. Do not weaken Argon2id/MFA or omit
+encryption to meet them.
 
 ## 8. Remaining technical design and evidence
 
-The product decisions above permit the start of 03A preparation and
-contract-compatible work. The following details are technical work items,
-not a blanket block on the whole sprint. Affected implementation must not
-proceed until its relevant design and contracts are resolved; an actual
-product tradeoff must be escalated rather than silently decided.
+The product decisions above are sufficient to begin Sprint 03A/03B
+implementation planning. They do not waive technical design, contract updates,
+platform verification, or security review. The following are engineering
+deliverables, not unresolved product choices; an actual conflict with the
+requirements must be escalated rather than silently decided.
 
-1. **Identity model and username:** Bind the existing single local Owner/User
-   to one stable internal ID. Define username normalization/case rules,
-   authentication-method binding, and recovery/change behavior. The current
-   slice exposes `display_name`, not a login username.
-2. **Factor composition:** How Windows identity, Hello cryptographic proof,
-   and TOTP are verified and bound together. Specify supported Windows
-   local account types, native provider/API capabilities, PIN/biometric/passkey
-   semantics, offline behavior, and confirmation that an unlocked OS session
-   alone has no LifeLedger access authority. Verify the supported Windows
-   versions and hardware in the decided platform matrix.
-3. **DEK wrapping:** Specify exact key hierarchy and wrappers for password,
-   recovery secret, and TPM/Hello, including entropy/KDF parameters, key
-   rotation, revocation, zeroization, and what each successful login proves.
+1. **Identity/API design:** Bind the existing single Owner to the stable
+   internal ID and define the username field, uniqueness/normalization, API
+   schemas, credential records, and audit/session behavior. Do not conflate
+   display name, username, and internal identity.
+2. **Windows factor proof:** Select and verify native APIs/providers that
+   support local accounts, the listed Hello methods, passkeys, offline use,
+   and Windows 10 22H2+/11. Bind the proof to the LifeLedger user and establish
+   that the unlocked OS session alone has no LifeLedger authority.
+3. **DEK wrapping:** Specify the concrete key hierarchy and wrappers for
+   password, Backup Recovery Secret, Backup Passphrase, and TPM/Hello,
+   including entropy/KDF parameters, key rotation, revocation, zeroization,
+   backup representation, and what each successful operation proves.
 4. **Database-at-rest design:** Implement the decided full-encryption target
    without silently narrowing it; identify and verify DB, WAL, SHM, journal,
    temp files, snapshots, metadata, crash recovery and relevant OS artifacts.
-   Reconcile the current slice contract before coding; an infeasible boundary
-   requires explicit product escalation.
-5. **Recovery semantics:** Define authentication-code generation and
-   ownership proof; define Backup Recovery Secret generation, entropy,
-   confirmation, safe offline handoff, number of uses, storage, rotation,
-   revocation, and how a recovered database enrolls new authentication
-   methods without turning Data Recovery into an authentication bypass. In
-   particular, decide how a user rebinds Windows Hello or changes login method
-   after device loss when the former Windows method cannot be re-authenticated;
-   decrypting the DEK must not silently create an authenticated session.
-6. **Backup relationship:** Decide how Backup Recovery Secret relates to the
-   current backup passphrase, whether backups contain the DEK wrapper set, and
-   how a recovery secret can recover data without restoring a lost device key.
-7. **Method-change transaction:** Implement the decided re-authentication,
-   new-method registration and atomic rollback requirements; specify new-method
-   proof, native-registration cleanup on interruption, session
-   invalidation, old-wrapper removal, and behavior if the new method becomes
-   unavailable mid-change.
-8. **Password compatibility:** The 14-character minimum is implemented for
-   API input validation. Define length semantics (including Unicode) and
-   provide a safe explicit handling path for existing 12–13 character
-   synthetic accounts before claiming a complete account transition. Do not
-   alter the separate backup-passphrase rule without a decision.
-9. **Threat model and review:** Define the protected attacker/platform boundary
-   beyond the explicit Same-User-Isolation exclusion. The product decision
-   does not require an independent security reviewer for synthetic Sprint 03
-   work; independent review remains a prerequisite for production/beta/public
-   release. Repository governance still requires security-sensitive changes
-   to receive a security review by the applicable maintainer; if no specialist
-   is assigned, repository maintainers provide interim review. Record the
-   actual review and evidence, not an assumed approval.
-10. **Performance measurement:** Apply the decided cold-start, login and
-    restore targets above. Define and document hardware, dataset and timing
-    methodology; report measurements. Whole-database encryption, repeated key
-    derivation and Windows Hello prompts may affect responsiveness, memory,
-    import time and restore time.
+   The in-scope artifacts and explicit threat exclusions are defined above.
+5. **Recovery implementation:** Specify recovery-code format, entropy, hash
+   construction, one-time consumption, rotation, ownership proof and
+   audit. Specify Backup Recovery Secret entropy, generation, offline
+   presentation, rotation/revocation and backup envelope support. Enforce the
+   recovery sequence without creating a session during DEK unwrap.
+6. **Method-change transaction:** Implement re-authentication, new-method
+   registration and test, atomic activation, old-method revocation, session
+   invalidation, crash-safe rollback, native-registration cleanup, wrapper
+   updates, and behavior when a newly selected method becomes unavailable.
+7. **Version markers and reset:** Add `schema_version`, `identity_version`,
+   `crypto_version`, and `backup_format_version`; do not implement
+   production-data migrations. Incompatible synthetic installations may be
+   discarded and initialized again, with no silent deletion.
+8. **Password contract:** Implement identical Unicode NFC/no-trim/14-codepoint
+   validation in client and API. No legacy path is required for synthetic
+   accounts.
+9. **Threat model and review:** Document the stated in-scope threats and
+   exclusions. Security-sensitive changes require maintainer security review;
+   independent review is a prerequisite before production/beta/public release.
+   Record actual review evidence.
+10. **Performance measurement:** Measure cold start, login, method change, and
+    restore on the specified reference system with the standard synthetic
+    dataset. Document exact timing boundaries, interactions, and repeatability.
 
 ## 9. Contract status
 
-This specification captures the product-owner decisions dated 2026-12-02.
-The Security, Backup/Restore, API, and First Offline Slice contracts must be
-kept consistent and reviewed for each affected work item. Technical choices
-require an appropriate design and reviewed transition plan for authentication
-credentials and DEK wrappers. Database-format migration and health-data
-migration from earlier product versions are not part of Sprint 03; whether
-existing synthetic data are reset or retained for the new encrypted storage
-must still be handled explicitly.
+This specification captures the consolidated product-owner decisions dated
+2026-12-02. Security, Backup/Restore, API, and First Offline Slice contracts
+must be updated consistently for each affected work item. Technical designs
+must be reviewed before implementation. Production-data migration and
+health-data migration are not Sprint 03 work; incompatible synthetic data may
+be discarded and recreated, with the four version markers prepared for future
+migration support.

@@ -156,12 +156,39 @@ def test_owner_password_requires_fourteen_characters(tmp_path):
     assert accepted.status_code == 201
 
 
-def test_backup_passphrase_keeps_its_existing_twelve_character_minimum(tmp_path):
-    client, _, _, _ = create_client(tmp_path)
-    backup = client.post(
-        "/api/v1/backup",
-        json={"passphrase": "twelve-chars"},
+def test_password_normalization_applies_before_validation_and_unlock(tmp_path):
+    client = TestClient(create_app(tmp_path / "lifeledger.sqlite3", dev_api=True))
+    decomposed = "a" * 13 + "e\u0301"
+    setup = client.post(
+        "/api/v1/owner/setup",
+        json={"display_name": "Synthetic Owner", "password": decomposed},
     )
+    assert setup.status_code == 201
+    confirmation = client.post(
+        "/api/v1/owner/setup/confirm",
+        json={"password": "a" * 13 + "\u00e9", "code": pyotp.TOTP(setup.json()["totp_secret"]).now()},
+    )
+    assert confirmation.status_code == 200
+
+
+def test_password_length_is_checked_after_normalization_without_trimming(tmp_path):
+    client = TestClient(create_app(tmp_path / "lifeledger.sqlite3", dev_api=True))
+    too_short = client.post(
+        "/api/v1/owner/setup",
+        json={"display_name": "Synthetic Owner", "password": "a" * 12 + "e\u0301"},
+    )
+    assert too_short.status_code == 400
+    setup = client.post(
+        "/api/v1/owner/setup",
+        json={"display_name": "Synthetic Owner", "password": " " + "\U0001f600" * 13},
+    )
+    assert setup.status_code == 201
+
+
+def test_backup_passphrase_requires_fourteen_characters(tmp_path):
+    client, _, _, _ = create_client(tmp_path)
+    assert client.post("/api/v1/backup", json={"passphrase": "a" * 13}).status_code == 400
+    backup = client.post("/api/v1/backup", json={"passphrase": "a" * 14})
     assert backup.status_code == 200, backup.text
 
 

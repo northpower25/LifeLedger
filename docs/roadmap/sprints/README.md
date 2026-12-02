@@ -12,7 +12,8 @@ Umsetzungsfreigabe.
 - [Sprint 01 – Vertical Slice Stabilisierung](sprint_01_vertical_slice.md)
 - [Sprint 02 – FHIR Foundation](sprint_02_fhir_foundation.md)
 - [Sprint 03 – Security & Identity](sprint_03_security_identity.md):
-  03A Foundation und 03B Native Platform Identity in Vorbereitung
+  03A Foundation und 03B Native Platform Identity – Produktscope entschieden,
+  Implementierung ausstehend
 - [Sprint 04 – Document Intelligence](sprint_04_document_intelligence.md)
 - [Prüfung der Sprints 01–04](review_sprints_01-04.md)
 
@@ -20,9 +21,10 @@ Die ersten vier Dokumente stammen aus einer früheren, breiteren Planung.
 Sprint 02 wurde inzwischen erweitert und Sprint 03 durch den Projekteigentümer
 inhaltlich entschieden und in 03A/03B aufgeteilt. Der Review ist eine
 historische Bewertung, keine aktuelle Umsetzungsvorgabe. Die Sprint-03-
-Produkterfordernisse sind festgelegt; Technische Recovery-, Schlüssel- und
-Windows-Verträge sowie Governance-Review bleiben für die jeweils betroffene
-Implementierung erforderlich; 03A-Vorbereitung kann beginnen.
+Produkterfordernisse sind festgelegt; technische Recovery-, Schlüssel- und
+Windows-Designs, Vertragsabgleich, Validierung und Governance-Review bleiben
+für die jeweils betroffene Implementierung erforderlich. Diese Aufgaben sind
+Engineering-Gates, keine offenen Produktentscheidungen.
 
 ## Abgeleitete Folge-Sprints
 

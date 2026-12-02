@@ -11,6 +11,7 @@ import sqlite3
 import tempfile
 import threading
 import time
+import unicodedata
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -25,7 +26,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
 
 from .crypto import (
     ARGON2_MEMORY_KIB,
@@ -218,8 +219,14 @@ def _validate_coverage(resource: dict[str, Any], coverage_id: str) -> str:
         {"url": "urn:lifeledger:synthetic-data", "valueBoolean": True}
     ]
     return match.group(1)
-PASSWORD = Annotated[str, StringConstraints(min_length=14, max_length=256)]
-BACKUP_PASSPHRASE = Annotated[str, StringConstraints(min_length=12, max_length=256)]
+def _normalize_password(value: Any) -> Any:
+    return unicodedata.normalize("NFC", value) if isinstance(value, str) else value
+
+
+PASSWORD = Annotated[
+    str, StringConstraints(min_length=14, max_length=256), BeforeValidator(_normalize_password)
+]
+BACKUP_PASSPHRASE = Annotated[str, StringConstraints(min_length=14, max_length=256)]
 NAME = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 BACKUP_AAD = b"LifeLedger offline backup v1"
 LOGGER = logging.getLogger(__name__)

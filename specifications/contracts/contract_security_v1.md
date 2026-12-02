@@ -210,11 +210,13 @@ recovery must not depend exclusively on one device or TPM.
 The detailed product requirements are in
 [`identity-authentication-sprint03.md`](../security/identity-authentication-sprint03.md).
 The Windows protocol, DEK wrapping, recovery, and API schemas require a
-reviewed technical specification before implementation. Target platforms are
-Windows 11 and Windows 10 22H2 or newer. Windows Hello PIN, fingerprint and
-facial recognition are in scope; passkeys use native Windows Hello providers
-subject to verified offline support and compatible APIs. This scope decision
-does not assert that these methods are implemented.
+reviewed implementation design before coding. Target platforms are Windows 11
+and Windows 10 22H2 or newer, local Windows accounts only; Microsoft Accounts,
+Entra ID, Active Directory, domain and hybrid accounts are excluded. Windows
+Hello PIN, fingerprint and facial recognition are in scope; passkeys use
+native Windows Hello providers subject to verified offline support and
+compatible APIs. This scope decision does not assert that these methods are
+implemented.
 
 ---
 
@@ -227,9 +229,12 @@ Minimum Length
 ```
 
 The Sprint 03 owner decision confirms this minimum for LifeLedger passwords.
-The current First Offline Slice accepts 12 characters; handling existing
-synthetic accounts and password-length measurement requires a transition
-specification. This password decision does not change backup-passphrase rules.
+Validation is Unicode NFC normalization, no trimming, and at least 14 Unicode
+codepoints, applied identically by client and API. No migration or legacy
+compatibility is developed for synthetic installations; incompatible test
+data may be explicitly discarded and recreated. This password decision does
+not define backup-passphrase normalization semantics. A separate Sprint 03
+decision sets the backup-passphrase minimum to 14 characters.
 
 Recommended
 
@@ -282,7 +287,8 @@ MFA is mandatory in the Sprint 03 authentication workflows, not merely an
 architectural capability. TOTP is required for both normal login methods. A
 reviewed Authentication Recovery flow may replace a lost TOTP factor only
 after its specified ownership proof; it must not disable every factor or
-recover/decrypt health data.
+recover/decrypt health data. Ten single-use recovery codes are stored as
+hashes; they must be revocable, rotatable and auditable.
 
 ---
 
@@ -357,6 +363,11 @@ that sensitive plaintext is not persisted, must be specified and verified.
 Do not assume main-database encryption automatically covers WAL, SHM or
 temporary files.
 
+An established SQLite encryption solution such as SQLCipher may be evaluated
+and used. Its actual encryption/integrity algorithms and treatment of each
+artifact must be verified against this contract; adoption alone does not prove
+AES-256-GCM compliance or protection of WAL, SHM, and temporary files.
+
 ---
 
 # Key Management
@@ -388,9 +399,12 @@ Integration
 Storage Adapter
 ```
 
-For Sprint 03 the DEK must remain recoverable after loss/replacement of the
-Windows device. The owner-approved product model requires password-derived,
-Backup Recovery Secret, and optional TPM/Windows Hello protection. Exact
+For Sprint 03 a single DEK protects all protected data including backups,
+and must remain recoverable after loss/replacement of the Windows device.
+The owner-approved model requires password-derived, Backup Recovery Secret,
+and optional TPM/Windows Hello wrappers. A successful unwrap is not proof of
+authentication. Windows Hello authenticates the existing LifeLedger User ID
+and does not create another identity. Exact
 wrapping, composition, rotation, and recovery procedures are not yet
 specified. Authentication Recovery codes and the Backup Recovery Secret are
 separate systems; neither may be silently substituted for the other.
@@ -412,21 +426,32 @@ Versioned
 Restore requires:
 
 ```text
-Passphrase
+Backup Passphrase or Backup Recovery Secret
 Integrity Verification
 ```
 
 The Sprint 03 Data Recovery flow adds a Backup Recovery Secret for recovery
-after device loss or reinstallation. Its relationship to the existing backup
-passphrase and the backup envelope/DEK wrappers must be defined in the
-reviewed Backup & Restore contract before implementation. This secret is not
-an Authentication Recovery code.
+after device loss or reinstallation. The existing Backup Passphrase remains
+supported; both can decrypt backups. The Backup Recovery Secret is not an
+Authentication Recovery code and must never establish an authenticated
+session. After data decryption, new authentication credentials and TOTP are
+registered, followed by a normal login. Envelope and DEK-wrapper details
+remain implementation design work.
 
 ---
 
 # Audit Security
 
 Every security-sensitive operation must be audited.
+
+Sprint 03 exception for authentication availability: failure of the audit
+store alone must not block an otherwise successful authentication. Such
+failures must be surfaced as security events via a failure-reporting path
+independent of the failed audit store. Do not claim successful recording if
+that path also fails; define and test degraded reporting. This does not bypass
+factor verification, secure persistence of replay/credential state, or
+authorization, and does not change atomic audit requirements for health-data
+mutations. Never include secrets or health data in fallback events.
 
 Required Events
 
@@ -629,6 +654,13 @@ Unauthorized Export
 ```
 
 The review requires explicit threat modeling before production use. 
+
+Sprint 03 protects against stolen backups, lost devices, other local users, and
+offline access to storage media. It does not claim protection against
+Same-User-Isolation attacks, compromised processes of the same OS user, local
+administrators, kernel drivers, memory dumps, or a fully compromised OS.
+These boundaries and residual risks must be documented and tested where
+applicable.
 
 ---
 

@@ -85,6 +85,34 @@ function base64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+function PasswordInput({ value, onChange, errorMessage, normalize = false }: {
+  value: string;
+  onChange: (value: string) => void;
+  errorMessage: string;
+  normalize?: boolean;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const valid = (candidate: string) => {
+    const length = Array.from(normalize ? candidate.normalize("NFC") : candidate).length;
+    return length >= 14 && length <= 256;
+  };
+  useEffect(() => {
+    input.current?.setCustomValidity(value && !valid(value) ? errorMessage : "");
+  }, [value, errorMessage, normalize]);
+
+  return <input
+    ref={input}
+    required
+    type="password"
+    value={value}
+    onChange={(event) => {
+      const next = event.target.value;
+      event.target.setCustomValidity(next && !valid(next) ? errorMessage : "");
+      onChange(next);
+    }}
+  />;
+}
+
 function DocumentViewer({
   attachment,
   closeLabel,
@@ -867,14 +895,14 @@ export default function App() {
           <form className="card narrow" onSubmit={setup}>
             <h2>{text("setup")}</h2>
             <label>{text("displayName")}<input required value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></label>
-            <label>{text("password")}<input required minLength={14} type="password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+            <label>{text("password")}<PasswordInput normalize value={password} onChange={setPassword} errorMessage={text("passwordLengthError")} /></label>
             <button disabled={recovering}>{text("setup")}</button>
           </form>
           <form className="card narrow" onSubmit={recoverBackup}>
             <h2>{text("recover")}</h2>
             <p>{text("recoveryHint")}</p>
             <label>{text("backupFile")}<input required name="recoveryFile" type="file" accept=".llbackup,text/plain" /></label>
-            <label>{text("backupPassword")}<input required minLength={12} type="password" value={backupPassword} onChange={(event) => setBackupPassword(event.target.value)} /></label>
+            <label>{text("backupPassword")}<PasswordInput value={backupPassword} onChange={setBackupPassword} errorMessage={text("passwordLengthError")} /></label>
             <button disabled={recovering}>{text("recover")}</button>
           </form>
         </>
@@ -883,7 +911,7 @@ export default function App() {
       {!token && !totpSecret && ownerStatus?.owner_exists && !ownerStatus.owner_confirmed && (
         <form className="card narrow" onSubmit={resumeSetup}>
           <h2>{text("resumeSetup")}</h2>
-          <label>{text("password")}<input required minLength={14} type="password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+          <label>{text("password")}<PasswordInput normalize value={password} onChange={setPassword} errorMessage={text("passwordLengthError")} /></label>
           <button>{text("resumeSetup")}</button>
         </form>
       )}
@@ -902,7 +930,7 @@ export default function App() {
       {!token && !totpSecret && ownerStatus?.owner_confirmed && (
         <form className="card narrow" onSubmit={unlock}>
           <h2>{text("unlock")}</h2>
-          <label>{text("password")}<input required minLength={14} type="password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+          <label>{text("password")}<PasswordInput normalize value={password} onChange={setPassword} errorMessage={text("passwordLengthError")} /></label>
           <label>{text("totp")}<input required inputMode="numeric" pattern="[0-9]{6}" value={totp} onChange={(event) => setTotp(event.target.value)} /></label>
           <button>{text("unlock")}</button>
         </form>
@@ -1206,12 +1234,12 @@ export default function App() {
             )}
             <div className="actions">
               <form onSubmit={createBackup}>
-                <label>{text("backupPassword")}<input required minLength={12} type="password" value={backupPassword} onChange={(event) => setBackupPassword(event.target.value)} /></label>
+                <label>{text("backupPassword")}<PasswordInput value={backupPassword} onChange={setBackupPassword} errorMessage={text("passwordLengthError")} /></label>
                 <button disabled={savingBackup || replacementBusy}>{text("backup")}</button>
               </form>
               {!replacementBackup && <form onSubmit={(event) => restoreBackup(event, (event.currentTarget.elements.namedItem("backup") as HTMLInputElement).files?.[0])}>
                 <label>{text("backupFile")}<input required name="backup" type="file" accept=".llbackup,text/plain" /></label>
-                <label>{text("backupPassword")}<input required minLength={12} type="password" value={restorePassword} onChange={(event) => setRestorePassword(event.target.value)} /></label>
+                <label>{text("backupPassword")}<PasswordInput value={restorePassword} onChange={setRestorePassword} errorMessage={text("passwordLengthError")} /></label>
                 <button disabled={replacementBusy || savingBackup}>{text("restore")}</button>
               </form>}
             </div>
@@ -1220,7 +1248,7 @@ export default function App() {
             {replacementBackup && <form onSubmit={replaceBackup}>
               <p className="warning" role="note">{text("replacementWarning")}</p>
               <p>{text("replacementBackupHint")}</p>
-              <label>{text("currentPassword")}<input required type="password" value={replacementPassword} onChange={(event) => setReplacementPassword(event.target.value)} /></label>
+              <label>{text("currentPassword")}<PasswordInput normalize value={replacementPassword} onChange={setReplacementPassword} errorMessage={text("passwordLengthError")} /></label>
               <label>{text("freshTotp")}<input required inputMode="numeric" pattern="[0-9]{6}" value={replacementCode} onChange={(event) => setReplacementCode(event.target.value)} /></label>
               <label><span><input required type="checkbox" checked={replacementConfirmed} onChange={(event) => setReplacementConfirmed(event.target.checked)} /> {text("replacementConfirm")}</span></label>
               <div className="actions">

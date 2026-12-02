@@ -12,6 +12,32 @@ afterEach(() => {
   mocks.api.mockReset();
 });
 
+test("owner password validation counts NFC-normalized codepoints", async () => {
+  mocks.api.mockResolvedValue({ owner_exists: false, owner_confirmed: false });
+  render(<App />);
+  const input = await screen.findByLabelText("Passwort (mindestens 14 Zeichen)") as HTMLInputElement;
+
+  fireEvent.change(input, { target: { value: "a".repeat(12) + "e\u0301" } });
+  expect(input.checkValidity()).toBe(false);
+  fireEvent.change(input, { target: { value: "a".repeat(13) + "e\u0301" } });
+  expect(input.checkValidity()).toBe(true);
+  fireEvent.change(input, { target: { value: "😀".repeat(7) } });
+  expect(input.checkValidity()).toBe(false);
+  fireEvent.change(input, { target: { value: " " + "😀".repeat(13) } });
+  expect(input.checkValidity()).toBe(true);
+});
+
+test("backup passphrase validation enforces the fourteen-character boundary", async () => {
+  mocks.api.mockResolvedValue({ owner_exists: false, owner_confirmed: false });
+  render(<App />);
+  const input = await screen.findByLabelText("Backup-Passphrase") as HTMLInputElement;
+
+  fireEvent.change(input, { target: { value: "a".repeat(13) } });
+  expect(input.checkValidity()).toBe(false);
+  fireEvent.change(input, { target: { value: "a".repeat(14) } });
+  expect(input.checkValidity()).toBe(true);
+});
+
 test("a new patient can immediately receive a document and medication even while the initial list is pending", async () => {
   let resolvePatients!: (value: unknown) => void;
   const pendingPatients = new Promise((resolve) => { resolvePatients = resolve; });

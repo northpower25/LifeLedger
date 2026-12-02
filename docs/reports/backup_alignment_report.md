@@ -1,5 +1,13 @@
 # Backup Alignment Report
 
+**Historische Einordnung:** Die Sprint-03-Entscheidung vom 02.12.2026
+vereinheitlicht die Mindestlänge der Backup-Passphrase auf 14 Zeichen und
+verlangt für inkompatible synthetische Altbestände keine Migration. Die
+nachstehende Empfehlung für 12 Zeichen und Legacy-Migration ist überholt.
+Der aktuelle Sprint-03-Arbeitsstand setzt 14 Zeichen um. Maßgeblich sind der aktuelle
+[Backup-Vertrag](../../specifications/contracts/contract_backup_restore_v1.md)
+und die [Sprint-03-Spezifikation](../../specifications/security/identity-authentication-sprint03.md).
+
 ## Quellen
 
 - `specifications/contracts/contract_backup_restore_v1.md`
