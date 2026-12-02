@@ -38,6 +38,34 @@ test("backup passphrase validation enforces the fourteen-character boundary", as
   expect(input.checkValidity()).toBe(true);
 });
 
+test("backup recovery warns about offline storage in both languages", async () => {
+  mocks.api.mockResolvedValue({ owner_exists: false, owner_confirmed: false });
+  render(<App />);
+  expect(await screen.findByText(/Wer das Backup und seine Passphrase besitzt/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Language"), { target: { value: "en" } });
+  expect(screen.getByText(/Anyone with the backup and its passphrase/)).toBeTruthy();
+});
+
+test("backup creation rejects thirteen supplementary Unicode codepoints", async () => {
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
+    if (path === "/owner/unlock") return { access_token: "synthetic-token" };
+    if (path === "/backup/history" || path === "/patients") return [];
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), { target: { value: "synthetic-password" } });
+  fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
+  const form = (await screen.findByRole("button", { name: "Verschlüsseltes Backup erstellen" })).closest("form")!;
+  const input = within(form).getByLabelText("Backup-Passphrase") as HTMLInputElement;
+  expect(screen.getByText(/Wer das Backup und seine Passphrase besitzt/)).toBeTruthy();
+  fireEvent.change(input, { target: { value: "😀".repeat(13) } });
+  fireEvent.submit(form);
+  expect(screen.getByText("Bitte eine Backup-Passphrase mit 14 bis 256 Zeichen eingeben.")).toBeTruthy();
+  expect(mocks.api.mock.calls.some(([path]) => path === "/backup")).toBe(false);
+});
+
 test("a new patient can immediately receive a document and medication even while the initial list is pending", async () => {
   let resolvePatients!: (value: unknown) => void;
   const pendingPatients = new Promise((resolve) => { resolvePatients = resolve; });

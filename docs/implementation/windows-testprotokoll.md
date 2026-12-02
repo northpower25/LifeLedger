@@ -93,7 +93,11 @@ Ergebnis jeweils **bestanden**, **fehlgeschlagen** oder **nicht durchgeführt**
 eintragen. Bei Abweichungen Schritte, Zeitpunkt und bereinigte Fehlermeldung
 festhalten; keine Geheimnisse, Tokens oder personenbezogenen Daten teilen.
 
-Dieses Protokoll dokumentiert den bestehenden First Offline Slice. Es belegt
+Dieses Protokoll dokumentiert den bestehenden First Offline Slice. Die GUI
+weist bei Backup-Erstellung und Wiederherstellung auf die getrennte sichere
+Offline-Aufbewahrung der Backup-Passphrase hin. Ein entsprechender Hinweis
+für das noch nicht implementierte Backup Recovery Secret ist bei dessen
+Einführung zu ergänzen. Das Protokoll belegt
 keine Sprint-03-Abnahme für Windows Hello/Passkeys, Recovery Codes, Backup
 Recovery Secret, Authentifizierungswechsel, Unicode-Passwortregeln oder
 vollständige DB/WAL/SHM-/Temp-Dateiverschlüsselung. Dafür sind die

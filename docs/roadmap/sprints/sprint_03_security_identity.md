@@ -197,3 +197,43 @@ vollständigen Offline-Journey oder der nachstehenden Anforderungen.
   Zugangsdaten können nach dem Update nicht mehr genutzt werden. Es gibt
   keinen automatischen Reset oder Migrationspfad; nur ausdrücklich bestätigte
   synthetische Bestände dürfen verworfen werden.
+
+## Entscheidungsgrundlage: SQLite-Verschlüsselung
+
+Stand 02.12.2026; dies ist eine Dokumentations- und Quellenprüfung, kein
+Integrationstest oder Sicherheitsnachweis. Der Security Contract fordert
+AES-256-GCM für die Datenbank; kein Algorithmuswechsel ist freigegeben.
+
+| Kandidat | Eigenschaften | Bewertung für Sprint 03 |
+| --- | --- | --- |
+| [SQLite Encryption Extension (SEE)](https://sqlite.org/see/doc/release/www/readme.wiki) | Dokumentiert AES-256-GCM über Windows BCrypt und Verschlüsselung von DB-Seiten und Rollback-Journal/WAL. Quellcode ist proprietär; laut [Preisliste](https://sqlite.org/purchase/see) kostet eine dauerhafte Lizenz derzeit einmalig 2.000 USD, Support separat. | **Vielversprechender Kandidat für die GCM-Vorgabe**, aber kostenpflichtig und bisher nicht integriert. Lizenz und Verteilbarkeit, Python-/PyInstaller-Bindung, Windows-Versionen, Dateiartefakte, Backup/Restore und Performance sind vor Verwendung nachzuweisen. Die Dokumentation nennt unverschlüsselte TEMP-Tabellen; Temp-Dateien müssen verhindert oder separat geschützt werden. SHM und sichtbare Header-Bytes sind separat zu prüfen. |
+| [SQLCipher](https://www.zetetic.net/sqlcipher/design/) | Hersteller dokumentiert für die beschriebene Implementierung AES-256-CBC mit HMAC-SHA512 pro Seite. | **Nicht ohne Vertragsänderung als AES-256-GCM für Datenbankseiten geeignet.** CBC mit HMAC ist ein anderes authentifiziertes Design; die Anwendung von GCM auf Backups oder Payloads ändert den Seitenalgorithmus nicht. |
+| [SQLite3 Multiple Ciphers](https://github.com/utelle/SQLite3MultipleCiphers) | MIT-lizenziert; das verifizierte Release v2.7.1 bietet Windows-Binaries. Die aktuelle [GCM-Schemadokumentation](https://utelle.github.io/SQLite3MultipleCiphers/docs/ciphers/cipher_aes256gcm/) nennt AES-256-GCM-SIV und XAES-256-GCM, nicht gewöhnliches AES-256-GCM. | Keine stillschweigende Gleichsetzung mit der bestehenden Vorgabe. Die genannten Varianten und ihre Verfügbarkeit im konkret gewählten Release müssten unabhängig geprüft und gegebenenfalls ausdrücklich freigegeben werden. Header, SHM, Temp und Windows-Bindung sind ebenfalls nachzuweisen. |
+
+**Empfehlung:** Zuerst eine technisch und lizenzrechtlich zulässige SEE-
+Evaluierung für Windows prüfen, ohne eine Lizenz zu kaufen oder den Anbieter
+auszuwählen. AES-256-GCM, Nonce-/Tag-Verhalten und Argon2id-Key-Hierarchie
+müssen am konkret eingebundenen Build überprüft werden. Die SQLite-
+[WAL-Dokumentation](https://sqlite.org/wal.html) beschreibt SHM als
+speicherabgebildeten WAL-Index; sie belegt keine Verschlüsselung des SHM.
+Deshalb sind SHM-Vermeidung oder ein vertragskonformer Schutz und Tests auf
+Datenträger erforderlich. TEMP-Verhalten, Crash-/Restore-Pfade und Ausnahmen
+dürfen nicht durch einen Test nur der Hauptdatei ersetzt werden.
+
+Für eine verbindliche Anbieterentscheidung fehlen noch technische Ergebnisse
+und gegebenenfalls die Zustimmung zum kostenpflichtigen Lizenzmodell.
+Ein Algorithmuskompromiss ist nicht notwendig, solange ein passender
+GCM-Kandidat praktikabel nachgewiesen werden kann; eine Zustimmung zu einer
+anderen Chiffre wird nicht vorweggenommen. Eine neue Datenbank mit extern
+zugänglichen Schlüsselhüllen muss außerdem die Henne-Ei-Abhängigkeit lösen:
+Die aktuelle Owner-Zeile und TOTP-Daten liegen in der Datenbank, deren DEK vor
+dem Lesen erst wiederhergestellt werden muss.
+
+## Backup-Hinweis
+
+Die aktuelle GUI warnt beim Erstellen und beim Wiederherstellen vor dem
+gemeinsamen Besitz von Backup und Backup-Passphrase und empfiehlt getrennte
+Offline-Aufbewahrung. Das noch nicht implementierte Backup Recovery Secret
+muss bei seiner Einführung denselben Hinweis erhalten, einschließlich der
+Möglichkeit, nach Wiederherstellung neue Credentials zu registrieren. Die
+heutige Anzeige behauptet diese noch nicht verfügbare Funktion nicht.

@@ -85,6 +85,11 @@ function base64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
+function validPasswordLength(value: string, normalize = false): boolean {
+  const length = Array.from(normalize ? value.normalize("NFC") : value).length;
+  return length >= 14 && length <= 256;
+}
+
 function PasswordInput({ value, onChange, errorMessage, normalize = false }: {
   value: string;
   onChange: (value: string) => void;
@@ -92,12 +97,8 @@ function PasswordInput({ value, onChange, errorMessage, normalize = false }: {
   normalize?: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
-  const valid = (candidate: string) => {
-    const length = Array.from(normalize ? candidate.normalize("NFC") : candidate).length;
-    return length >= 14 && length <= 256;
-  };
   useEffect(() => {
-    input.current?.setCustomValidity(value && !valid(value) ? errorMessage : "");
+    input.current?.setCustomValidity(value && !validPasswordLength(value, normalize) ? errorMessage : "");
   }, [value, errorMessage, normalize]);
 
   return <input
@@ -107,7 +108,7 @@ function PasswordInput({ value, onChange, errorMessage, normalize = false }: {
     value={value}
     onChange={(event) => {
       const next = event.target.value;
-      event.target.setCustomValidity(next && !valid(next) ? errorMessage : "");
+      event.target.setCustomValidity(next && !validPasswordLength(next, normalize) ? errorMessage : "");
       onChange(next);
     }}
   />;
@@ -661,7 +662,7 @@ export default function App() {
     setError("");
     setBackupError("");
     setBackupStatus("");
-    if (backupPassword.length < 12) {
+    if (!validPasswordLength(backupPassword)) {
       setBackupError(text("backupPasswordInvalid"));
       return;
     }
@@ -731,7 +732,7 @@ export default function App() {
     setBackupError("");
     setReplacementBusy(true);
     try {
-      if (!file || restorePassword.length < 12) throw new Error("invalid_backup_input");
+      if (!file || !validPasswordLength(restorePassword)) throw new Error("invalid_backup_input");
       const backupBase64 = (await file.text()).trim();
       await api("/backup/validate", {
         method: "POST",
@@ -796,7 +797,7 @@ export default function App() {
     const file = fileInput instanceof HTMLInputElement ? fileInput.files?.[0] : undefined;
     setError("");
     setRecoveryStatus("");
-    if (!file || backupPassword.length < 12) {
+    if (!file || !validPasswordLength(backupPassword)) {
       setError(text("recoveryInputInvalid"));
       return;
     }
@@ -901,6 +902,7 @@ export default function App() {
           <form className="card narrow" onSubmit={recoverBackup}>
             <h2>{text("recover")}</h2>
             <p>{text("recoveryHint")}</p>
+            <p className="warning" role="note">{text("backupSecretWarning")}</p>
             <label>{text("backupFile")}<input required name="recoveryFile" type="file" accept=".llbackup,text/plain" /></label>
             <label>{text("backupPassword")}<PasswordInput value={backupPassword} onChange={setBackupPassword} errorMessage={text("passwordLengthError")} /></label>
             <button disabled={recovering}>{text("recover")}</button>
@@ -1219,6 +1221,7 @@ export default function App() {
 
           <section className="card">
             <h2>Backup</h2>
+            <p className="warning" role="note">{text("backupSecretWarning")}</p>
             {backupHistory && backupHistory.length > 0 && !historyError && (
               <>
                 <h3>{text("backupHistory")}</h3>
