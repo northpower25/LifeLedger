@@ -59,8 +59,16 @@ Core authentication must work offline.
 
 The LifeLedger password has a minimum length of 14 characters. This decision
 does not change the separate backup passphrase rules. The current slice
-accepts 12-character passwords; existing synthetic test accounts require an
-explicit handling decision, not a silent lockout or reset.
+accepts 12-character passwords; implementation now rejects shorter passwords
+at the API boundary. Existing synthetic installations with shorter credentials
+must not be silently erased or migrated. The project owner permits discarding
+synthetic test data only after explicit confirmation; until a reset flow is
+provided, operators may use a new synthetic test profile or manually reset
+only a confirmed synthetic test installation. Backup passphrase behavior
+remains separate from the LifeLedger-password minimum; the current Slice
+accepts 12 characters while the generic Backup & Restore contract states 14.
+Sprint 03 preserves the current Slice behavior and does not resolve that
+separate contract discrepancy.
 
 The Windows method binds the current Windows identity to the existing
 LifeLedger User ID; it does not create another LifeLedger identity or rely on
@@ -238,10 +246,11 @@ product tradeoff must be escalated rather than silently decided.
    proof, native-registration cleanup on interruption, session
    invalidation, old-wrapper removal, and behavior if the new method becomes
    unavailable mid-change.
-8. **Password compatibility:** The 14-character minimum is decided; define
-   handling of existing 12–13 character synthetic accounts and the meaning
-   of length (including Unicode). Do not alter the separate backup-passphrase
-   rule without a decision.
+8. **Password compatibility:** The 14-character minimum is implemented for
+   API input validation. Define length semantics (including Unicode) and
+   provide a safe explicit handling path for existing 12–13 character
+   synthetic accounts before claiming a complete account transition. Do not
+   alter the separate backup-passphrase rule without a decision.
 9. **Threat model and review:** Define the protected attacker/platform boundary
    beyond the explicit Same-User-Isolation exclusion. The product decision
    does not require an independent security reviewer for synthetic Sprint 03

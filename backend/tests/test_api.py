@@ -139,6 +139,32 @@ def test_patient_dto_validation_crud_and_soft_delete(tmp_path):
         ).fetchone()[0] == 1
 
 
+def test_owner_password_requires_fourteen_characters(tmp_path):
+    database = tmp_path / "lifeledger.sqlite3"
+    client = TestClient(create_app(database, dev_api=True))
+
+    rejected = client.post(
+        "/api/v1/owner/setup",
+        json={"display_name": "Synthetic Owner", "password": "short-passwrd"},
+    )
+    assert rejected.status_code == 400
+
+    accepted = client.post(
+        "/api/v1/owner/setup",
+        json={"display_name": "Synthetic Owner", "password": "long-enough-password"},
+    )
+    assert accepted.status_code == 201
+
+
+def test_backup_passphrase_keeps_its_existing_twelve_character_minimum(tmp_path):
+    client, _, _, _ = create_client(tmp_path)
+    backup = client.post(
+        "/api/v1/backup",
+        json={"passphrase": "twelve-chars"},
+    )
+    assert backup.status_code == 200, backup.text
+
+
 def test_coverage_crud_export_and_soft_delete(tmp_path):
     client, _, secret, _ = create_client(tmp_path)
     patient = client.post("/api/v1/patients", json=patient_request()).json()

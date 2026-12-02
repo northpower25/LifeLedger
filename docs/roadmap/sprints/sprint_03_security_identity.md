@@ -57,6 +57,10 @@ Backups und Dokumentenspeicher.
 
 ### Sprint 03A – Identity & Recovery Foundation
 
+- **Umgesetzt in diesem Arbeitsstand:** LifeLedger-Passwortminimum von 14
+  Zeichen wird in API und Client validiert; Backup-Passphrase bleibt separat
+  bei der bestehenden Slice-Grenze von 12 Zeichen. OpenAPI und Regressionstests
+  sind aktualisiert.
 - Vorhandene lokale Identität, Passwort/TOTP, Sessions, Audit, Consent und
   Capabilities anhand bestehender Verträge verifizieren; Lücken nur innerhalb
   freigegebener Verträge korrigieren.

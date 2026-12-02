@@ -1524,7 +1524,7 @@
           "password": {
             "type": "string",
             "maxLength": 256,
-            "minLength": 12,
+            "minLength": 14,
             "title": "Password"
           },
           "code": {
@@ -2653,7 +2653,7 @@
           "password": {
             "type": "string",
             "maxLength": 256,
-            "minLength": 12,
+            "minLength": 14,
             "title": "Password"
           }
         },
@@ -3126,7 +3126,7 @@
           "password": {
             "type": "string",
             "maxLength": 256,
-            "minLength": 12,
+            "minLength": 14,
             "title": "Password"
           }
         },
@@ -3181,7 +3181,7 @@
           "password": {
             "type": "string",
             "maxLength": 256,
-            "minLength": 12,
+            "minLength": 14,
             "title": "Password"
           },
           "code": {
@@ -3203,7 +3203,7 @@
           "password": {
             "type": "string",
             "maxLength": 256,
-            "minLength": 12,
+            "minLength": 14,
             "title": "Password"
           },
           "code": {

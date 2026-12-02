@@ -33,6 +33,13 @@ festgelegt:
   Sie setzt ein intaktes, zugängliches Backup und das zugehörige Secret
   voraus; nach dem letzten Backup entstandene Änderungen sind nicht enthalten.
 
+  Die Mindestlänge der bestehenden Backup-Passphrase wird durch die Sprint-03-
+  Entscheidung zum LifeLedger-Anmeldepasswort nicht geändert. Der First-Slice-
+  Contract und die laufende Implementierung erlauben 12 Zeichen; die generischen
+  Anforderungen in diesem Dokument nennen unten 14. Diese widersprüchlichen
+  Bestandsanforderungen sind vor einer Änderung der Backup-Passphrase separat
+  aufzulösen. Bis dahin ändert Sprint 03 die bestehende Slice-Validierung nicht.
+
 Das DEK soll laut Produktentscheidung durch passwortbasierte Ableitung, Backup
 Recovery Secret und optional TPM/Windows Hello geschützt werden. Die genaue
 Schlüsselhierarchie, Envelope-Form, Secret-Erzeugung und -Rotation, die

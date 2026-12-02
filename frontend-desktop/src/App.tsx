@@ -867,7 +867,7 @@ export default function App() {
           <form className="card narrow" onSubmit={setup}>
             <h2>{text("setup")}</h2>
             <label>{text("displayName")}<input required value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></label>
-            <label>{text("password")}<input required minLength={12} type="password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+            <label>{text("password")}<input required minLength={14} type="password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
             <button disabled={recovering}>{text("setup")}</button>
           </form>
           <form className="card narrow" onSubmit={recoverBackup}>
@@ -883,7 +883,7 @@ export default function App() {
       {!token && !totpSecret && ownerStatus?.owner_exists && !ownerStatus.owner_confirmed && (
         <form className="card narrow" onSubmit={resumeSetup}>
           <h2>{text("resumeSetup")}</h2>
-          <label>{text("password")}<input required type="password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+          <label>{text("password")}<input required minLength={14} type="password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
           <button>{text("resumeSetup")}</button>
         </form>
       )}
@@ -902,7 +902,7 @@ export default function App() {
       {!token && !totpSecret && ownerStatus?.owner_confirmed && (
         <form className="card narrow" onSubmit={unlock}>
           <h2>{text("unlock")}</h2>
-          <label>{text("password")}<input required type="password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+          <label>{text("password")}<input required minLength={14} type="password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
           <label>{text("totp")}<input required inputMode="numeric" pattern="[0-9]{6}" value={totp} onChange={(event) => setTotp(event.target.value)} /></label>
           <button>{text("unlock")}</button>
         </form>

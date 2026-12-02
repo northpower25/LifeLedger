@@ -218,7 +218,8 @@ def _validate_coverage(resource: dict[str, Any], coverage_id: str) -> str:
         {"url": "urn:lifeledger:synthetic-data", "valueBoolean": True}
     ]
     return match.group(1)
-PASSWORD = Annotated[str, StringConstraints(min_length=12, max_length=256)]
+PASSWORD = Annotated[str, StringConstraints(min_length=14, max_length=256)]
+BACKUP_PASSPHRASE = Annotated[str, StringConstraints(min_length=12, max_length=256)]
 NAME = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 BACKUP_AAD = b"LifeLedger offline backup v1"
 LOGGER = logging.getLogger(__name__)
@@ -539,7 +540,7 @@ class MedicationCreate(BaseModel):
 
 class BackupCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    passphrase: PASSWORD
+    passphrase: BACKUP_PASSPHRASE
 
 
 class BackupSaved(BaseModel):
@@ -549,7 +550,7 @@ class BackupSaved(BaseModel):
 
 class BackupRestore(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    passphrase: PASSWORD
+    passphrase: BACKUP_PASSPHRASE
     backup_base64: Annotated[str, StringConstraints(min_length=64, max_length=100_000_000)]
 
 
