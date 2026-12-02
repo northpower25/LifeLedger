@@ -118,7 +118,12 @@ lokale Versicherungsnummer wird kein VitaFabric-Coverage-Profil behauptet.
 Patienten werden anhand von Name und Geburtsdatum als mögliche Konflikte
 angezeigt; es gibt keine automatische Zusammenführung. Der Benutzer muss bei
 jedem Treffer ausdrücklich Neu, Zusammenführen oder Überspringen wählen.
-Zusammenführungen übernehmen ausschließlich angehakte Felder. Coverage-
+Bei einer Zusammenführung werden alle abweichenden Feldwerte mit lokalem und
+importiertem Wert angezeigt. Für jedes abweichende Feld muss der Benutzer
+ausdrücklich „Vorhandenen Wert beibehalten“ oder „Importwert übernehmen“
+wählen; ohne vollständige Feldentscheidungen ist der Commit gesperrt.
+Zusammenführungen übernehmen ausschließlich Felder, für die der Importwert
+gewählt wurde. Coverage-
 Konflikte werden über Identifier, MedicationStatement-Konflikte über
 Ressourcen-ID oder Identifier und DocumentReference-Konflikte über
 Ressourcen-ID oder Attachment-Hash gefunden. Ein identischer Dokument-Hash

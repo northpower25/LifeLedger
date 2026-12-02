@@ -309,6 +309,7 @@ test("FHIR import requires explicit conflict and field choices", async () => {
   fireEvent.change(await screen.findByLabelText("Passwort (mindestens 12 Zeichen)"), { target: { value: "synthetic-password" } });
   fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
   fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
+  await screen.findByRole("button", { name: "FHIR-Bundle exportieren" });
   const input = await screen.findByLabelText("FHIR-JSON-Datei");
   const file = new File(["{}"], "synthetic.json", { type: "application/json" });
   Object.defineProperty(file, "text", { value: async () => "{}" });
@@ -317,7 +318,10 @@ test("FHIR import requires explicit conflict and field choices", async () => {
   const commit = await screen.findByRole("button", { name: "FHIR-Import übernehmen" }) as HTMLButtonElement;
   expect(commit.disabled).toBe(true);
   fireEvent.change(screen.getByLabelText("Aktion: Testperson"), { target: { value: "merge" } });
-  fireEvent.click(screen.getByRole("checkbox", { name: /gender:/ }));
+  expect(screen.getByText("Aktueller LiveLedger-Wert:")).toBeTruthy();
+  expect(screen.getByText('"unknown"')).toBeTruthy();
+  expect(screen.getByText('"female"')).toBeTruthy();
+  fireEvent.click(screen.getByLabelText(/Importwert übernehmen/));
   fireEvent.change(screen.getByLabelText("Aktion: Testversicherung"), { target: { value: "merge" } });
   expect(commit.disabled).toBe(true);
   fireEvent.change(screen.getByLabelText("Bestehender Datensatz: Testversicherung"), { target: { value: "cancelled" } });

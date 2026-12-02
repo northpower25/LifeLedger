@@ -269,6 +269,56 @@ def test_fhir_import_bundle_resolves_full_url_and_accepts_external_coverage(tmp_
     assert coverages.json()[0]["identifier"] == []
 
 
+@pytest.mark.parametrize(
+    ("fields", "expected_gender"),
+    [(["gender"], "female"), ([], "male")],
+)
+def test_fhir_import_patient_merge_applies_only_selected_gender(
+    tmp_path, fields, expected_gender
+):
+    client, _, _, _ = create_client(tmp_path)
+    existing_patient = patient_request("Max Mustermann")
+    existing_patient["gender"] = "male"
+    existing = client.post("/api/v1/patients", json=existing_patient).json()
+    bundle = {
+        "resourceType": "Bundle",
+        "type": "collection",
+        "entry": [{
+            "resource": {
+                "resourceType": "Patient",
+                "name": [{"use": "official", "family": "Mustermann", "given": ["Max"]}],
+                "birthDate": "1985-03-10",
+                "gender": "female",
+            },
+        }],
+    }
+
+    preview_response = client.post(
+        "/api/v1/import/fhir/preview",
+        json={"content": json.dumps(bundle)},
+    )
+    assert preview_response.status_code == 200, preview_response.text
+    candidate = preview_response.json()["resources"][0]
+    match = candidate["matches"][0]
+    gender_option = next(
+        option for option in match["field_options"] if option["path"] == "gender"
+    )
+    assert gender_option["current"] == "male"
+    assert gender_option["imported"] == "female"
+
+    committed = client.post("/api/v1/import/fhir/commit", json={
+        "preview_id": preview_response.json()["preview_id"],
+        "decisions": [{
+            "candidate_key": candidate["key"],
+            "action": "merge",
+            "target_id": existing["id"],
+            "fields": fields,
+        }],
+    })
+    assert committed.status_code == 200, committed.text
+    assert client.get(f"/api/v1/patients/{existing['id']}").json()["gender"] == expected_gender
+
+
 def test_fhir_import_export_with_shared_coverage_identifier(tmp_path):
     source, _, _, _ = create_client(tmp_path / "source")
     patient_id = source.post("/api/v1/patients", json=patient_request()).json()["id"]

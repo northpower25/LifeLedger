@@ -55,7 +55,11 @@ type FhirImportPreview = {
   warnings: string[];
   resources: ImportCandidate[];
 };
-type FhirImportAction = { action: "new" | "merge" | "skip"; target_id?: string; fields: string[] };
+type FhirImportAction = {
+  action: "new" | "merge" | "skip";
+  target_id?: string;
+  fieldDecisions?: Record<string, "keep" | "import">;
+};
 type FhirImportSummary = {
   resource_count: number;
   field_count: number;
@@ -504,7 +508,7 @@ export default function App() {
       setFhirPreview(preview);
       setFhirActions(Object.fromEntries(preview.resources.map((item) => [
         item.key,
-        item.deduplicate ? { action: "skip", fields: [] } : item.matches.length ? undefined : { action: "new", fields: [] },
+        item.deduplicate ? { action: "skip" } : item.matches.length ? undefined : { action: "new" },
       ])));
     } catch (failure) {
       const code = failure instanceof Error ? ` (${failure.message})` : "";
@@ -522,7 +526,18 @@ export default function App() {
       const decisions = fhirPreview.resources.map((item) => {
         const choice = fhirActions[item.key];
         if (!choice) throw new Error("import_decision_required");
-        return { candidate_key: item.key, ...choice };
+        const target = item.matches.find((match) => match.id === choice.target_id);
+        const fields = choice.action === "merge" && target
+          ? target.field_options
+            .filter((field) => choice.fieldDecisions?.[field.path] === "import")
+            .map((field) => field.path)
+          : [];
+        return {
+          candidate_key: item.key,
+          action: choice.action,
+          ...(choice.target_id ? { target_id: choice.target_id } : {}),
+          fields,
+        };
       });
       const summary = await api<FhirImportSummary>("/import/fhir/commit", {
         method: "POST",
@@ -950,7 +965,7 @@ export default function App() {
                                   [item.key]: action ? {
                                     action,
                                     target_id: action === "merge" && item.matches.length === 1 ? item.matches[0].id : undefined,
-                                    fields: [],
+                                    fieldDecisions: {},
                                   } : undefined,
                                 }));
                               }}
@@ -970,7 +985,11 @@ export default function App() {
                                     value={choice.target_id ?? ""}
                                     onChange={(event) => setFhirActions((current) => ({
                                       ...current,
-                                      [item.key]: { ...choice, target_id: event.target.value, fields: [] },
+                                      [item.key]: {
+                                        ...choice,
+                                        target_id: event.target.value,
+                                        fieldDecisions: {},
+                                      },
                                     }))}
                                   >
                                     <option value="">{text("fhirChooseMatch")}</option>
@@ -982,22 +1001,42 @@ export default function App() {
                                 <p>{text("fhirMatchTarget")}: {target.label}</p>
                               )}
                               {target && target.field_options.map((field) => (
-                                <label key={field.path} className="fhir-import-field">
-                                  <input
-                                    type="checkbox"
-                                    checked={choice.fields.includes(field.path)}
-                                    onChange={(event) => setFhirActions((current) => ({
-                                      ...current,
-                                      [item.key]: {
-                                        ...choice,
-                                        fields: event.target.checked
-                                          ? [...choice.fields, field.path]
-                                          : choice.fields.filter((path) => path !== field.path),
-                                      },
-                                    }))}
-                                  />
-                                  <span>{field.path}: {JSON.stringify(field.current)} → {JSON.stringify(field.imported)}</span>
-                                </label>
+                                <fieldset key={field.path} className="fhir-import-field">
+                                  <legend>{field.path}</legend>
+                                  <p>{text("fhirCurrentValue")}: <code>{JSON.stringify(field.current) ?? "null"}</code></p>
+                                  <label>
+                                    <input
+                                      type="radio"
+                                      name={`import-${item.key}-${field.path}`}
+                                      value="keep"
+                                      checked={choice.fieldDecisions?.[field.path] === "keep"}
+                                      onChange={() => setFhirActions((current) => ({
+                                        ...current,
+                                        [item.key]: {
+                                          ...choice,
+                                          fieldDecisions: { ...choice.fieldDecisions, [field.path]: "keep" },
+                                        },
+                                      }))}
+                                    />
+                                    {text("fhirKeepCurrent")}
+                                  </label>
+                                  <label>
+                                    <input
+                                      type="radio"
+                                      name={`import-${item.key}-${field.path}`}
+                                      value="import"
+                                      checked={choice.fieldDecisions?.[field.path] === "import"}
+                                      onChange={() => setFhirActions((current) => ({
+                                        ...current,
+                                        [item.key]: {
+                                          ...choice,
+                                          fieldDecisions: { ...choice.fieldDecisions, [field.path]: "import" },
+                                        },
+                                      }))}
+                                    />
+                                    {text("fhirUseImportedValue")}: <code>{JSON.stringify(field.imported) ?? "null"}</code>
+                                  </label>
+                                </fieldset>
                               ))}
                             </>
                           )}
@@ -1013,7 +1052,12 @@ export default function App() {
                   type="button"
                   disabled={fhirImportBusy || fhirPreview.resources.some((item) => {
                     const choice = fhirActions[item.key];
-                    return !choice || (choice.action === "merge" && (!choice.target_id || !item.matches.some((match) => match.id === choice.target_id)));
+                    if (!choice) return true;
+                    if (choice.action !== "merge") return false;
+                    const target = item.matches.find((match) => match.id === choice.target_id);
+                    return !target || target.field_options.some(
+                      (field) => !choice.fieldDecisions?.[field.path],
+                    );
                   })}
                   onClick={() => void commitFhirImport()}
                 >{fhirImportBusy ? text("fhirImporting") : text("commitFhirImport")}</button>
