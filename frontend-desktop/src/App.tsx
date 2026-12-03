@@ -67,6 +67,15 @@ type FhirImportSummary = {
   warning_count: number;
   warnings: string[];
 };
+type SqlcipherDiagnostic = {
+  engine_version: string;
+  database_encrypted: boolean;
+  temp_storage_in_memory: boolean;
+  correct_key_accepted: boolean;
+  wrong_key_rejected: boolean;
+  tampering_rejected: boolean;
+  temporary_files_removed: boolean;
+};
 const MAX_FHIR_IMPORT_BYTES = 20 * 1024 * 1024;
 
 function addressLines(address?: Record<string, unknown>) {
@@ -233,6 +242,9 @@ export default function App() {
   const [replacementCode, setReplacementCode] = useState("");
   const [replacementConfirmed, setReplacementConfirmed] = useState(false);
   const [replacementBusy, setReplacementBusy] = useState(false);
+  const [sqlcipherDiagnostic, setSqlcipherDiagnostic] = useState<SqlcipherDiagnostic>();
+  const [sqlcipherBusy, setSqlcipherBusy] = useState(false);
+  const [sqlcipherError, setSqlcipherError] = useState(false);
   const text = useMemo(() => (key: Parameters<typeof message>[1]) => message(locale, key), [locale]);
 
   useEffect(() => {
@@ -270,6 +282,24 @@ export default function App() {
       setError(failure instanceof Error && failure.message === "invalid_country" ? text("invalidCountry")
         : failure instanceof Error && failure.message === "street_required" ? text("streetRequired")
           : failure === "local_api_timeout" ? text("operationTimedOut") : text("error"));
+    }
+  }
+
+  async function runSqlcipherDiagnostic() {
+    setSqlcipherBusy(true);
+    setSqlcipherError(false);
+    setSqlcipherDiagnostic(undefined);
+    try {
+      const result = await api<SqlcipherDiagnostic>(
+        "/system/sqlcipher-test",
+        { method: "POST" },
+        token,
+      );
+      setSqlcipherDiagnostic(result);
+    } catch {
+      setSqlcipherError(true);
+    } finally {
+      setSqlcipherBusy(false);
     }
   }
 
@@ -940,6 +970,27 @@ export default function App() {
 
       {token && (
         <>
+          <section className="card">
+            <h2>{text("sqlcipherTestTitle")}</h2>
+            <p>{text("sqlcipherTestHint")}</p>
+            <button type="button" className="secondary" disabled={sqlcipherBusy} onClick={runSqlcipherDiagnostic}>
+              {sqlcipherBusy ? text("sqlcipherTestRunning") : text("sqlcipherTestStart")}
+            </button>
+            {sqlcipherError && <p className="error" role="alert">{text("sqlcipherTestFailed")}</p>}
+            {sqlcipherDiagnostic && (
+              <div role="status">
+                <p>{text("sqlcipherEngineVersion")}: {sqlcipherDiagnostic.engine_version}</p>
+                <ul>
+                  <li>{text("sqlcipherEncrypted")}: {sqlcipherDiagnostic.database_encrypted ? text("yes") : text("no")}</li>
+                  <li>{text("sqlcipherTempStorage")}: {sqlcipherDiagnostic.temp_storage_in_memory ? text("yes") : text("no")}</li>
+                  <li>{text("sqlcipherCorrectKey")}: {sqlcipherDiagnostic.correct_key_accepted ? text("yes") : text("no")}</li>
+                  <li>{text("sqlcipherWrongKey")}: {sqlcipherDiagnostic.wrong_key_rejected ? text("yes") : text("no")}</li>
+                  <li>{text("sqlcipherTamper")}: {sqlcipherDiagnostic.tampering_rejected ? text("yes") : text("no")}</li>
+                  <li>{text("sqlcipherCleanup")}: {sqlcipherDiagnostic.temporary_files_removed ? text("yes") : text("no")}</li>
+                </ul>
+              </div>
+            )}
+          </section>
           <section className="card">
             <button type="button" className="secondary" onClick={exportFhir}>{text("exportFhir")}</button>
             <form className="inline-form" onSubmit={previewFhirImport}>

@@ -2,8 +2,8 @@
 
 Version: 1.0
 
-Status: SQLCipher 4.17.0 Community Edition selected on 2026-12-03; release
-gate remains open pending implementation and Windows evidence.
+Status: SQLCipher 4.17.0 Community Edition selected on 2026-12-03; the isolated
+Windows diagnostic path is implemented, but the release gate remains open.
 
 Owner: Platform Security
 
@@ -224,9 +224,31 @@ LIFELEDGER_SQLCIPHER_CLI=/absolute/path/to/sqlite3 \
   PYTHONPATH=backend python -m pytest backend/tests/test_sqlcipher_engine.py -q
 ```
 
-Without `LIFELEDGER_SQLCIPHER_CLI`, this test is skipped; a nonexistent
-explicit executable fails. This is an isolated upstream CLI test, not
-LifeLedger integration, a reproducible Windows build, a Python-wrapper test,
-or proof of WAL, SHM, temporary-file, restore, 4-GiB, interruption,
-performance or crash-artifact properties. None of those gates is closed by
-this result.
+Without `LIFELEDGER_SQLCIPHER_CLI`, these CLI tests are skipped; a nonexistent
+explicit executable fails. They do not prove WAL, SHM, restore, 4-GiB,
+interruption, performance or crash-artifact properties.
+
+## 8. Isolated Windows diagnostic path
+
+The desktop client exposes an authenticated SQLCipher diagnostic after the
+Owner unlocks. It creates a disposable synthetic database in the system
+temporary directory, passes a random test key to the pinned SQLCipher CLI over
+stdin, and checks encryption, in-memory temp storage, correct-key access,
+wrong-key rejection and page-tamper rejection. The temporary directory is
+removed after the check. No product database, login state or existing test
+database is migrated or modified by this diagnostic.
+
+The Windows workflow is configured to build SQLCipher from the selected
+upstream commit with OpenSSL 3.0.13 (commit
+`85cf92f55d9e2ac5aacf92bedd33fb890b9f8b4c`), `SQLITE_TEMP_STORE=2`, and package
+the CLI and OpenSSL runtime inside the API sidecar. The API route is protected
+by the desktop IPC secret and an authenticated Owner session. This does not
+implement SQLCipher as the product database engine; the existing database
+remains unchanged.
+
+The workflow has not yet produced a Windows artifact: the repository's recent
+GitHub Actions runs were marked `action_required` without jobs. Windows build,
+installer startup, runtime behavior and downloadable artifact therefore
+remain unverified until the workflow is allowed to run. The bootstrap,
+recovery, WAL/SHM, backup/restore, performance and 4-GiB gates above also remain
+open.

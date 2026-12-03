@@ -1,0 +1,81 @@
+$ErrorActionPreference = "Stop"
+
+$sqlcipherCommit = "810db22f575ee7cf94ea96a3e91622b5fcece3dc"
+$opensslTag = "openssl-3.0.13"
+$opensslCommit = "85cf92f55d9e2ac5aacf92bedd33fb890b9f8b4c"
+$work = Join-Path $env:RUNNER_TEMP ("lifeledger-sqlcipher-" + [guid]::NewGuid().ToString("N"))
+$opensslSource = Join-Path $work "openssl"
+$opensslInstall = Join-Path $work "openssl-install"
+$sqlcipherSource = Join-Path $work "sqlcipher"
+$dist = Join-Path $env:RUNNER_TEMP "lifeledger-sqlcipher"
+
+try {
+    New-Item -ItemType Directory -Force -Path $work, $dist | Out-Null
+    choco install strawberryperl --yes --no-progress
+    if ($LASTEXITCODE -ne 0) { throw "Installing Strawberry Perl failed ($LASTEXITCODE)." }
+    $perl = "C:\Strawberry\perl\bin\perl.exe"
+    if (-not (Test-Path -LiteralPath $perl)) { throw "Strawberry Perl was not found." }
+    $env:PATH = "C:\Strawberry\perl\bin;$env:PATH"
+
+    git clone --quiet --depth 1 --branch $opensslTag https://github.com/openssl/openssl.git $opensslSource
+    if ($LASTEXITCODE -ne 0) { throw "Cloning pinned OpenSSL source failed ($LASTEXITCODE)." }
+    $checkedOutOpenSsl = git -C $opensslSource rev-parse HEAD
+    if ($checkedOutOpenSsl -ne $opensslCommit) { throw "The OpenSSL tag does not resolve to the pinned commit." }
+    Push-Location $opensslSource
+    try {
+        & $perl Configure VC-WIN64A no-asm "--prefix=$opensslInstall" "--openssldir=$opensslInstall\ssl"
+        if ($LASTEXITCODE -ne 0) { throw "Configuring OpenSSL failed ($LASTEXITCODE)." }
+        nmake
+        if ($LASTEXITCODE -ne 0) { throw "Building OpenSSL failed ($LASTEXITCODE)." }
+        nmake install_sw
+        if ($LASTEXITCODE -ne 0) { throw "Installing OpenSSL failed ($LASTEXITCODE)." }
+    }
+    finally {
+        Pop-Location
+    }
+
+    git clone --quiet https://github.com/sqlcipher/sqlcipher.git $sqlcipherSource
+    if ($LASTEXITCODE -ne 0) { throw "Cloning SQLCipher source failed ($LASTEXITCODE)." }
+    git -C $sqlcipherSource checkout --quiet $sqlcipherCommit
+    if ($LASTEXITCODE -ne 0) { throw "Checking out pinned SQLCipher source failed ($LASTEXITCODE)." }
+
+    $cryptoLibrary = Get-ChildItem -LiteralPath (Join-Path $opensslInstall "lib") -Filter "libcrypto.lib" -Recurse | Select-Object -First 1
+    $cryptoRuntime = Get-ChildItem -LiteralPath (Join-Path $opensslInstall "bin") -Filter "libcrypto-3-x64.dll" -Recurse | Select-Object -First 1
+    if (-not $cryptoLibrary -or -not $cryptoRuntime) { throw "OpenSSL crypto library or runtime DLL was not produced." }
+    $env:PATH = "$($cryptoRuntime.DirectoryName);$env:PATH"
+
+    $options = "-DSQLITE_HAS_CODEC -DSQLITE_EXTRA_INIT=sqlcipher_extra_init -DSQLITE_EXTRA_SHUTDOWN=sqlcipher_extra_shutdown -DSQLITE_TEMP_STORE=2 -DSQLCIPHER_CRYPTO_OPENSSL -I`"$($opensslInstall)\include`""
+    Push-Location $sqlcipherSource
+    try {
+        nmake /f Makefile.msc sqlite3.exe "OPTS=$options" "LTLIBPATHS=/LIBPATH:$($cryptoLibrary.DirectoryName)" "LTLIBS=rpcrt4.lib libcrypto.lib" USE_NATIVE_LIBPATHS=1
+        if ($LASTEXITCODE -ne 0) { throw "Building SQLCipher 4.17.0 for Windows failed ($LASTEXITCODE)." }
+        $probe = @"
+PRAGMA key = "x'0101010101010101010101010101010101010101010101010101010101010101'";
+PRAGMA cipher_status;
+PRAGMA compile_options;
+PRAGMA cipher_version;
+"@
+        $probe | & (Join-Path $sqlcipherSource "sqlite3.exe") -batch -bail ":memory:" | Out-File -Encoding ascii (Join-Path $work "probe.txt")
+        if ($LASTEXITCODE -ne 0) { throw "The SQLCipher CLI smoke test failed ($LASTEXITCODE)." }
+        $probeOutput = Get-Content -LiteralPath (Join-Path $work "probe.txt") -Raw
+        if ($probeOutput -notmatch "(?m)^1$" -or $probeOutput -notmatch "(?m)^TEMP_STORE=2$" -or $probeOutput -notmatch "(?m)^4\.17\.0 community$") {
+            throw "The Windows CLI did not report the expected SQLCipher version and secure build options."
+        }
+    }
+    finally {
+        Pop-Location
+    }
+
+    Copy-Item -LiteralPath (Join-Path $sqlcipherSource "sqlite3.exe") -Destination (Join-Path $dist "sqlite3.exe")
+    Copy-Item -LiteralPath $cryptoRuntime.FullName -Destination (Join-Path $dist $cryptoRuntime.Name)
+    if ($env:GITHUB_ENV) {
+        Add-Content -LiteralPath $env:GITHUB_ENV -Value "LIFELEDGER_SQLCIPHER_CLI=$(Join-Path $dist 'sqlite3.exe')"
+        Add-Content -LiteralPath $env:GITHUB_ENV -Value "LIFELEDGER_SQLCIPHER_CRYPTO_DLL=$(Join-Path $dist $cryptoRuntime.Name)"
+        Add-Content -LiteralPath $env:GITHUB_PATH -Value $dist
+    }
+}
+finally {
+    if (Test-Path -LiteralPath $work) {
+        Remove-Item -LiteralPath $work -Recurse -Force
+    }
+}

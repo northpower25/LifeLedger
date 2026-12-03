@@ -35,6 +35,40 @@ PASSWORD = "synthetic-owner-password-1"
 BACKUP_PASSWORD = "synthetic-backup-password-1"
 
 
+def test_sqlcipher_diagnostic_requires_an_authenticated_session(tmp_path):
+    client = TestClient(create_app(tmp_path / "lifeledger.sqlite3", dev_api=True))
+    response = client.post("/api/v1/system/sqlcipher-test")
+    assert response.status_code == 401
+
+
+def test_sqlcipher_diagnostic_is_separate_from_the_product_database(
+    tmp_path, monkeypatch
+):
+    database = tmp_path / "lifeledger.sqlite3"
+    app = create_app(database, dev_api=True)
+    token = app.state.sessions.issue("synthetic-owner", b"synthetic-key")
+    result = {
+        "engine_version": "4.17.0 community",
+        "database_encrypted": True,
+        "temp_storage_in_memory": True,
+        "correct_key_accepted": True,
+        "wrong_key_rejected": True,
+        "tampering_rejected": True,
+        "temporary_files_removed": True,
+    }
+    monkeypatch.setattr(app_module, "run_sqlcipher_test", lambda: result)
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/system/sqlcipher-test",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert response.status_code == 200
+    assert response.json() == result
+    assert not database.exists()
+
+
 def patient_request(name="Synthetic patient"):
     return {
         "current_name": name,

@@ -51,6 +51,7 @@ from .fhir_import import (
     normalize_resource,
     parse_document,
 )
+from .sqlcipher_test import SqlcipherTestError, run_sqlcipher_test
 
 PHONE_PATTERN = re.compile(r"^\+?[0-9 ()\-]{3,30}$")
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -647,6 +648,16 @@ def copy_backup_tables(source: sqlite3.Connection, target: sqlite3.Connection) -
 class OwnerStatusResponse(BaseModel):
     owner_exists: bool
     owner_confirmed: bool
+
+
+class SqlcipherDiagnosticResponse(BaseModel):
+    engine_version: str
+    database_encrypted: bool
+    temp_storage_in_memory: bool
+    correct_key_accepted: bool
+    wrong_key_rejected: bool
+    tampering_rejected: bool
+    temporary_files_removed: bool
 
 
 class OwnerSetupResponse(BaseModel):
@@ -1336,6 +1347,24 @@ def create_app(
     @app.get("/api/v1/health", tags=["System"])
     def health() -> dict[str, str | int]:
         return {"status": "ok", "mode": "offline", "pid": os.getpid()}
+
+    @app.post(
+        "/api/v1/system/sqlcipher-test",
+        response_model=SqlcipherDiagnosticResponse,
+        tags=["System"],
+    )
+    def sqlcipher_test(_: SessionDependency) -> SqlcipherDiagnosticResponse:
+        try:
+            return SqlcipherDiagnosticResponse(**run_sqlcipher_test())
+        except SqlcipherTestError as exc:
+            if exc.code == "sqlcipher_engine_unavailable":
+                raise HTTPException(
+                    status.HTTP_503_SERVICE_UNAVAILABLE, exc.code
+                ) from exc
+            LOGGER.warning("SQLCipher diagnostic failed: %s", exc.code)
+            raise HTTPException(
+                status.HTTP_500_INTERNAL_SERVER_ERROR, exc.code
+            ) from exc
 
     @app.get(
         "/api/v1/owner/status",

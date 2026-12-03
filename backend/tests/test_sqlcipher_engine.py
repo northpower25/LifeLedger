@@ -1,4 +1,4 @@
-"""Isolated SQLCipher CLI checks; not an integration with the LifeLedger API."""
+"""Isolated SQLCipher CLI and opt-in LifeLedger diagnostic checks."""
 
 import os
 import subprocess
@@ -64,3 +64,18 @@ def test_pinned_sqlcipher_encrypts_and_checks_pages(sqlcipher_cli: Path, tmp_pat
     database.write_bytes(data)
     tampered = _run_cli(sqlcipher_cli, database, key, "SELECT value FROM sample;")
     assert tampered.returncode != 0
+
+
+def test_lifeledger_diagnostic_uses_the_pinned_engine(sqlcipher_cli: Path):
+    from lifeledger.sqlcipher_test import run_sqlcipher_test
+
+    result = run_sqlcipher_test()
+    assert result == {
+        "engine_version": "4.17.0 community",
+        "database_encrypted": True,
+        "temp_storage_in_memory": True,
+        "correct_key_accepted": True,
+        "wrong_key_rejected": True,
+        "tampering_rejected": True,
+        "temporary_files_removed": True,
+    }
