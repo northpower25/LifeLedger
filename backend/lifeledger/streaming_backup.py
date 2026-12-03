@@ -1,4 +1,4 @@
-"""Streaming encrypted backup container; API integration is not yet complete."""
+"""Streaming encrypted backup container for the database and document blobs."""
 
 from __future__ import annotations
 
