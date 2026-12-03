@@ -188,6 +188,17 @@ den Test als erfolgreich, ohne Einzelresultate und Hardwaredaten zu
 - **Nicht umgesetzt:** zehn Recovery-Codes, Backup Recovery Secret und
   geräteunabhängiger Recovery-Flow. Eigentumsnachweis, Code-Hashing, sichere
   Anzeige und Registrierung neuer Faktoren bedürfen eines technischen Designs.
+- **Recovery-Format vorbereitet, nicht nutzbar in der GUI:** Die interne
+  Streaming-Backup-Bibliothek kann ein experimentelles Version-4-Backup mit
+  unabhängigem Passphrase- und Recovery-Secret-Wrapper lesen und schreiben.
+  Der Recovery-Wrapper benötigt ein 256-Bit-Secret; beide Wrapper sind durch
+  das AES-GCM-Tag des vollständigen Backups authentifiziert. Version 3 kann
+  weiterhin mit Passphrase gelesen werden. Der produktive Backup-Endpunkt
+  erstellt weiterhin Version 3. Es fehlen insbesondere sichere profilweite
+  Secret-Erzeugung, Anzeige, Rotation, API-/GUI-Anbindung und Recovery mit
+  Registrierung neuer Zugangsdaten. Das Format ist deshalb noch keine
+  vollständige Recovery-Funktion; vor Freigabe müssen Format, Schlüssel-
+  Rotation und Crash-Verhalten sicherheitsgeprüft werden.
 - **Nicht umgesetzt:** einzelner vollständig geschützter DEK mit
   Passwort-/Recovery-/Hello-Wrappern sowie beide atomaren Methodenwechsel;
   native Registrierung, Rollback, Revoke und Session-Invalidierung sind zu
