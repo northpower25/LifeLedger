@@ -138,6 +138,12 @@ Bestätigung neu initialisieren.
   Der Windows-Client 0.1.1 speichert Dokumente weiterhin inline; seine Limits
   von 10 MiB pro Dokument und 64 MiB pro Datenbank-Snapshot gelten unverändert.
   Ein neuer testbarer Client setzt die vollständige Integration und Tests voraus.
+- Ein separater Streaming-Backup-Baustein für verschlüsselte Datenbank- und
+  Blob-Dateien ist in Entwicklung. Er ist nicht an API oder Desktop angebunden;
+  Vollständigkeitsprüfung anhand der Datenbank, sichere Generationen-
+  Veröffentlichung und End-to-End-/10-GiB-/Windows-Nachweise fehlen. Der
+  Restore muss ausreichend temporären Speicher für die verschlüsselten
+  Staging-Dateien haben und prüft das Archiv vor und nach dem Staging.
 - Produktive Backend-DB-Verbindungen verwenden das gebaute `sqlcipher3`
   DB-API-Modul, SQLCipher 4.17.0, 256-Bit-DEK, `temp_store=MEMORY` sowie
   SQLCipher-/SQLite-Integritätsprüfungen. Linux und der Windows-CI-Lauf
