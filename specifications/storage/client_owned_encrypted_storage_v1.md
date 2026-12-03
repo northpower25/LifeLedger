@@ -39,8 +39,11 @@ independently.
 }
 ```
 
-The nonce is generated with CSPRNG entropy and is never reused with a key. The
-16-byte GCM tag is authenticated integrity data and is not a separate secret.
+The nonce is generated with CSPRNG entropy and must never be reused with a key.
+Random generation alone does not guarantee uniqueness across peers, resets or
+large numbers of objects. A reviewed per-key usage limit and nonce-allocation
+strategy are a prerequisite for implementing sync or releasing the envelope
+helper. The 16-byte GCM tag is authenticated integrity data and is not a separate secret.
 AAD is canonical UTF-8 JSON: sorted keys, no insignificant whitespace. The
 exact AAD set is:
 
@@ -64,6 +67,11 @@ Unknown envelope versions, unsupported algorithms, missing fields, invalid
 base64, duplicate nonce with an unchanged key, wrong AAD or an authentication
 failure are fail-closed. The caller must preserve the original object and
 surface a `CRYPTO_INTEGRITY_FAILURE`-equivalent error.
+The caller must also compare authenticated object identity and version with
+the expected local state: successful AEAD verification by itself cannot
+detect replacement with a different valid envelope or replay of an old one.
+The current standalone helper does not implement these checks or nonce
+coordination and is not integrated into a storage or sync path.
 
 ## 3. Key Ownership and Rotation
 
@@ -71,8 +79,8 @@ The random 256-bit DEK belongs to the authorized client/user trust boundary.
 The storage backend never receives it or any credential capable of deriving
 it.
 
-The envelope may contain an opaque `key_id` and integer `key_version`.
-Neither field contains a key or key derivation parameter. Key wrapping,
+The V1 envelope contains an integer `key_version` but no `key_id`.
+The version contains no key or key derivation parameter. Key wrapping,
 password derivation and recovery credentials are defined by Sprint 03 and
 must preserve this object format.
 

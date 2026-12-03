@@ -43,9 +43,13 @@ def test_versioned_object_envelope_is_authenticated_and_fail_closed():
 
     assert open_object_envelope(key, envelope) == b"synthetic-health-payload"
 
-    wrong_object = dict(envelope, object_id="opaque-object-2")
+    assert set(envelope) == {"format", "version", "algorithm", "nonce", "ciphertext", "aad"}
+    wrong_object = dict(envelope, aad=dict(envelope["aad"], object_id="opaque-object-2"))
     with pytest.raises(InvalidTag):
         open_object_envelope(key, wrong_object)
+
+    with pytest.raises(InvalidTag):
+        open_object_envelope(new_data_key(), envelope)
 
     tampered = dict(envelope)
     ciphertext = bytearray(base64.b64decode(tampered["ciphertext"]))
@@ -57,3 +61,29 @@ def test_versioned_object_envelope_is_authenticated_and_fail_closed():
     unsupported = dict(envelope, version=2)
     with pytest.raises(ValueError, match="Unsupported object envelope version"):
         open_object_envelope(key, unsupported)
+
+    for invalid in (
+        dict(envelope, version=True),
+        dict(envelope, algorithm="AES-128-GCM"),
+        dict(envelope, aad=dict(envelope["aad"], key_version=True)),
+        dict(envelope, aad=dict(envelope["aad"], extra="unrecognized")),
+        dict(envelope, nonce=base64.b64encode(b"short").decode("ascii")),
+        dict(envelope, nonce="not-base64"),
+        dict(envelope, ciphertext=base64.b64encode(b"short").decode("ascii")),
+        dict(envelope, extra="unrecognized"),
+    ):
+        with pytest.raises(ValueError):
+            open_object_envelope(key, invalid)
+
+    with pytest.raises(ValueError, match="256-bit key"):
+        open_object_envelope(b"x" * 16, envelope)
+
+    with pytest.raises(ValueError, match="256-bit key"):
+        seal_object_envelope(
+            b"x" * 16,
+            b"synthetic-payload",
+            object_id="opaque-object-1",
+            object_type="vita-fhir-resource",
+            object_version="7",
+            key_version=1,
+        )

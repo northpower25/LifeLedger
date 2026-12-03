@@ -19,6 +19,7 @@ ARGON2_HASH_LENGTH = 32
 NONCE_LENGTH = 12
 OBJECT_ENVELOPE_FORMAT = "lifeledger-object-envelope"
 OBJECT_ENVELOPE_VERSION = 1
+OBJECT_ENVELOPE_ALGORITHM = "AES-256-GCM"
 _password_hasher = PasswordHasher(
     time_cost=ARGON2_TIME_COST,
     memory_cost=ARGON2_MEMORY_KIB,
@@ -91,57 +92,79 @@ def seal_object_envelope(
     object_version: str,
     key_version: int,
 ) -> dict[str, Any]:
-    aad = {
-        "format": OBJECT_ENVELOPE_FORMAT,
-        "version": OBJECT_ENVELOPE_VERSION,
+    metadata = {
         "object_id": object_id,
         "object_type": object_type,
         "object_version": object_version,
         "key_version": key_version,
     }
-    aad_bytes = json.dumps(
-        aad, ensure_ascii=False, separators=(",", ":"), sort_keys=True
-    ).encode("utf-8")
+    aad_bytes = _object_envelope_aad(metadata)
+    if len(key) != 32:
+        raise ValueError("Object envelope requires a 256-bit key")
     nonce = os.urandom(NONCE_LENGTH)
     ciphertext = AESGCM(key).encrypt(nonce, plaintext, aad_bytes)
     return {
-        **aad,
+        "format": OBJECT_ENVELOPE_FORMAT,
+        "version": OBJECT_ENVELOPE_VERSION,
+        "algorithm": OBJECT_ENVELOPE_ALGORITHM,
         "nonce": b64encode(nonce),
         "ciphertext": b64encode(ciphertext),
+        "aad": metadata,
     }
+
+
+def _object_envelope_aad(metadata: Any) -> bytes:
+    if not isinstance(metadata, dict) or set(metadata) != {
+        "object_id",
+        "object_type",
+        "object_version",
+        "key_version",
+    }:
+        raise ValueError("Invalid object envelope metadata")
+    if not all(
+        isinstance(metadata[name], str) and metadata[name]
+        for name in ("object_id", "object_type", "object_version")
+    ):
+        raise ValueError("Invalid object envelope identity")
+    key_version = metadata["key_version"]
+    if type(key_version) is not int or key_version < 1:
+        raise ValueError("Invalid object envelope key version")
+    return json.dumps(
+        {"format": OBJECT_ENVELOPE_FORMAT, "version": OBJECT_ENVELOPE_VERSION, **metadata},
+        ensure_ascii=False,
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
 
 
 def open_object_envelope(
     key: bytes,
     envelope: dict[str, Any],
 ) -> bytes:
-    if envelope.get("format") != OBJECT_ENVELOPE_FORMAT:
+    if not isinstance(envelope, dict) or set(envelope) != {
+        "format",
+        "version",
+        "algorithm",
+        "nonce",
+        "ciphertext",
+        "aad",
+    }:
+        raise ValueError("Invalid object envelope fields")
+    if envelope["format"] != OBJECT_ENVELOPE_FORMAT:
         raise ValueError("Unsupported object envelope format")
-    if envelope.get("version") != OBJECT_ENVELOPE_VERSION:
+    if type(envelope["version"]) is not int or envelope["version"] != OBJECT_ENVELOPE_VERSION:
         raise ValueError("Unsupported object envelope version")
-    object_id = envelope.get("object_id")
-    object_type = envelope.get("object_type")
-    object_version = envelope.get("object_version")
-    key_version = envelope.get("key_version")
-    if not all(isinstance(value, str) for value in (object_id, object_type, object_version)):
-        raise ValueError("Invalid object envelope identity")
-    if not isinstance(key_version, int) or isinstance(key_version, bool) or key_version < 1:
-        raise ValueError("Invalid object envelope key version")
-    aad = {
-        "format": OBJECT_ENVELOPE_FORMAT,
-        "version": OBJECT_ENVELOPE_VERSION,
-        "object_id": object_id,
-        "object_type": object_type,
-        "object_version": object_version,
-        "key_version": key_version,
-    }
-    aad_bytes = json.dumps(
-        aad, ensure_ascii=False, separators=(",", ":"), sort_keys=True
-    ).encode("utf-8")
+    if envelope["algorithm"] != OBJECT_ENVELOPE_ALGORITHM:
+        raise ValueError("Unsupported object envelope algorithm")
+    if len(key) != 32:
+        raise ValueError("Object envelope requires a 256-bit key")
+    aad_bytes = _object_envelope_aad(envelope["aad"])
+    if not isinstance(envelope["nonce"], str) or not isinstance(envelope["ciphertext"], str):
+        raise ValueError("Invalid object envelope encoding")
     nonce = b64decode(envelope["nonce"])
     ciphertext = b64decode(envelope["ciphertext"])
-    if len(nonce) != NONCE_LENGTH:
-        raise ValueError("Invalid object envelope nonce")
+    if len(nonce) != NONCE_LENGTH or len(ciphertext) < 16:
+        raise ValueError("Invalid object envelope payload")
     return AESGCM(key).decrypt(nonce, ciphertext, aad_bytes)
 
 

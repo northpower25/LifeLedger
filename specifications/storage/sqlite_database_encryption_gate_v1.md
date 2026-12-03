@@ -45,7 +45,7 @@ passed.
 
 | Criterion | SQLCipher 4.12.0 (selected) | SQLite3 Multiple Ciphers 2.7.1 (alternative) |
 |---|---|---|
-| Page encryption/integrity | AES-256-CBC + HMAC-SHA512 per page; documented tamper detection | AES-256-GCM-SIV or XAES-256-GCM modes; 28/40 reserved bytes per page |
+| Page encryption/integrity | AES-256-CBC + HMAC-SHA512 per page; documented tamper detection | Version 2.7.1 does not contain the newer `aes256gcm` cipher; its exact supported cipher must be evaluated if the alternative is reconsidered |
 | License | Community Edition BSD-style notice and attribution requirements | MIT, with transitive dependency review |
 | Python integration | DB-API wrapper close to current `sqlite3` interface; build and PyInstaller bundle still to prove | `apsw-sqlite3mc` is self-contained and configures secure-delete/in-memory temp, but APSW requires adapting current DB-API call sites |
 | Windows | Upstream MSVC build instructions exist; this project must produce and test its own pinned artifact | Windows build/support exists; exact wheel, cipher and app packaging combination still requires verification |
@@ -60,6 +60,18 @@ Selection references: [SQLCipher design](https://www.zetetic.net/sqlcipher/desig
 [SQLite3 Multiple Ciphers GCM page scheme](https://utelle.github.io/SQLite3MultipleCiphers/docs/ciphers/cipher_aes256gcm/),
 [SQLite3 Multiple Ciphers VFS notes](https://utelle.github.io/SQLite3MultipleCiphers/docs/architecture/arch_vfs/),
 and [APSW bundled with SQLite3 Multiple Ciphers](https://github.com/utelle/apsw-sqlite3mc).
+The GCM page scheme documentation describes a newer source revision and is
+not evidence that this scheme exists in [version 2.7.1](https://github.com/utelle/SQLite3MultipleCiphers/tree/v2.7.1/src).
+
+**Open release blocker:** upstream [issue 604](https://github.com/sqlcipher/sqlcipher/issues/604)
+reports false `cipher_integrity_check` failures beyond 4 GiB. The reported
+32-bit offset expression is present in
+[SQLCipher 4.12.0](https://github.com/sqlcipher/sqlcipher/blob/v4.12.0/src/sqlcipher.c).
+Upstream reported the reproduction working on 4.17.0; the source for that
+release casts the multiplication to 64 bits. LifeLedger has not reproduced or
+verified either version. Reassess the pinned release or an
+upstream fix with security review; do not silently disable the check or
+misidentify user data as corrupt.
 
 ## 3. Persistent Artifact Treatment
 
@@ -130,6 +142,51 @@ availability is not interpreted as successful factor verification.
 For Sprint 03, the DEK may derive from credential wrappers, but there must be
 no remote key escrow. Exact password, recovery and TPM/Hello wrapper formats
 remain blocked/owned by the dependent Sprint 03 design.
+
+### Proposed bootstrap and recovery design — review required
+
+The following is a proposal, not an accepted implementation contract. It
+requires maintainer security review before the database, login, credential
+change or restore paths use it.
+
+- New synthetic installations generate a random 256-bit DEK. Derive a
+  password wrapping key with Argon2id and a random salt. Authenticate the
+  wrapper and its format, KDF parameters, key version and opaque identity
+  using AES-256-GCM. Bound and validate untrusted parameters before KDF work.
+- The wrapper lives outside SQLite; no plaintext key, TOTP secret or password
+  verifier is written there. It grants no session. Use the unwrapped DEK to
+  open SQLCipher; validate the database and independently verify the password,
+  TOTP and replay state before creating an authorized session.
+- Avoid SQL tracing, URI parameters, process arguments, log output and
+  environment variables for key material. Prefer an explicitly reviewed
+  native key API; if a Python wrapper lacks it, its alternative and secret
+  handling must be reviewed before adoption.
+- Installation and credential changes need a documented crash-safe generation
+  protocol covering both the database and wrapper. Keep the prior complete
+  generation until the new generation is durably published and verified.
+  Startup rejects incomplete or ambiguous generations; it must never silently
+  create a new database or discard an old one.
+- An encrypted backup requires independently protected DEK wrappers for the
+  backup passphrase and recovery secret, plus an authenticated versioned
+  AES-256-GCM backup payload. Specify whether credential-wrapped keys may be
+  included in the exported encrypted backup under the no-keys-to-storage
+  policy before implementing it. A recovery credential does not authenticate
+  or create a session.
+- Restore validates the entire envelope and content, stages only an encrypted
+  SQLCipher database and its compatible bootstrap generation, and publishes
+  them using a tested interruption-safe protocol. Test interruptions before
+  and after each durable publication step. Do not delete the previous
+  generation until a verified commit; retain it if rollback is uncertain.
+- Old synthetic databases and backup formats are rejected explicitly; no
+  migration or implicit deletion is added. Explicit user confirmation remains
+  necessary before discarding a synthetic installation.
+
+The design must also define nonce allocation and per-key usage limits, key
+separation across database/object/backup/wrapper purposes, error handling,
+memory lifetime, Windows file permissions and durability, concurrency, device
+loss, rollback/replay limitations, and what is verified before a session
+exists. Windows Hello, TOTP-recovery codes and authentication-method changes
+remain Sprint 03 work.
 
 ## 5. Performance Gate
 
