@@ -148,8 +148,19 @@ Bestätigung neu initialisieren.
   einen ausdrücklich bestätigten Reset für entbehrliche synthetische
   Testdaten.
 - Backup-/Restore-/Replace- und Frontendpfade sind durch Backend-/Frontend-
-  Tests abgedeckt. Tests für Windows-Dateiartefakte, Prozessabbrüche,
-  Stromausfall, >4-GiB-Integrität und Referenzhardware-Performance fehlen.
+  Tests abgedeckt. Unter Linux wurden DB/WAL/SHM/Journal auf synthetische
+  Klartextmarker geprüft und Prozessabbrüche an allen vier Replace-
+  Publikationsschritten getestet. Windows-Ausführung, Stromausfall,
+  >4-GiB-Integrität und Referenzhardware-Performance sind noch nachzuweisen.
+- Der aktuelle Testclient ist als Version 0.1.1 gekennzeichnet, damit er von
+  der vorherigen isolierten SQLCipher-Diagnoseversion unterscheidbar ist.
+  Backups sind derzeit auf einen Datenbank-Snapshot von 64 MiB begrenzt.
+- Der durchgeführte technische Security Review identifizierte zwei
+  hochpriorisierte Konkurrenzsituationen: Startup-Recovery während eines
+  laufenden Replace sowie Bootstrap-Aktualisierung nach einem parallelen
+  Replace. Beide Pfade werden nun prozessübergreifend serialisiert und sind
+  unter Linux gezielt getestet. Das ersetzt keine dokumentierte
+  Maintainer-Abnahme und keine Windows-Validierung.
 
 ## Noch zu klärende Engineering-Gates
 

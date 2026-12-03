@@ -184,6 +184,11 @@ not coordinate with older LifeLedger versions or other programs that do not
 take that lock. Separate processes are tested to prevent startup recovery
 from removing an in-progress replacement. Power-loss durability, Windows crash
 dumps and operating-system artifacts still require additional evidence.
+On Linux, process-termination tests cover all four database/bootstrap rename
+steps during replacement and verify recovery by an already running second
+instance. These tests are also included in the Windows backend suite; until a
+Windows run passes, they are not Windows evidence. Process termination does
+not prove power-loss durability.
 
 The Windows workflow supports an opt-in `extended_storage` dispatch input.
 After uploading the installers, it creates a synthetic encrypted database

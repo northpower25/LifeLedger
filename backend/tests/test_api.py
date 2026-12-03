@@ -1010,6 +1010,85 @@ def test_second_process_waits_for_replacement_before_startup_recovery(tmp_path):
             process.wait(timeout=5)
 
 
+@pytest.mark.parametrize("crash_after", [1, 2, 3, 4])
+def test_interrupted_replacement_preserves_previous_database(tmp_path, crash_after):
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    source, _, _, _ = create_client(source_dir)
+    backup = source.post(
+        "/api/v1/backup", json={"passphrase": BACKUP_PASSWORD}
+    ).json()["backup_base64"]
+    backup_path = tmp_path / "backup.txt"
+    backup_path.write_text(backup, encoding="ascii")
+    current, database, secret, _ = create_client(tmp_path)
+    patient = current.post(
+        "/api/v1/patients", json=patient_request("Previous synthetic generation")
+    ).json()
+    original_owner, _ = unlock_database_key(database, PASSWORD)
+    script = r"""
+import os
+import sys
+import time
+from pathlib import Path
+import pyotp
+from fastapi.testclient import TestClient
+from lifeledger.app import create_app
+from lifeledger.database import bootstrap_path, unlock_database_key
+
+database = Path(sys.argv[1])
+backup = Path(sys.argv[2]).read_text(encoding="ascii")
+password, passphrase, secret = sys.argv[3:6]
+code = pyotp.TOTP(secret).at((int(time.time() // 30) + 1) * 30)
+crash_after = int(sys.argv[6])
+app = create_app(database, dev_api=True)
+client = TestClient(app)
+client.get("/api/v1/owner/status")
+owner, key = unlock_database_key(database, password)
+token = app.state.sessions.issue(owner, key)
+original_replace = os.replace
+destinations = {
+    database,
+    bootstrap_path(database),
+    Path(f"{database}.replace-old"),
+    bootstrap_path(Path(f"{database}.replace-old")),
+}
+count = 0
+
+def crash_replace(source, destination):
+    global count
+    result = original_replace(source, destination)
+    if Path(destination) in destinations:
+        count += 1
+        if count == crash_after:
+            os._exit(77)
+    return result
+
+os.replace = crash_replace
+response = client.post(
+    "/api/v1/backup/replace",
+    headers={"Authorization": f"Bearer {token}"},
+    json={"passphrase": passphrase, "backup_base64": backup, "password": password, "code": code},
+)
+raise SystemExit(f"Replacement did not stop at publication point: {response.status_code}")
+"""
+    environment = os.environ.copy()
+    environment["LIFELEDGER_DATABASE"] = str(database)
+    result = subprocess.run(
+        [
+            sys.executable, "-c", script, str(database), str(backup_path),
+            PASSWORD, BACKUP_PASSWORD, secret, str(crash_after),
+        ],
+        env=environment,
+        timeout=45,
+        check=False,
+    )
+    assert result.returncode == 77
+    assert [item["id"] for item in current.get("/api/v1/patients").json()] == [patient["id"]]
+    restarted = TestClient(create_app(database, dev_api=True))
+    assert restarted.get("/api/v1/owner/status").json()["reset_required"] is False
+    assert unlock_database_key(database, PASSWORD)[0] == original_owner
+
+
 def test_sprint02_methods_are_allowed_by_desktop_cors_preflight(tmp_path):
     client, _, _, _ = create_client(tmp_path)
     for method in ("PUT", "DELETE"):

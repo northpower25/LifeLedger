@@ -73,6 +73,21 @@ test("legacy local storage requires explicit discard before setup or recovery", 
   expect(await screen.findByRole("heading", { name: "Lokalen Owner anlegen" })).toBeTruthy();
 });
 
+test("resuming an already confirmed setup switches to unlock", async () => {
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: false, reset_required: false };
+    if (path === "/owner/setup/resume") return { totp_secret: "", totp_uri: "", owner_confirmed: true };
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), {
+    target: { value: "synthetic-password" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Owner-Einrichtung fortsetzen" }));
+  expect(await screen.findByRole("button", { name: "Entsperren" })).toBeTruthy();
+  expect(screen.getByLabelText("Authenticator-Code")).toBeTruthy();
+});
+
 test("backup creation rejects thirteen supplementary Unicode codepoints", async () => {
   mocks.api.mockImplementation(async (path: string) => {
     if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };

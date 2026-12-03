@@ -1522,9 +1522,15 @@ def create_app(
 
     def initialize_database_state() -> None:
         nonlocal database_initialized
-        if not database_initialized:
+        def recovery_pending() -> bool:
+            return (
+                Path(f"{db_path}.replace-in-progress").exists()
+                or Path(f"{db_path}.recovery-in-progress").exists()
+            )
+
+        if not database_initialized or recovery_pending():
             with database_state_lock:
-                if not database_initialized:
+                if not database_initialized or recovery_pending():
                     recover_interrupted_backup_replacement(db_path)
                     database_initialized = True
 
