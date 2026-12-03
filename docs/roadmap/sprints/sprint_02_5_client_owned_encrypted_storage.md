@@ -1,10 +1,11 @@
 # Sprint 02.5 - Client-Owned Encrypted Storage
 
-**Status: Architekturentscheidungen eingearbeitet; Sprint nicht begonnen.**
-Dieser vorgeschaltete Sprint schließt die Storage-, Kryptografie- und
-Migrationsverträge, die durch die Architekturentscheidung vom 03.12.2026
-geändert wurden. Er enthält keine Implementierungsfreigabe. Sprint 03 bleibt
-bis zum Abschluss der unten genannten Gates pausiert.
+**Status: am 03.12.2026 auf Wunsch des Owners nach erfolgreichem Windows-Test
+unter Vorbehalt abgeschlossen.** Die ursprünglichen Abnahmekriterien sind
+nicht sämtlich erfüllt; die unten aufgeführten Restarbeiten und Sicherheits-
+Gates bleiben verbindlich offen. Sprint 03 kann auf der freigegebenen
+Architektur fortgesetzt werden. Dies ist weder ein Maintainer Security Review
+noch eine Freigabe für Beta, Produktivbetrieb oder echte Gesundheitsdaten.
 
 ## Ziel
 
@@ -17,21 +18,33 @@ Client kann Gesundheitsdaten im Klartext lesen und migrieren.
 ## Verbindliche Entscheidungen
 
 - SQLite bleibt die Referenzdatenbank des lokalen Slices.
+- SQLite mit SQLCipher 4.17.0 Community Edition ist die ausgewählte und für
+  Sprint 02.5 freigegebene Referenzlösung. SQLCipher ist im lokalen
+  Datenbankzugriff und Windows-Testclient integriert; dies ist keine
+  Releasefreigabe.
 - SQLite SEE wird aktuell nicht beschafft.
-- Vor einer Kaufentscheidung werden SQLCipher und andere praktikable
-  Open-Source-Lösungen evaluiert.
 - Datenobjekte und Backupobjekte verwenden AES-256-GCM.
+- Dokument-, Backup- und Synchronisationsobjekte verwenden AES-256-GCM.
 - Die Datenbank darf ein etabliertes Verschlüsselungsverfahren mit
   kryptografischem Integritätsschutz verwenden; AES-256-GCM ist für
   Datenbankseiten nicht vorgeschrieben.
-- Storage-Backends speichern ausschließlich verschlüsselte Datenobjekte und
-  minimale Metadaten für Synchronisierung und Versionierung. Schlüssel werden
-  niemals an Storage übergeben; Cloud-Administratoren können Inhalte nicht
-  entschlüsseln.
-- Zeitstempel und Objektgrößen dürfen offengelegt werden, wenn sie für
-  Synchronisierung oder Versionierung notwendig sind. Geräte-IDs müssen opak
-  und pseudonym sein; Klartextinhalte, Dokumententitel, Dateinamen,
+- Storage ist eine austauschbare Infrastrukturkomponente ohne
+  Gesundheitslogik. Storage-Adapter speichern verschlüsselte Datenobjekte,
+  verschlüsselte fachliche Metadaten und die für Routing/Versionierung
+  notwendigen Versionsmarker. FHIR, Consent, Provenienz und
+  Zugriffsentscheidungen verbleiben bei VitaFabric.
+- Unvermeidbare Transportfelder (z. B. opake Objekt-ID/-Kategorie,
+  Versionskennung und begründete Größen-/Zeitangaben) sind auf das Minimum zu
+  beschränken, einzeln zu begründen und dürfen keine Gesundheitssemantik
+  offenlegen. Der Owner hat diese begrenzte Sichtbarkeit am 03.12.2026
+  bestätigt. Klartextinhalte, Dokumententitel, Dateinamen,
   Patienten-/Medikationsnamen und Schlüssel bleiben verborgen.
+- Backups dürfen ausschließlich verschlüsselte DEK-Wrapper für
+  Backup-Passphrase und Backup Recovery Secret enthalten. Klartext-DEKs,
+  Passwörter, Recovery Secrets, TOTP-Secrets und Windows Hello-Secrets sind
+  unzulässig. Der Backup-Passphrase-Wrapper und AES-256-GCM-Payload sind im
+  Desktop-Backupformat v3 umgesetzt; der Recovery-Secret-Wrapper und weitere
+  Windows- und Ausfalltests fehlen noch.
 - Alle autorisierten, entschlüsselungsfähigen Clients sind gleichberechtigte
   Datenautoren; kein einzelnes Primärgerät ist maßgeblich. VitaFabric löst
   Konflikte nach dem versionierten Konfliktvertrag.
@@ -49,8 +62,9 @@ Client kann Gesundheitsdaten im Klartext lesen und migrieren.
    VitaFabric nach dem versionierten Konfliktvertrag.
 2. SQLite-Optionen anhand dokumentierter Kryptografie, Integritätsschutz,
    Lizenz, Build-/Packaging-Eignung auf Windows, Performance, Backup/Restore
-   und Upgrade-Unterstützung vergleichen. SQLCipher ist Kandidat, nicht
-   vorausgewählt.
+   und Upgrade-Unterstützung vergleichen. SQLCipher 4.17.0 wurde ausgewählt;
+   die Korrektur des in 4.12.0 gemeldeten Integritätsprüfungsproblems ab
+   4 GiB muss im konkreten Build nachgewiesen werden.
 3. Für die ausgewählte Engine nachweisen, welche Inhalte in DB, WAL,
    Rollback-Journalen, SHM, temporären Dateien, Snapshots und Crashartefakten
    liegen. Sensitive Daten müssen geschützt sein; nicht verschlüsselte
@@ -107,27 +121,119 @@ Client kann Gesundheitsdaten im Klartext lesen und migrieren.
 
 ## Abhängigkeit zu Sprint 03
 
-Sprint 03 beginnt mit der Implementierung seiner Authentifizierungsfunktionen
-erst nach Abnahme dieses Sprints. Der technische Entwurf für den DEK,
+Der Owner hat den Sprint nach dem Windows-Test unter Vorbehalt abgeschlossen;
+Sprint 03 kann fortgesetzt werden. Offene Sicherheits- und Engineering-Gates
+gelten für die jeweils betroffenen Arbeiten und Releases weiter. Der
+technische Entwurf für den DEK,
 Credential-Wrapper, Bootstrapping und Recovery muss die hier freigegebenen
 Objekt-, Datenbank- und Client-Migrationsverträge einhalten. Sprint 03 darf
 seine synthetischen Testinstallationen weiterhin nur nach ausdrücklicher
 Bestätigung neu initialisieren.
 
-## Noch zu klärende Engineering-Gates
+## Aktueller Implementierungsstand
 
-- Exaktes Backend-Metadatenschema und Nachweis, welche Zeitstempel und
-  Objektgrößen für Sync/Versionierung erforderlich sind. Die erlaubte
-  Kategorie ist entschieden; die Feldliste und Datenminimierung bleiben
-  Engineering-Arbeit.
-- Konkrete SQLite-Engine, Schlüsselübergabe/Bootstrap und Behandlung jedes
-  persistenten SQLite-Nebenartefakts.
-- Exaktes Objekt-/Envelope- und Backupformat einschließlich Nonce, AAD,
-  Versionierung und Rotation.
-- Nachweis-/Testansatz, dass nur der Client migriert und dass Fehler oder
-  Unterbrechungen keine Daten verlieren.
+- Der aktuelle Entwicklungsstand speichert importierte Dokumente als
+  separate AES-256-GCM-Blobs; die Datenbank enthält verschlüsselte
+  `DocumentReference`-Metadaten und opake Blob-IDs. Soft Delete behält die
+  Blobs. Das Original am Importort bleibt unverändert. Direkter Dokumentimport
+  erlaubt bis 100 MiB; FHIR-Import behält seine eigenen kleineren Grenzen.
+- Desktop-Backup v3 schreibt Datenbank und zugehörige Blobs dateibasiert,
+  verschlüsselt und auf bis zu 10 GiB begrenzt. Es prüft Referenzen, Größe und
+  Hash und lehnt fehlende oder manipulierte Blobs ab. Beim Restore werden
+  authentifizierte verschlüsselte Dateien zwischengespeichert und alle
+  Referenzen vor Veröffentlichung geprüft. Nicht referenzierte ältere Blobs
+  bleiben für Abbruch- und Rollback-Sicherheit erhalten; sie belegen Speicher.
+  Linux-End-to-End- und Prozessabbruchtests sowie Windows-CI-Tests wurden
+  ausgeführt; ein echter 10-GiB-Lauf steht noch aus.
+  Backup und Restore benötigen ausreichend freien Speicher für Staging; der
+  Restore liest das Backup zur Authentifizierung zweimal.
+- Produktive Backend-DB-Verbindungen verwenden das gebaute `sqlcipher3`
+  DB-API-Modul, SQLCipher 4.17.0, 256-Bit-DEK, `temp_store=MEMORY` sowie
+  SQLCipher-/SQLite-Integritätsprüfungen. Linux und der Windows-CI-Lauf
+  47200510941 haben Backendtests und die Windows-Sidecar-Paketierung bestanden.
+- Ein separates lokales Bootstrap-JSON enthält einen
+  Argon2id/AES-256-GCM-DEK-Wrapper. Es öffnet die DB, erzeugt aber keine
+  Sitzung. Passwort, TOTP und Replay-Schutz werden unabhängig geprüft.
+- Backup v3 verpackt einen SQLCipher-verschlüsselten Snapshot und Blobs
+  zusätzlich mit AES-256-GCM und einem Argon2id-geschützten DEK-Wrapper.
+  Wiederherstellung und Austausch der lokalen DB sind umgesetzt; der Recovery-Secret-Wrapper
+  fehlt. Der Owner hat ein dauerhaftes Secret pro Profil gewählt, nicht
+  separate Secrets pro Backup. Erzeugung, sichere Anzeige, Rotation und
+  Recovery mit neuer Passwort- und TOTP-Registrierung bleiben offen.
+- Veraltete Klartextdatenbanken und inkonsistente Bootstrap-Zustände werden
+  nicht automatisch migriert oder überschrieben. Die Desktop-App bietet
+  einen ausdrücklich bestätigten Reset für entbehrliche synthetische
+  Testdaten.
+- Backup-/Restore-/Replace- und Frontendpfade sind durch Backend-/Frontend-
+  Tests abgedeckt. Unter Linux und in Windows-CI wurden DB/WAL/SHM/Journal
+  auf synthetische Klartextmarker geprüft und Prozessabbrüche an allen vier
+  Replace-Publikationsschritten getestet. Dies beweist weder Stromausfall-
+  noch vollständige OS-Artefakt-Sicherheit.
+- Windows-CI 47200510941 für Commit `7867c9e` erzeugte und startete den
+  MSI-Installer und testete
+  den gepackten Sidecar mit Setup, Dokument, Backup und Restore. Die
+  synthetische 4.392.632.320-Byte-Datenbank bestand den Integritätscheck;
+  eine manipulierte Seite wurde abgelehnt. Der Check benötigte 66,50 Sekunden
+  auf dem CI-Runner, nicht auf der Referenzhardware. Da der Login vollständige
+  Integritätsprüfungen ausführt, können große Datenbanken entsprechend lange
+  Anmeldezeiten verursachen.
+- Der Testclient ist Version 0.1.2. Testdatenbank und
+  Backups aus 0.1.1 werden nicht migriert; ein Reset löscht nach ausdrücklicher
+  Bestätigung auch die Blobs. Der bisherige JSON-Backup-v2-Pfad ist für
+  Blob-Dokumente gesperrt. Dokumentimport und Vorschau puffern Dateien im
+  Arbeitsspeicher; insbesondere bei 100 MiB ist mit erhöhtem Bedarf zu rechnen.
+- Der durchgeführte technische Security Review identifizierte zwei
+  hochpriorisierte Konkurrenzsituationen: Startup-Recovery während eines
+  laufenden Replace sowie Bootstrap-Aktualisierung nach einem parallelen
+  Replace. Beide Pfade werden nun prozessübergreifend serialisiert und sind
+  unter Linux gezielt getestet. Das ersetzt keine dokumentierte
+  Maintainer-Sicherheitsprüfung.
 
-Diese Punkte sind technische Gates, soweit sie innerhalb der oben genannten
-Entscheidungen spezifiziert werden können. Eine Änderung der vereinbarten
-Verschlüsselungsalgorithmen oder Cloud-Vertrauensgrenze wäre eine neue
-Architekturentscheidung und muss erneut freigegeben werden.
+## Windows-Test und bedingter Abschluss
+
+- Am 03.12.2026 meldete der Owner zum bereitgestellten Windows-Testclient
+  0.1.2: „Der Test war erfolgreich“. Einzelne Testschritte, Hardwaredaten,
+  Zeiten und Messwerte wurden mit dieser Rückmeldung nicht übermittelt und
+  werden daher nicht als nachgewiesen angenommen.
+- Der Owner beauftragte den Sprintabschluss mit Dokumentation der offenen
+  Punkte. Dies ist ein Abschluss unter Vorbehalt, keine Bestätigung der
+  ursprünglich geforderten vollständigen technischen und Sicherheitsabnahme.
+- Windows-CI-Lauf [47200510941](https://github.com/northpower25/LifeLedger/actions/runs/47200510941)
+  bestand Backend- und Frontendtests, den gepackten Sidecar mit Dokument,
+  Backup und Restore, den MSI-Starttest sowie den SQLCipher-Integritätstest
+  über 4 GiB. Lokal wurde ein 100-MiB-Dokument mit Backup und Recovery
+  durchgängig getestet. Diese Nachweise ersetzen keinen 10-GiB-Backuptest
+  und keine dokumentierten Messungen auf dem Windows-Referenzsystem.
+
+## Offene Restarbeiten und Gates
+
+- **Recovery / Sprint 03:** dauerhaftes Backup Recovery Secret pro Profil,
+  Wrapper, sichere Ausgabe und Rotation sowie Recovery mit Registrierung
+  neuer Passwort-/TOTP-Faktoren implementieren und prüfen. Bis dahin benötigt
+  Recovery Backup-Passphrase und ursprüngliche Owner-Anmeldedaten.
+- **Sicherheit / vor Beta, Produktivbetrieb oder echten Daten:** Maintainer
+  Security Review mit dokumentierter Abnahme nachholen; unabhängigen Security
+  Review durchführen. Vollständige Windows-Artefakt-, Crashdump-/Pagefile-,
+  ACL-, Lizenz- und Fail-Closed-Prüfungen durchführen.
+- **Ausfallsicherheit:** Bootstrap-, Setup-, Recovery- und Replace-Publikation
+  unter Prozessabbruch und Stromausfall auf Windows prüfen. Bestehende
+  Prozess-Killtests belegen keine Stromausfallfestigkeit.
+- **Größe und Leistung:** tatsächliches 10-GiB-Backup und Restore prüfen;
+  Referenzhardware, Testschritte, Messwerte und Performance dokumentieren.
+  Den >4-GiB-Integritätscheck bei Engine-Build-Änderungen wiederholen. Große
+  Dokumente benötigen viel RAM, Restore benötigt temporären Speicher; lange
+  Sicherungen können andere Prozesse bis zum Sperr-Timeout blockieren.
+- **Speicherpflege:** sichere Bereinigung verwaister verschlüsselter Blobs
+  konzipieren und testen; derzeit bleiben sie nach Abbrüchen und Restore
+  liegen. Originaldateien am Importort bleiben unverschlüsselt und unverändert.
+- **Storage-/Sync-Vertrag:** Umsetzung und Nachweise für verschlüsselte
+  fachliche Metadaten, minimal sichtbare Transport-/Versionsfelder sowie
+  Zero-Knowledge-Verhalten von Backend und Administrator stehen aus; es
+  existiert noch keine Cloud-/Sync-Produktimplementierung.
+
+Diese Punkte sind technische Liefergegenstände innerhalb der freigegebenen
+Entscheidungen, keine erneute Grundsatzdiskussion. Eine Änderung der
+vereinbarten Verschlüsselungsalgorithmen oder Cloud-Vertrauensgrenze benötigt
+weiterhin eine neue Architekturentscheidung. Die Sprint-03-Entscheidungen
+gelten nach dem bedingten Sprintabschluss ohne erneute Architekturdiskussion;
+ihre jeweiligen technischen Designs und Tests bleiben Sprint-03-Arbeit.

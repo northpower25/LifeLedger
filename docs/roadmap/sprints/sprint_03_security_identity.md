@@ -1,13 +1,14 @@
 # Sprint 03 – Security & Identity
 
-**Status: Sprint 03A/03B teilweise implementiert, nicht abgenommen und bis
-Sprint 02.5 pausiert.**
+**Status: Sprint 03A/03B teilweise implementiert und nicht abgenommen;
+Fortsetzung nach bedingtem Abschluss von Sprint 02.5 möglich.**
 Technische Designs, Vertragsabgleich, Plattformnachweise und Governance-
 Reviews sind für die verbleibenden Sicherheitsfunktionen erforderlich. Der
 Windows-Testbuild bleibt ein synthetischer First-Slice-Test, kein Nachweis
 des vollständigen Sprint 03. Die neue
 [Sprint-02.5-Architekturgrundlage](sprint_02_5_client_owned_encrypted_storage.md)
-muss vor den von ihr abhängigen Sprint-03-Implementierungen abgenommen werden.
+ist freigegeben; die dort dokumentierten offenen Gates gelten weiterhin für
+die betroffenen Arbeiten und Releases.
 
 Die verbindlichen Produktanforderungen und technischen Arbeitspakete
 stehen in der [Sprint-03-Identity-Spezifikation](../../../specifications/security/identity-authentication-sprint03.md).
@@ -67,12 +68,13 @@ TPM/Windows Hello, wenn verfügbar. Hardwareverlust darf die Daten nicht
 unwiederbringlich machen. Datenobjekte und Backupobjekte müssen AES-256-GCM
 verwenden. SQLite bleibt die lokale Referenzdatenbank; ein etabliertes
 Verschlüsselungsverfahren mit kryptografischem Integritätsschutz ist für die
-Datenbank zulässig. SQLite SEE wird nicht beschafft; Open-Source-Lösungen,
-einschließlich SQLCipher, werden zuerst im vorgeschalteten Sprint 02.5
-bewertet. Datenbank, WAL, Journal, SHM und temporäre Dateien müssen gegen
-unbefugten Zugriff geschützt oder nachweislich frei von sensiblen Inhalten
-sein. Auswahl und Schutz sämtlicher Artefakte werden in Sprint 02.5
-nachgewiesen; Sprint 03 darf diese Architektur nicht vorwegnehmen.
+Datenbank zulässig. SQLCipher 4.17.0 Community Edition ist in Sprint 02.5 als
+Referenzengine freigegeben; SQLite SEE wird nicht beschafft. Datenbank, WAL,
+Journal, SHM und temporäre Dateien müssen gegen unbefugten Zugriff geschützt
+oder nachweislich frei von sensiblen Inhalten sein. Die Produktintegration
+ist umgesetzt. Vollständige Windows-Artefakt- und Sicherheitsnachweise bleiben
+offen; Sprint 03 setzt die freigegebene Architektur ohne erneute
+Grundsatzdiskussion voraus.
 
 Audit-Ausfälle allein dürfen eine ansonsten erfolgreiche Authentifizierung
 nicht blockieren. Der Ausfall muss als Security Event über einen unabhängigen
@@ -147,10 +149,10 @@ erfordert mindestens:
 
 ## Start und verbleibende technische Arbeit
 
-1. Sprint-03-Produktscope ist entschieden; vor Implementierung der
-   datenbank-, DEK-, Recovery- und Objekt-Speicherpfade muss
-   [Sprint 02.5](sprint_02_5_client_owned_encrypted_storage.md) abgenommen
-   sein. Die übrigen technischen Umsetzungsdetails sind
+1. Sprint-03-Produktscope ist entschieden; [Sprint 02.5](sprint_02_5_client_owned_encrypted_storage.md)
+   ist auf Owner-Wunsch unter Vorbehalt abgeschlossen. Seine offenen Gates
+   bleiben für die betroffenen Arbeiten und Releases verbindlich. Die
+   übrigen technischen Umsetzungsdetails sind
    in Abschnitt 8 der
    [Identity-Spezifikation](../../../specifications/security/identity-authentication-sprint03.md)
    als Engineering-Arbeit dokumentiert. Sie blockieren keine
@@ -175,10 +177,10 @@ für echte Gesundheitsdaten.
 
 ## Aktueller Teststand und offene Punkte
 
-Der geplante Windows-Artefaktbuild prüft und verpackt die vorhandene lokale
-Owner-/Passwort-/TOTP-Journey; das Artefakt ist nur für synthetische Daten
-geeignet. Ein erfolgreicher Installer-Smoke-Test ist kein Nachweis der
-vollständigen Offline-Journey oder der nachstehenden Anforderungen.
+Windows-Testclient 0.1.2 verpackt die vorhandene lokale Owner-/Passwort-/
+TOTP-Journey und ist nur für synthetische Daten geeignet. Der Owner meldete
+den Test als erfolgreich, ohne Einzelresultate und Hardwaredaten zu
+übermitteln. Das ist kein Nachweis der nachstehenden Anforderungen.
 
 - **Nicht umgesetzt:** Login-Username, Windows-Kontobindung, Windows Hello und
   Passkeys; Windows-API-Auswahl, lokale Konten und Offline-Verfügbarkeit auf
@@ -190,19 +192,18 @@ vollständigen Offline-Journey oder der nachstehenden Anforderungen.
   Passwort-/Recovery-/Hello-Wrappern sowie beide atomaren Methodenwechsel;
   native Registrierung, Rollback, Revoke und Session-Invalidierung sind zu
   entwerfen und unter Unterbrechung zu testen.
-- **Nicht umgesetzt:** vollständige Verschlüsselung der Datenbank samt
-  WAL/SHM/Journalen und temporären Dateien sowie das Backup-Keymodell.
-  Sprint 02.5 muss einen Open-Source-Provider auswählen oder die Blockade
-  belegen und den Umgang mit allen persistenten Artefakten spezifizieren.
-  AES-256-GCM bleibt für Daten- und Backupobjekte Pflicht; der aktuelle Slice
-  verschlüsselt Payloads und Backups, aber nicht die gesamte SQLite-Datei.
+- **Teilweise umgesetzt:** SQLCipher 4.17.0 verschlüsselt die lokale
+  Datenbank; Windows-Build und Paketierung wurden in CI geprüft. Separate
+  Dokument-Blobs und Backup v3 verwenden AES-256-GCM. Der vollständige
+  Nachweis aller persistenten und OS-Artefakte sowie das Recovery-/Hello-
+  Schlüsselmodell bleiben offen.
 - **Nicht umgesetzt:** Authentifizierung bei isoliertem Audit-Speicherfehler
   mit unabhängig sichtbarem Security Event. Fällt auch dieser Meldeweg aus,
   kann keine erfolgreiche Ereignisspeicherung garantiert werden; Faktor-
   und Replay-Schutz bleiben verpflichtend.
 - **Noch offen:** Versionsmarker für Identity, Crypto und Backupformat;
-  Wiederherstellung und Offline-Journey auf realen Windows-Testgeräten;
-  Performance-Messungen und Maintainer-Security-Review.
+  detailliertes Windows-Testprotokoll und Hardwaredaten; Performance-Messungen
+  und Maintainer-Security-Review.
 - **Kompatibilität:** synthetische Accounts oder Backups mit kürzeren
   Zugangsdaten können nach dem Update nicht mehr genutzt werden. Es gibt
   keinen automatischen Reset oder Migrationspfad; nur ausdrücklich bestätigte
@@ -214,22 +215,21 @@ Stand 03.12.2026. Die frühere Sprint-03-Annahme, AES-256-GCM sei auch für
 SQLite-Seiten zwingend, ist durch die neue Owner-Entscheidung ersetzt. Für
 Daten- und Backupobjekte bleibt AES-256-GCM verbindlich. SQLite darf mit einem
 etablierten Verschlüsselungsverfahren mit Integritätsschutz geschützt werden.
-Die folgende Kandidatenbewertung ist eine Recherche, keine Auswahl oder
-Integration.
+Der Projekteigentümer hat am 03.12.2026 SQLCipher 4.17.0 Community Edition
+ausgewählt. Die Integration und der Windows-Testclient sind umgesetzt; die
+offenen technischen und Sicherheitsnachweise sind keine Releasefreigabe.
 
 | Kandidat | Eigenschaften | Bewertung für Sprint 03 |
 | --- | --- | --- |
-| [SQLCipher](https://www.zetetic.net/sqlcipher/design/) | Hersteller dokumentiert für die beschriebene Implementierung AES-256-CBC mit HMAC-SHA512 pro Seite. Open-Source-Community-Edition verfügbar. | **Kandidat unter der aktualisierten Datenbankregel**, weil Verschlüsselung und Integritätsprüfung getrennt von AES-GCM für Datenobjekte betrachtet werden dürfen. Build-/Lizenzbedingungen, Algorithmusparameter, Schlüsselbereitstellung und Schutz von WAL/SHM/Temp müssen im gewählten Release überprüft werden. Nicht ausgewählt. |
-| [SQLite3 Multiple Ciphers](https://github.com/utelle/SQLite3MultipleCiphers) | MIT-lizenziert; die frühere Recherche fand im Release v2.7.1 keine gewöhnliche AES-GCM-Cipher-Implementierung. Die aktuelle [GCM-Schemadokumentation](https://utelle.github.io/SQLite3MultipleCiphers/docs/ciphers/cipher_aes256gcm/) nennt AES-256-GCM-SIV und XAES-256-GCM. | Kann als Open-Source-Datenbankoption geprüft werden; die konkrete Cipher, Integritätseigenschaften, Release-Verfügbarkeit, Header-/SHM-/Temp-Behandlung und Windows-Bindung sind zu verifizieren. |
+| [SQLCipher 4.17.0](https://github.com/sqlcipher/sqlcipher/releases/tag/v4.17.0) | Community-Edition, BSD-style; AES-256-CBC mit HMAC-SHA512 pro Seite. | **Als Sprint-02.5-Referenz freigegeben am 03.12.2026.** Produktintegration und Bootstrap sind umgesetzt; Windows-CI mit Installer und >4-GiB-Test bestand, der Owner meldet den Windows-Test erfolgreich. Vollständige Artefakt-, Crash-, Lizenz- und Performance-Nachweise bleiben offen. |
+| [SQLite3 Multiple Ciphers](https://github.com/utelle/SQLite3MultipleCiphers) | MIT-lizenziert. Die aktuelle Projektdokumentation beschreibt AES-256-GCM-SIV und XAES-256-GCM; der Quellbaum von v2.7.1 enthält diese Cipher-Implementierung nicht. | Nicht ausgewählt. Ein konkretes Release und Cipher wären vor einer erneuten Bewertung zu prüfen. Die APSW-Bindung erfordert größere Änderungen; Header-/Nebenartefakte bleiben nachzuweisen. |
 | [SQLite Encryption Extension (SEE)](https://sqlite.org/see/doc/release/www/readme.wiki) | Dokumentiert eine AES-256-GCM-Variante unter Windows; proprietäre, kostenpflichtige Erweiterung. | **Nicht beschaffen.** Die neue Regel nimmt den Kaufdruck weg; SEE kann erst bei einer späteren ausdrücklichen Kaufentscheidung wieder betrachtet werden. |
 
-**Nächster Schritt:** Sprint 02.5 vergleicht praktikable Open-Source-Engines
-und testet Integrität, Schlüssel-Bootstrap, Nebenartefakte und Windows-
-Packaging. SQLite WAL nutzt eine SHM-Datei als WAL-Index; dasselbe gilt nicht
-als Beleg für Inhaltsverschlüsselung. TEMP-Verhalten, Crash-/Restore-Pfade
-und alle persistenten Artefakte sind separat zu untersuchen. Ohne erfolgreiche
-Engine- und Integrationsnachweise beginnt die datenbankabhängige Umsetzung in
-Sprint 03 nicht. Die SEE-Beschaffung ist ausdrücklich nicht freigegeben.
+**Nächster Schritt:** Sprint 03 auf der freigegebenen SQLCipher-Architektur
+fortsetzen und die offenen Gates aus Sprint 02.5 nachholen. SQLite WAL nutzt
+eine SHM-Datei als WAL-Index; dies ist kein Beleg für Inhaltsverschlüsselung.
+TEMP-Verhalten, Crash-/Restore-Pfade und persistente OS-Artefakte bleiben
+gesondert zu untersuchen. Die SEE-Beschaffung ist nicht freigegeben.
 
 ## Backup-Hinweis
 

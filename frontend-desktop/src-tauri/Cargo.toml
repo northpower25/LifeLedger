@@ -1,6 +1,6 @@
 [package]
 name = "lifeledger-desktop"
-version = "0.1.0"
+version = "0.1.2"
 description = "LifeLedger synthetic-data offline slice"
 authors = ["LifeLedger contributors"]
 edition = "2021"

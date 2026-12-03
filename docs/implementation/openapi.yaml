@@ -23,6 +23,21 @@ paths:
                   - type: integer
                 type: object
                 title: Response Health Api V1 Health Get
+  /api/v1/system/sqlcipher-test:
+    post:
+      tags:
+      - System
+      summary: Sqlcipher Test
+      operationId: sqlcipher_test_api_v1_system_sqlcipher_test_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SqlcipherDiagnosticResponse'
+      security:
+      - HTTPBearer: []
   /api/v1/owner/status:
     get:
       tags:
@@ -1898,6 +1913,39 @@ components:
       required:
       - password
       title: SetupResume
+    SqlcipherDiagnosticResponse:
+      properties:
+        engine_version:
+          type: string
+          title: Engine Version
+        database_encrypted:
+          type: boolean
+          title: Database Encrypted
+        temp_storage_in_memory:
+          type: boolean
+          title: Temp Storage In Memory
+        correct_key_accepted:
+          type: boolean
+          title: Correct Key Accepted
+        wrong_key_rejected:
+          type: boolean
+          title: Wrong Key Rejected
+        tampering_rejected:
+          type: boolean
+          title: Tampering Rejected
+        temporary_files_removed:
+          type: boolean
+          title: Temporary Files Removed
+      type: object
+      required:
+      - engine_version
+      - database_encrypted
+      - temp_storage_in_memory
+      - correct_key_accepted
+      - wrong_key_rejected
+      - tampering_rejected
+      - temporary_files_removed
+      title: SqlcipherDiagnosticResponse
     TimelineEntry:
       properties:
         occurred_at:

@@ -173,6 +173,9 @@ fn api_request(request: ApiRequest, state: State<'_, ApiState>) -> Result<ApiRep
         .client
         .request(method, format!("{}{}", state.base_url, request.path))
         .header("X-LifeLedger-IPC", &state.ipc_secret);
+    if request.path.starts_with("/api/v1/backup/file") {
+        call = call.timeout(Duration::from_secs(3600));
+    }
     if let Some(authorization) = request.authorization {
         if !authorization.starts_with("Bearer ")
             || authorization.bytes().any(|byte| byte.is_ascii_control())

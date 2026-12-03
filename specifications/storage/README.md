@@ -13,3 +13,9 @@ synchronization/version metadata only, never decryption keys. See [RFC-0013](../
 the [Security Contract](../contracts/contract_security_v1.md), and
 [Sprint 02.5](../../docs/roadmap/sprints/sprint_02_5_client_owned_encrypted_storage.md)
 for governing decisions and implementation gates.
+
+Normative Sprint 02.5 contracts:
+
+- [Client-Owned Encrypted Storage](client_owned_encrypted_storage_v1.md)
+- [SQLite Database Encryption Gate](sqlite_database_encryption_gate_v1.md)
+- [Client Migration Contract](client_migration_contract_v1.md)

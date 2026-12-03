@@ -10,6 +10,15 @@ Last Updated: YYYY-MM-DD
 
 ## Sprint 02 Erweiterung
 
+**Ergänzende Owner-Entscheidung:** Importierte Dokumente sollen als separate,
+verschlüsselte Blobs gespeichert und durch die Datenbank referenziert werden.
+Ein Backup muss Datenbank und alle zugehörigen Blobs gemeinsam sichern und
+nach Integritäts- und Vollständigkeitsprüfung wiederherstellen. Zielgrößen sind
+100 MiB pro Dokument und 10 GiB pro Backup. Der neue dateibasierte
+Backup-v3-Pfad sichert Datenbank und Blobs; der frühere JSON-/Base64-Pfad
+ist für Blob-Dokumente gesperrt. Die vollständige Windows-Abnahme,
+Stromausfalltests und ein tatsächlicher 10-GiB-Test stehen noch aus.
+
 Der First-Slice-Backupumfang oben ist historisch auf drei Ressourcen begrenzt.
 Schema v2 ergänzt `Coverage`; neue v2-Backups müssen diese Ressource,
 Consent/Capability-Zustand, Audit und Outbox einschließen. Alte synthetische
@@ -53,6 +62,26 @@ Backup-Wrapper und Absturzverhalten sind technische Entwurfsaufgaben.
 Authentication Recovery-Codes bleiben von beiden Data-Recovery-Credentials
 getrennt. Ein erfolgreicher DEK-Unwrap beweist weder Anmeldung noch
 Session-Berechtigung.
+
+**Owner-Entscheidung vom 03.12.2026:** Ein verschlüsseltes Backup darf
+verschlüsselte DEK-Wrapper für die Backup-Passphrase und für das Backup
+Recovery Secret enthalten. Nicht zulässig sind Klartext-DEK, Passwörter,
+Recovery Secret, TOTP-Secrets oder Windows Hello-Secrets im Backup.
+Die Wrapper müssen unabhängig nutzbar und kryptografisch an Format und
+Backupgeneration gebunden sein. Konkrete KDF-/Wrapperparameter,
+Integritätsbindung, Rotation, Limits und crash-sichere Erneuerung sind
+technische Sprint-02.5-/Sprint-03-Arbeit und vor dem Einsatz zu spezifizieren
+und zu testen.
+
+**Ergänzende Owner-Entscheidung:** Das Backup Recovery Secret ist dauerhaft
+pro Profil statt pro Backup. Es muss getrennt von den Backups sicher
+aufbewahrt werden: Wer ein Backup und das zugehörige Secret besitzt, kann
+dessen Daten entschlüsseln. Bei Verlust des Secrets bleibt die Wiederherstellung
+mit der jeweiligen Backup-Passphrase möglich. Bei einer späteren Rotation
+können bereits erstellte Backups nicht nachträglich geschützt werden; deren
+alte Secrets bleiben für deren Recovery erforderlich. Erzeugung, Anzeige,
+Rotation und Recovery mit neuer Credential- und TOTP-Registrierung sind noch
+nicht implementiert oder abgenommen.
 
 Sprint 03 verlangt vollständige Verschlüsselung lokaler Datenbestände im
 Ruhezustand, einschließlich Datenbank, WAL, SHM, temporärer Dateien, Backups
@@ -600,6 +629,12 @@ migrate data only after it has successfully decrypted that data. Such
 migration rules do not imply a Sprint-03 legacy-data migration; incompatible
 synthetic test installations may still be explicitly discarded under the
 Sprint-03 rule.
+
+The versioned backup envelope and client migration rollback requirements are
+normative in
+[`client_owned_encrypted_storage_v1.md`](../storage/client_owned_encrypted_storage_v1.md)
+and
+[`client_migration_contract_v1.md`](../storage/client_migration_contract_v1.md).
 
 ---
 

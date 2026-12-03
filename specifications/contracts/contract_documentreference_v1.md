@@ -362,6 +362,13 @@ administrators never receive object keys or plaintext. FHIR `DocumentReference`
 is the logical reference, not permission to expose the resource or its
 sensitive metadata to a storage backend.
 
+The Sprint 02.5 object envelope is authoritative for remote document objects:
+its fields, versioning, nonce, AAD and integrity failure behavior are defined
+in
+[`client_owned_encrypted_storage_v1.md`](../storage/client_owned_encrypted_storage_v1.md).
+The backend must not store title, patient linkage, provenance, original
+filename or resource hash as plaintext remote metadata.
+
 ---
 
 # Timeline Integration

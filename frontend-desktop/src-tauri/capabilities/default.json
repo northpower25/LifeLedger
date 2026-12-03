@@ -3,5 +3,5 @@
   "identifier": "main",
   "description": "Allow the main window to save backups to a user-selected file.",
   "windows": ["main"],
-  "permissions": ["core:default", "dialog:allow-save", "fs:allow-write-text-file"]
+  "permissions": ["core:default", "dialog:allow-save", "dialog:allow-open", "fs:allow-write-text-file"]
 }

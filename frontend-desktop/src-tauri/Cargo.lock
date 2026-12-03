@@ -1885,7 +1885,7 @@ dependencies = [
 
 [[package]]
 name = "lifeledger-desktop"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "getrandom 0.2.17",
  "rcgen",

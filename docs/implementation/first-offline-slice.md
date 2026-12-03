@@ -66,24 +66,29 @@ architecture:
 | Recovery | A backup can be recovered from the start screen only into an empty local database, using the separate backup passphrase. The restored Owner password and TOTP are still required to unlock; no password or TOTP reset/recovery is implemented. A populated database is never overwritten by this recovery path. |
 | Password KDF | Argon2id, time cost 3, memory 65,536 KiB, parallelism 1, 32-byte derived key, random 16-byte salt. |
 | Data encryption | AES-256-GCM; random 96-bit nonce per encrypted value; table and opaque row ID are authenticated associated data. A random 256-bit data key is wrapped by the Argon2id-derived password key. |
-| Storage encryption boundary | Every FHIR resource, document body, consent, capability grant, audit payload and outbox payload is encrypted. SQLite schema, opaque IDs, row relationships, timestamps, status, event names, Argon2 password verifier and KDF salt remain visible as operational metadata. The test slice does not claim whole-file/SQLCipher encryption or protection against a process running as the same Windows user. |
+| Storage encryption boundary | SQLCipher encrypts the database, including schema and operational metadata. FHIR resources, consent, capability grants, audit and outbox payloads are additionally encrypted at the application layer; document bodies are separate authenticated AES-256-GCM blobs. The external bootstrap contains an Argon2id password wrapper. Protection against a process running as the same Windows user is not claimed. |
 | Session | Random bearer token held in process memory for 30 minutes. Lock, process exit, restore, or expiry invalidates it. |
 | Consent and capabilities | Owner setup grants active, self-owned `health_record` consent for read/write on exactly the three allowed resource types, plus create/restore of backups. Explicit capabilities cover those operations. Both are checked at VitaFabric on each operation. Consent revoke is synchronous and fail-closed. |
 | FHIR | FHIR R4 JSON with structural checks for these three resource types and local required-field/reference checks. The current slice does not claim full HL7 validator/profile conformance. |
-| Documents | PDF, UTF-8 plain text, or PNG only; 10 MiB maximum. MIME signatures/encoding are checked. Document bytes are stored inside the encrypted DocumentReference payload. Timeline attachments open locally in a viewer: PDFs use the WebView's built-in viewer, PNGs render as images, and text is decoded as UTF-8 plain text. |
+| Documents | Direct import accepts PDF, UTF-8 plain text, or PNG up to 100 MiB, with MIME signature/encoding checks. Bytes are stored in separate encrypted blobs; encrypted DocumentReference metadata holds opaque blob references. FHIR imports retain their own 20 MiB file and 10 MiB embedded-document limits. Timeline attachments open locally in a viewer. The original file is not modified. |
 | Synthetic data | Create/import requests require `synthetic: true`; this is an explicit caller assertion, not an automated detector. Never use real records or upload user documents during development/testing. |
 | Timeline | Descending local record-creation timestamp; timestamps are stored as UTC ISO-8601 metadata. Medication effective time remains inside its encrypted FHIR resource. |
-| Backup | User supplies a separate passphrase (minimum 14 characters). The SQLite online-backup API snapshots a consistent database image up to 64 MiB; the full image is wrapped in an Argon2id-derived AES-256-GCM envelope. The desktop validates the backup, warns about data loss and requires the current Owner password and fresh TOTP before replacing the local database, including with another Owner's backup. A separate current-Owner backup can be saved first to a new file without overwriting existing files. Start-screen recovery requires an empty database and does not create an authenticated session. Restored Owner credentials are required to unlock. The legacy same-Owner restore endpoint remains supported. |
+| Backup | Desktop backup v3 streams a SQLCipher snapshot and referenced encrypted blobs into an AES-256-GCM container of at most 10 GiB with an Argon2id-protected DEK wrapper. The backup passphrase has at least 14 characters. Restore validates the archive and referenced blobs before publication; replacing a populated database requires the current Owner password and fresh TOTP. Start-screen recovery requires an empty database and restored Owner credentials to unlock. Old test installations and backups are not migrated. |
 | Retention | No automatic purge/retention job in the test slice. User can remove the local test database only after closing the application. Do not rely on this prototype for records requiring retention or deletion guarantees. |
 | Network | Packaged API binds to a random loopback port and uses per-launch TLS. The Tauri host generates an ephemeral self-signed certificate, pins it for every HTTPS request, and pipes the certificate, private key and IPC secret to the child over stdin. The API secret and request data are sent only inside the pinned TLS channel. Direct browser API access is allowed only with the explicit `LIFELEDGER_DEV_MODE=1` development flag. Basic Windows startup and shutdown were reported successful; W12, loopback verification and same-user-process isolation remain unverified. |
 
-These assumptions keep the implementation bounded but have consequences:
-the SQLite file leaks timing and access-pattern metadata; a same-user process
+these assumptions keep the implementation bounded but have consequences:
+a same-user process
 may interfere with loopback service startup; the session token is a bearer
 secret; TOTP depends on a reasonably correct local clock; and restore
-overwrites the current local state. A 10 MiB document is Base64 encoded and
-copied through the WebView, Tauri IPC, FastAPI request and encrypted SQLite
-payload; this increases peak memory and import latency. These limitations
+overwrites the current local state. A document up to 100 MiB is Base64 encoded and
+copied through the WebView, Tauri IPC and FastAPI request before blob
+encryption; this increases peak memory and import latency. Backup/restore require
+free disk space for encrypted staging, and long operations hold a database
+state lock; concurrent clients may time out. Aborted operations can leave
+unreferenced encrypted blobs which are not automatically removed. The 10-GiB
+limit and power-loss durability have not been proven by a full-size test.
+These limitations
 must remain visible in the test UI and must not be represented as production
 security clearance. Opening a document creates a temporary WebView preview
 URL (and decodes text into a UI string); the URL is revoked when the viewer
@@ -133,7 +138,7 @@ platform prerequisites are not complete.
 | --- | --- | --- | --- | --- | --- | --- |
 | B1 | P0 | Implement encrypted local identity, Argon2id key derivation, TOTP setup/unlock, in-memory sessions | Implemented; basic Windows flow reported successful | M | None | First Owner setup is atomic/resumable; incorrect password/code denied; database contains no plaintext FHIR/document payload. |
 | B2 | P0 | Implement SQLite schema, VitaFabric repository boundary, consent/capability enforcement, encrypted audit/outbox | Implemented in API; Windows authority boundary pending | M | B1 | Every data operation is checked at the gateway; writes/audit/outbox commit atomically; revoked consent immediately denies. |
-| B3 | P0 | Implement Patient and MedicationStatement create/read plus Patient-linked document import and validation | Implemented with bounded local validation | M | B2 | Only the three allowed resource types can persist; invalid references, MIME/content mismatch and >10 MiB documents are rejected. |
+| B3 | P0 | Implement Patient and MedicationStatement create/read plus Patient-linked document import and validation | Implemented with bounded local validation | M | B2 | Only the three allowed resource types can persist; invalid references, MIME/content mismatch and direct imports over 100 MiB are rejected. |
 | B4 | P0 | Implement timeline API/view, document retrieval and local document viewer | Implemented and functionally tested; extended Windows acceptance remains separate | S | B3 | Timeline shows allowed records for the selected Patient, newest first; attachments open locally in the appropriate viewer; access is audited. |
 | B5 | P0 | Implement encrypted backup/restore and recovery tests | Implemented; W04–W07 reported successful; recovery cases not individually reported | M | B2 | Wrong passphrase, modified ciphertext, unsupported schema and corrupt SQLite are rejected without replacing the active database; valid restore reinstates the synthetic fixture set. |
 | B6 | P0 | Build Tauri Windows shell and integrated Health Record journey | Implemented; Windows CI and functional journey passed | L | B1–B5 | Windows app starts the local service, completes Owner → Patient → document → medication → timeline → backup/restore without network. |
@@ -194,27 +199,27 @@ specified in OpenAPI. Authorization is `Authorization: Bearer <session>`.
 | Unlock | `POST /owner/unlock` | Verify password and TOTP; issue a 30-minute session. |
 | Lock | `POST /owner/lock` | Audit and invalidate the current session. |
 | Patient | `POST /patients`, `GET /patients` | Create/list synthetic FHIR Patient resources. |
-| DocumentReference | `POST /patients/{patient_id}/documents`, `GET /patients/{patient_id}/documents` | Import/list synthetic patient-linked document resources and original bytes. |
+| DocumentReference | `POST /patients/{patient_id}/documents`, `GET /patients/{patient_id}/documents`, `GET /documents/{document_id}` | Import/list patient-linked resources and load an individual document body. |
 | MedicationStatement | `POST /patients/{patient_id}/medication-statements`, `GET /patients/{patient_id}/medication-statements` | Create/list synthetic patient-linked medication resources. |
 | Timeline | `GET /patients/{patient_id}/timeline` | Return Patient, documents and medications, newest first. |
 | Consent | `POST /consent/revoke` | Revoke the local Owner's active health-record consent synchronously. |
-| Backup | `POST /backup` | Create a passphrase-protected encrypted backup envelope. |
+| Backup | `POST /backup/file` | Create a passphrase-protected encrypted streaming backup of the database and referenced blobs. |
 | Backup history | `POST /backup/saved`, `GET /backup/history` | Record a client-confirmed desktop save and list up to 100 most recent entries; paths are encrypted in audit payloads. Both require backup-create consent and capability. |
-| Restore | `POST /backup/restore` | Validate and restore the encrypted backup; expires all sessions. |
-| Recovery | `POST /backup/recover` | Recover into an empty local database using the backup passphrase; unlock afterwards with the restored Owner credentials. Protected by the local IPC channel, not an Owner session. |
-| Validate | `POST /backup/validate` | Validate the backup and its schema before the replacement confirmation, with an authorized Owner session. |
-| Replace | `POST /backup/replace` | Require an authorized session, backup passphrase, current Owner password and fresh TOTP; transactionally replace the local database and invalidate local sessions. |
+| Restore | `POST /backup/file/restore` | Restore a same-Owner backup; expires all sessions. |
+| Recovery | `POST /backup/file/recover` | Recover into an empty local database using the backup passphrase; unlock afterwards with the restored Owner credentials. Protected by the local IPC channel, not an Owner session. |
+| Validate | `POST /backup/file/validate` | Validate the backup and its schema before the replacement confirmation, with an authorized Owner session. |
+| Replace | `POST /backup/file/replace` | Require an authorized session, backup passphrase, current Owner password and fresh TOTP; replace the local database and invalidate local sessions. |
 | Readiness | `GET /health` | Report local service readiness without exposing health data. |
 
 Start-screen recovery and cross-Owner replacement cannot write an encrypted `BACKUP_RESTORED` audit event:
 the Owner data key is unavailable until a subsequent unlock. The restored
 database retains the audit records included in the backup; the later unlock
-is audited normally. Recovery decrypts the database image in memory, so large
-backups increase peak memory usage.
+is audited normally. Recovery authenticates the streamed archive and stages
+encrypted database and blob files on disk.
 
-Replacement holds a SQLite write transaction; failed imports roll back. Backup
-validation and replacement each decrypt and check the backup, adding latency
-and memory usage. A backup saved before replacement is a snapshot: changes
+Replacement stages and checks the new generation before publication. Backup
+validation and replacement each read and check the backup, adding latency and
+requiring temporary disk space. A backup saved before replacement is a snapshot: changes
 made afterward are not included. Close other application instances before
 replacement; cross-process session invalidation and same-user isolation are
 not guaranteed. The desktop requires a new destination filename for every
@@ -238,9 +243,9 @@ The canonical executable schema is `backend/lifeledger/schema.sql`:
 
 | Table | Contents | At-rest treatment |
 | --- | --- | --- |
-| `identity_owner` | Owner ID, Argon2 password verifier/salt, wrapped data key, encrypted TOTP secret, setup state | Password verifier and salt are visible; TOTP and data key are encrypted. |
+| `identity_owner` | Owner ID, Argon2 password verifier/salt, wrapped data key, encrypted TOTP secret, setup state | SQLCipher-encrypted; TOTP and data key additionally wrapped. |
 | `patients` | Opaque resource/owner IDs, created-at index, encrypted FHIR JSON | FHIR payload AES-256-GCM. |
-| `document_references` | Opaque resource/owner/Patient IDs, created-at index, encrypted FHIR JSON including original bytes | Entire DocumentReference payload AES-256-GCM. |
+| `document_references` | Opaque resource/owner/Patient IDs, created-at index, encrypted FHIR JSON with blob reference | DocumentReference payload AES-256-GCM; original bytes in separate AES-256-GCM blob. |
 | `medication_statements` | Opaque resource/owner/Patient IDs, created-at index, encrypted FHIR JSON | FHIR payload AES-256-GCM. |
 | `consent` | Opaque consent/owner IDs, active/revoked status, encrypted scope and purpose | Scope/purpose AES-256-GCM; status visible for synchronous checks. |
 | `capability_grants` | Opaque grant/owner IDs, active/revoked status, encrypted capability set | Capability set AES-256-GCM. |
@@ -249,8 +254,8 @@ The canonical executable schema is `backend/lifeledger/schema.sql`:
 | `metadata` | Schema version | Non-sensitive. |
 
 The database has no plaintext column for names, medication labels, document
-content or FHIR JSON. Database-file encryption and complete metadata hiding are
-not implemented by this slice.
+content or FHIR JSON. SQLCipher encrypts the database file, including its
+schema and metadata; external bootstrap and filesystem metadata remain visible.
 
 ## Deliverable 6: test plan
 
@@ -263,7 +268,7 @@ not implemented by this slice.
 - FHIR resource builders enforce only the three allowed types, required
   references and synthetic marker.
 - Document parser rejects invalid Base64, unsupported MIME, bad PDF/PNG
-  signatures, invalid UTF-8 and files over 10 MiB.
+  signatures, invalid UTF-8 and direct-import files over 100 MiB.
 - Timeline sorts by UTC creation timestamp and never mixes Patient IDs.
 
 ### Integration

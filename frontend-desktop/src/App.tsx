@@ -1,15 +1,15 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
-import { save } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { QRCodeSVG } from "qrcode.react";
 import { api, FhirResource } from "./api";
-import { backupAge, backupFilename, backupOverdue, BackupEntry, saveBackup, writeNewBackup } from "./backup";
+import { backupAge, backupFilename, backupOverdue, BackupEntry } from "./backup";
 import { createDocumentPreview, DocumentAttachment, DocumentPreview, documentContentType, getDocumentAttachment, releaseDocumentPreview } from "./documents";
 import { Locale, message } from "./i18n";
 import { countries, countryCode } from "./countries";
 
-type OwnerStatus = { owner_exists: boolean; owner_confirmed: boolean };
+type OwnerStatus = { owner_exists: boolean; owner_confirmed: boolean; reset_required: boolean };
 type TimelineEntry = {
   occurred_at: string;
   resource_type: string;
@@ -67,6 +67,15 @@ type FhirImportSummary = {
   warning_count: number;
   warnings: string[];
 };
+type SqlcipherDiagnostic = {
+  engine_version: string;
+  database_encrypted: boolean;
+  temp_storage_in_memory: boolean;
+  correct_key_accepted: boolean;
+  wrong_key_rejected: boolean;
+  tampering_rejected: boolean;
+  temporary_files_removed: boolean;
+};
 const MAX_FHIR_IMPORT_BYTES = 20 * 1024 * 1024;
 
 function addressLines(address?: Record<string, unknown>) {
@@ -80,9 +89,12 @@ function addressLines(address?: Record<string, unknown>) {
 }
 
 function base64(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
+  const result: string[] = [];
+  for (let offset = 0; offset < bytes.length; offset += 32766) {
+    const chunk = bytes.subarray(offset, offset + 32766);
+    result.push(btoa(String.fromCharCode(...chunk)));
+  }
+  return result.join("");
 }
 
 function validPasswordLength(value: string, normalize = false): boolean {
@@ -227,12 +239,17 @@ export default function App() {
   const selectedPatientRef = useRef("");
   const documentInput = useRef<HTMLInputElement>(null);
   const [recovering, setRecovering] = useState(false);
+  const [resettingDatabase, setResettingDatabase] = useState(false);
   const [recoveryStatus, setRecoveryStatus] = useState("");
   const [replacementBackup, setReplacementBackup] = useState("");
+  const [backupFilePath, setBackupFilePath] = useState("");
   const [replacementPassword, setReplacementPassword] = useState("");
   const [replacementCode, setReplacementCode] = useState("");
   const [replacementConfirmed, setReplacementConfirmed] = useState(false);
   const [replacementBusy, setReplacementBusy] = useState(false);
+  const [sqlcipherDiagnostic, setSqlcipherDiagnostic] = useState<SqlcipherDiagnostic>();
+  const [sqlcipherBusy, setSqlcipherBusy] = useState(false);
+  const [sqlcipherError, setSqlcipherError] = useState(false);
   const text = useMemo(() => (key: Parameters<typeof message>[1]) => message(locale, key), [locale]);
 
   useEffect(() => {
@@ -270,6 +287,24 @@ export default function App() {
       setError(failure instanceof Error && failure.message === "invalid_country" ? text("invalidCountry")
         : failure instanceof Error && failure.message === "street_required" ? text("streetRequired")
           : failure === "local_api_timeout" ? text("operationTimedOut") : text("error"));
+    }
+  }
+
+  async function runSqlcipherDiagnostic() {
+    setSqlcipherBusy(true);
+    setSqlcipherError(false);
+    setSqlcipherDiagnostic(undefined);
+    try {
+      const result = await api<SqlcipherDiagnostic>(
+        "/system/sqlcipher-test",
+        { method: "POST" },
+        token,
+      );
+      setSqlcipherDiagnostic(result);
+    } catch {
+      setSqlcipherError(true);
+    } finally {
+      setSqlcipherBusy(false);
     }
   }
 
@@ -341,7 +376,7 @@ export default function App() {
       });
       setTotpSecret(result.totp_secret);
       setTotpUri(result.totp_uri);
-      setOwnerStatus({ owner_exists: true, owner_confirmed: false });
+      setOwnerStatus({ owner_exists: true, owner_confirmed: false, reset_required: false });
     });
   }
 
@@ -354,17 +389,21 @@ export default function App() {
       setToken(session.access_token);
       setTotpSecret("");
       setTotpUri("");
-      setOwnerStatus({ owner_exists: true, owner_confirmed: true });
+      setOwnerStatus({ owner_exists: true, owner_confirmed: true, reset_required: false });
       await refreshPatients(session.access_token);
     });
   }
 
   async function resumeSetup(event: FormEvent) {
     await submit(event, async () => {
-      const result = await api<{ totp_secret: string; totp_uri: string }>("/owner/setup/resume", {
+      const result = await api<{ totp_secret: string; totp_uri: string; owner_confirmed: boolean }>("/owner/setup/resume", {
         method: "POST",
         body: JSON.stringify({ password }),
       });
+      if (result.owner_confirmed) {
+        setOwnerStatus({ owner_exists: true, owner_confirmed: true, reset_required: false });
+        return;
+      }
       setTotpSecret(result.totp_secret);
       setTotpUri(result.totp_uri);
     });
@@ -633,6 +672,7 @@ export default function App() {
   async function addDocument(event: FormEvent) {
     await submit(event, async () => {
       if (!documentFile) throw new Error("missing_file");
+      if (documentFile.size > 100 * 1024 * 1024) throw new Error("document_too_large");
       const contentType = documentContentType(documentFile);
       if (!contentType) throw new Error("unsupported_file");
       const content = base64(new Uint8Array(await documentFile.arrayBuffer()));
@@ -680,14 +720,16 @@ export default function App() {
         return result.backup_base64;
       };
       if (isTauri()) {
-        const path = await saveBackup(
-          () => save({
-            defaultPath: backupFilename(new Date()),
-            filters: [{ name: "LifeLedger Backup", extensions: ["llbackup"] }],
-          }),
-          create,
-          (path, content) => writeNewBackup(path, content, writeTextFile),
-        );
+        const path = await save({
+          defaultPath: backupFilename(new Date()),
+          filters: [{ name: "LifeLedger Backup", extensions: ["llbackup"] }],
+        });
+        if (path !== null) {
+          await api("/backup/file", {
+            method: "POST",
+            body: JSON.stringify({ passphrase: backupPassword, path }),
+          }, token);
+        }
         setBackupStatus(path === null ? text("backupCancelled") : `${text("backupSaved")} ${path}`);
         if (path !== null) {
           ++historyVersion.current;
@@ -732,11 +774,13 @@ export default function App() {
     setBackupError("");
     setReplacementBusy(true);
     try {
-      if (!file || !validPasswordLength(restorePassword)) throw new Error("invalid_backup_input");
-      const backupBase64 = (await file.text()).trim();
-      await api("/backup/validate", {
+      if ((!isTauri() && !file) || (isTauri() && !backupFilePath) || !validPasswordLength(restorePassword)) throw new Error("invalid_backup_input");
+      const backupBase64 = isTauri() ? backupFilePath : (await file!.text()).trim();
+      await api(isTauri() ? "/backup/file/validate" : "/backup/validate", {
         method: "POST",
-        body: JSON.stringify({
+        body: JSON.stringify(isTauri() ? {
+          passphrase: restorePassword, path: backupBase64,
+        } : {
           passphrase: restorePassword,
           backup_base64: backupBase64,
         }),
@@ -750,14 +794,47 @@ export default function App() {
     }
   }
 
+  async function chooseBackupFile() {
+    try {
+      const path = await open({
+        multiple: false,
+        filters: [{ name: "LifeLedger Backup", extensions: ["llbackup"] }],
+      });
+      if (typeof path === "string") setBackupFilePath(path);
+    } catch {
+      setBackupError(text("recoveryFailed"));
+    }
+  }
+
+  async function showDocument(resource: FhirResource) {
+    try {
+      const attachment = getDocumentAttachment(resource);
+      if (attachment) {
+        setSelectedDocument(attachment);
+        return;
+      }
+      const loaded = await api<FhirResource>(`/documents/${resource.id}`, {}, token);
+      const result = getDocumentAttachment(loaded);
+      if (!result) throw new Error("document_unavailable");
+      setSelectedDocument(result);
+    } catch {
+      setError(text("documentPreviewFailed"));
+    }
+  }
+
   async function replaceBackup(event: FormEvent) {
     event.preventDefault();
     setBackupError("");
     setReplacementBusy(true);
     try {
-      await api("/backup/replace", {
+      await api(isTauri() ? "/backup/file/replace" : "/backup/replace", {
         method: "POST",
-        body: JSON.stringify({
+        body: JSON.stringify(isTauri() ? {
+          passphrase: restorePassword,
+          path: replacementBackup,
+          password: replacementPassword,
+          code: replacementCode,
+        } : {
           passphrase: restorePassword,
           backup_base64: replacementBackup,
           password: replacementPassword,
@@ -779,9 +856,10 @@ export default function App() {
       setBackupPassword("");
       setRestorePassword("");
       setReplacementBackup("");
+      setBackupFilePath("");
       setReplacementPassword("");
       setReplacementCode("");
-      setOwnerStatus({ owner_exists: true, owner_confirmed: true });
+      setOwnerStatus({ owner_exists: true, owner_confirmed: true, reset_required: false });
       setRecoveryStatus(text("recoverySucceeded"));
     } catch {
       setBackupError(text("replacementFailed"));
@@ -797,32 +875,56 @@ export default function App() {
     const file = fileInput instanceof HTMLInputElement ? fileInput.files?.[0] : undefined;
     setError("");
     setRecoveryStatus("");
-    if (!file || !validPasswordLength(backupPassword)) {
+    if ((!isTauri() && !file) || (isTauri() && !backupFilePath) || !validPasswordLength(backupPassword)) {
       setError(text("recoveryInputInvalid"));
       return;
     }
     setRecovering(true);
     try {
-      await api("/backup/recover", {
+      await api(isTauri() ? "/backup/file/recover" : "/backup/recover", {
         method: "POST",
-        body: JSON.stringify({
+        body: JSON.stringify(isTauri() ? {
+          passphrase: backupPassword, path: backupFilePath,
+        } : {
           passphrase: backupPassword,
-          backup_base64: (await file.text()).trim(),
+          backup_base64: (await file!.text()).trim(),
         }),
       });
       setBackupPassword("");
       setRestorePassword("");
       setReplacementBackup("");
+      setBackupFilePath("");
       setReplacementPassword("");
       setReplacementCode("");
       form.reset();
-      setOwnerStatus({ owner_exists: true, owner_confirmed: true });
+      setOwnerStatus({ owner_exists: true, owner_confirmed: true, reset_required: false });
       setRecoveryStatus(text("recoverySucceeded"));
     } catch (error) {
       setError(error instanceof Error && error.message === "recovery_database_not_empty"
         ? text("recoveryNotEmpty") : text("recoveryFailed"));
     } finally {
       setRecovering(false);
+    }
+  }
+
+  async function resetSyntheticDatabase() {
+    if (!window.confirm(text("resetSyntheticConfirm"))) return;
+    setResettingDatabase(true);
+    setError("");
+    setRecoveryStatus("");
+    try {
+      await api("/system/reset-synthetic-database", {
+        method: "POST",
+        body: JSON.stringify({ confirmation: "DISCARD_SYNTHETIC_DATA" }),
+      });
+      setOwnerStatus(await api<OwnerStatus>("/owner/status"));
+      setPassword("");
+      setTotp("");
+      setRecoveryStatus(text("resetSyntheticSucceeded"));
+    } catch {
+      setError(text("resetSyntheticFailed"));
+    } finally {
+      setResettingDatabase(false);
     }
   }
 
@@ -891,7 +993,17 @@ export default function App() {
             : backupOverdue(latestBackup.saved_at, now) && <p className="warning" role="note">{text("backupReminder").replace("{days}", String(age))}</p>
       )}
 
-      {!token && !totpSecret && ownerStatus?.owner_exists === false && (
+      {!token && ownerStatus?.reset_required && (
+        <section className="card narrow">
+          <h2>{text("resetSyntheticTitle")}</h2>
+          <p className="warning" role="note">{text("resetSyntheticWarning")}</p>
+          <button type="button" className="secondary" disabled={resettingDatabase} onClick={resetSyntheticDatabase}>
+            {resettingDatabase ? text("resetSyntheticRunning") : text("resetSyntheticAction")}
+          </button>
+        </section>
+      )}
+
+      {!token && !ownerStatus?.reset_required && !totpSecret && ownerStatus?.owner_exists === false && (
         <>
           <form className="card narrow" onSubmit={setup}>
             <h2>{text("setup")}</h2>
@@ -903,14 +1015,15 @@ export default function App() {
             <h2>{text("recover")}</h2>
             <p>{text("recoveryHint")}</p>
             <p className="warning" role="note">{text("backupSecretWarning")}</p>
-            <label>{text("backupFile")}<input required name="recoveryFile" type="file" accept=".llbackup,text/plain" /></label>
+            {isTauri() ? <div><button type="button" onClick={chooseBackupFile}>{text("chooseBackupFile")}</button><p>{backupFilePath}</p></div>
+              : <label>{text("backupFile")}<input required name="recoveryFile" type="file" accept=".llbackup,text/plain" /></label>}
             <label>{text("backupPassword")}<PasswordInput value={backupPassword} onChange={setBackupPassword} errorMessage={text("passwordLengthError")} /></label>
             <button disabled={recovering}>{text("recover")}</button>
           </form>
         </>
       )}
 
-      {!token && !totpSecret && ownerStatus?.owner_exists && !ownerStatus.owner_confirmed && (
+      {!token && !ownerStatus?.reset_required && !totpSecret && ownerStatus?.owner_exists && !ownerStatus.owner_confirmed && (
         <form className="card narrow" onSubmit={resumeSetup}>
           <h2>{text("resumeSetup")}</h2>
           <label>{text("password")}<PasswordInput normalize value={password} onChange={setPassword} errorMessage={text("passwordLengthError")} /></label>
@@ -918,7 +1031,7 @@ export default function App() {
         </form>
       )}
 
-      {!token && totpSecret && (
+      {!token && !ownerStatus?.reset_required && totpSecret && (
         <form className="card narrow" onSubmit={confirmSetup}>
           <h2>{text("confirm")}</h2>
           <p>{text("totpSetup")}</p>
@@ -929,7 +1042,7 @@ export default function App() {
         </form>
       )}
 
-      {!token && !totpSecret && ownerStatus?.owner_confirmed && (
+      {!token && !ownerStatus?.reset_required && !totpSecret && ownerStatus?.owner_confirmed && (
         <form className="card narrow" onSubmit={unlock}>
           <h2>{text("unlock")}</h2>
           <label>{text("password")}<PasswordInput normalize value={password} onChange={setPassword} errorMessage={text("passwordLengthError")} /></label>
@@ -940,6 +1053,27 @@ export default function App() {
 
       {token && (
         <>
+          <section className="card">
+            <h2>{text("sqlcipherTestTitle")}</h2>
+            <p>{text("sqlcipherTestHint")}</p>
+            <button type="button" className="secondary" disabled={sqlcipherBusy} onClick={runSqlcipherDiagnostic}>
+              {sqlcipherBusy ? text("sqlcipherTestRunning") : text("sqlcipherTestStart")}
+            </button>
+            {sqlcipherError && <p className="error" role="alert">{text("sqlcipherTestFailed")}</p>}
+            {sqlcipherDiagnostic && (
+              <div role="status">
+                <p>{text("sqlcipherEngineVersion")}: {sqlcipherDiagnostic.engine_version}</p>
+                <ul>
+                  <li>{text("sqlcipherEncrypted")}: {sqlcipherDiagnostic.database_encrypted ? text("yes") : text("no")}</li>
+                  <li>{text("sqlcipherTempStorage")}: {sqlcipherDiagnostic.temp_storage_in_memory ? text("yes") : text("no")}</li>
+                  <li>{text("sqlcipherCorrectKey")}: {sqlcipherDiagnostic.correct_key_accepted ? text("yes") : text("no")}</li>
+                  <li>{text("sqlcipherWrongKey")}: {sqlcipherDiagnostic.wrong_key_rejected ? text("yes") : text("no")}</li>
+                  <li>{text("sqlcipherTamper")}: {sqlcipherDiagnostic.tampering_rejected ? text("yes") : text("no")}</li>
+                  <li>{text("sqlcipherCleanup")}: {sqlcipherDiagnostic.temporary_files_removed ? text("yes") : text("no")}</li>
+                </ul>
+              </div>
+            )}
+          </section>
           <section className="card">
             <button type="button" className="secondary" onClick={exportFhir}>{text("exportFhir")}</button>
             <form className="inline-form" onSubmit={previewFhirImport}>
@@ -1193,17 +1327,19 @@ export default function App() {
             <ol className="timeline">
               {timeline.map((entry) => {
                 const attachment = getDocumentAttachment(entry.resource);
+                const rawAttachment = ((entry.resource.content as Array<{ attachment?: { title?: string; url?: string } }> | undefined)?.[0]?.attachment);
+                const localBlob = rawAttachment?.url?.startsWith("urn:lifeledger:blob:");
                 return (
                   <li key={entry.resource.id}>
                     <time>{new Date(entry.occurred_at).toLocaleString(locale)}</time>
                     <strong>{entry.resource_type}</strong>
-                    {attachment
+                    {attachment || localBlob
                       ? <button
                         type="button"
                         className="timeline-document"
-                        onClick={() => setSelectedDocument(attachment)}
+                        onClick={() => { void showDocument(entry.resource); }}
                       >
-                        {attachment.title}
+                        {attachment?.title ?? rawAttachment?.title ?? text("document")}
                       </button>
                       : <span>{entry.resource_type === "Patient"
                         ? String((entry.resource.name as Array<{ text?: string }> | undefined)?.[0]?.text ?? "")
@@ -1240,8 +1376,9 @@ export default function App() {
                 <label>{text("backupPassword")}<PasswordInput value={backupPassword} onChange={setBackupPassword} errorMessage={text("passwordLengthError")} /></label>
                 <button disabled={savingBackup || replacementBusy}>{text("backup")}</button>
               </form>
-              {!replacementBackup && <form onSubmit={(event) => restoreBackup(event, (event.currentTarget.elements.namedItem("backup") as HTMLInputElement).files?.[0])}>
-                <label>{text("backupFile")}<input required name="backup" type="file" accept=".llbackup,text/plain" /></label>
+              {!replacementBackup && <form onSubmit={(event) => restoreBackup(event, (event.currentTarget.elements.namedItem("backup") as HTMLInputElement | null)?.files?.[0])}>
+                {isTauri() ? <div><button type="button" onClick={chooseBackupFile}>{text("chooseBackupFile")}</button><p>{backupFilePath}</p></div>
+                  : <label>{text("backupFile")}<input required name="backup" type="file" accept=".llbackup,text/plain" /></label>}
                 <label>{text("backupPassword")}<PasswordInput value={restorePassword} onChange={setRestorePassword} errorMessage={text("passwordLengthError")} /></label>
                 <button disabled={replacementBusy || savingBackup}>{text("restore")}</button>
               </form>}

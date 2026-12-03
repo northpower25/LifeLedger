@@ -1,4 +1,5 @@
 import base64
+from contextlib import closing, contextmanager
 import ipaddress
 import json
 import os
@@ -7,6 +8,7 @@ import ssl
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -24,15 +26,78 @@ from cryptography.x509.oid import NameOID
 from fastapi.testclient import TestClient
 from fastapi import HTTPException
 
-from lifeledger.app import BACKUP_AAD, BackupRestore, create_app, decrypt_backup, parse_ipc_bootstrap
+from lifeledger.app import (
+    BackupRestore,
+    create_app,
+    decrypt_backup,
+    parse_ipc_bootstrap,
+    recover_interrupted_backup_replacement,
+)
 from lifeledger.app import _merge_import_fields
-from lifeledger.crypto import b64decode, b64encode, derive_key
-from lifeledger.database import transaction
+from lifeledger.crypto import b64decode, b64encode, derive_backup_object_key
+from lifeledger.database import (
+    bootstrap_path,
+    connect as connect_encrypted,
+    initialize as initialize_encrypted,
+    transaction,
+    unlock_database_key,
+)
+from lifeledger.database_lock import DatabaseStateLock
 import lifeledger.app as app_module
 
 
 PASSWORD = "synthetic-owner-password-1"
 BACKUP_PASSWORD = "synthetic-backup-password-1"
+
+
+def database_key(database, password=PASSWORD):
+    _, key = unlock_database_key(database, password)
+    return key
+
+
+def open_encrypted_database(database, password=PASSWORD):
+    @contextmanager
+    def opened():
+        db = connect_encrypted(database, database_key(database, password))
+        try:
+            yield db
+        finally:
+            db.close()
+    return opened()
+
+
+def test_sqlcipher_diagnostic_requires_an_authenticated_session(tmp_path):
+    client = TestClient(create_app(tmp_path / "lifeledger.sqlite3", dev_api=True))
+    response = client.post("/api/v1/system/sqlcipher-test")
+    assert response.status_code == 401
+
+
+def test_sqlcipher_diagnostic_is_separate_from_the_product_database(
+    tmp_path, monkeypatch
+):
+    database = tmp_path / "lifeledger.sqlite3"
+    app = create_app(database, dev_api=True)
+    token = app.state.sessions.issue("synthetic-owner", b"synthetic-key")
+    result = {
+        "engine_version": "4.17.0 community",
+        "database_encrypted": True,
+        "temp_storage_in_memory": True,
+        "correct_key_accepted": True,
+        "wrong_key_rejected": True,
+        "tampering_rejected": True,
+        "temporary_files_removed": True,
+    }
+    monkeypatch.setattr(app_module, "run_sqlcipher_test", lambda: result)
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/v1/system/sqlcipher-test",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert response.status_code == 200
+    assert response.json() == result
+    assert not database.exists()
 
 
 def patient_request(name="Synthetic patient"):
@@ -133,7 +198,7 @@ def test_patient_dto_validation_crud_and_soft_delete(tmp_path):
     assert client.delete(f"/api/v1/patients/{patient_id}").status_code == 204
     assert client.delete(f"/api/v1/patients/{patient_id}").status_code == 204
     assert client.get(f"/api/v1/patients/{patient_id}").json()["active"] is False
-    with sqlite3.connect(database) as db:
+    with open_encrypted_database(database) as db:
         assert db.execute(
             "SELECT COUNT(*) FROM event_outbox WHERE event_type = 'fhir.deleted.v1'"
         ).fetchone()[0] == 1
@@ -190,6 +255,22 @@ def test_backup_passphrase_requires_fourteen_characters(tmp_path):
     assert client.post("/api/v1/backup", json={"passphrase": "a" * 13}).status_code == 400
     backup = client.post("/api/v1/backup", json={"passphrase": "a" * 14})
     assert backup.status_code == 200, backup.text
+
+
+def test_backup_rejects_oversized_snapshot_before_reading_it(tmp_path, monkeypatch):
+    client, _, _, _ = create_client(tmp_path)
+    monkeypatch.setattr(app_module, "MAX_BACKUP_DATABASE_BYTES", 1)
+    original_read_bytes = Path.read_bytes
+
+    def reject_snapshot_read(path):
+        if path.name.startswith("lifeledger-backup-"):
+            pytest.fail("Oversized encrypted snapshot was read into memory")
+        return original_read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", reject_snapshot_read)
+    response = client.post("/api/v1/backup", json={"passphrase": BACKUP_PASSWORD})
+    assert response.status_code == 413
+    assert not list(tmp_path.glob("lifeledger-backup-*"))
 
 
 def test_coverage_crud_export_and_soft_delete(tmp_path):
@@ -788,7 +869,7 @@ def test_schema_v1_requires_explicit_discard_and_v2_is_initialized_fresh(tmp_pat
     from lifeledger.database import connect
 
     with pytest.raises(RuntimeError, match="explicitly discard"):
-        connect(database)
+        connect_encrypted(database, b"x" * 32)
     with sqlite3.connect(database) as db:
         assert db.execute(
             "SELECT value FROM metadata WHERE key = 'schema_version'"
@@ -797,7 +878,8 @@ def test_schema_v1_requires_explicit_discard_and_v2_is_initialized_fresh(tmp_pat
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'coverages'"
         ).fetchone() is None
 
-    fresh = connect(tmp_path / "fresh.sqlite3")
+    fresh_path = tmp_path / "fresh.sqlite3"
+    fresh = initialize_encrypted(fresh_path, b"x" * 32)
     try:
         assert fresh.execute(
             "SELECT value FROM metadata WHERE key = 'schema_version'"
@@ -807,6 +889,215 @@ def test_schema_v1_requires_explicit_discard_and_v2_is_initialized_fresh(tmp_pat
         ).fetchone() is not None
     finally:
         fresh.close()
+
+
+def test_legacy_database_requires_explicit_reset_before_setup_or_recovery(tmp_path):
+    database = tmp_path / "lifeledger.sqlite3"
+    with closing(sqlite3.connect(database)) as db:
+        with db:
+            db.execute("CREATE TABLE synthetic_legacy_marker(value TEXT)")
+            db.execute("INSERT INTO synthetic_legacy_marker VALUES ('keep-until-confirmed')")
+    client = TestClient(create_app(database, dev_api=True))
+
+    status_response = client.get("/api/v1/owner/status")
+    assert status_response.json() == {
+        "owner_exists": False,
+        "owner_confirmed": False,
+        "reset_required": True,
+    }
+    assert client.post("/api/v1/owner/setup", json={
+        "display_name": "Synthetic Owner",
+        "password": PASSWORD,
+    }).status_code == 409
+    assert client.post("/api/v1/system/reset-synthetic-database", json={
+        "confirmation": "wrong",
+    }).status_code == 400
+    assert database.exists()
+
+    reset = client.post("/api/v1/system/reset-synthetic-database", json={
+        "confirmation": "DISCARD_SYNTHETIC_DATA",
+    })
+    assert reset.status_code == 204
+    assert not database.exists()
+    assert client.get("/api/v1/owner/status").json()["reset_required"] is False
+    assert client.post("/api/v1/owner/setup", json={
+        "display_name": "Synthetic Owner",
+        "password": PASSWORD,
+    }).status_code == 201
+
+
+def test_interrupted_replacement_restores_the_previous_database_pair(tmp_path):
+    database = tmp_path / "lifeledger.sqlite3"
+    bootstrap = bootstrap_path(database)
+    previous_database = Path(f"{database}.replace-old")
+    previous_bootstrap = bootstrap_path(previous_database)
+    staged_database = Path(f"{database}.replace")
+    staged_bootstrap = bootstrap_path(staged_database)
+    marker = Path(f"{database}.replace-in-progress")
+
+    database.write_bytes(b"new-encrypted-database")
+    bootstrap.write_bytes(b"new-bootstrap")
+    previous_database.write_bytes(b"old-encrypted-database")
+    previous_bootstrap.write_bytes(b"old-bootstrap")
+    staged_database.write_bytes(b"staged-database")
+    staged_bootstrap.write_bytes(b"staged-bootstrap")
+    marker.write_text("replace", encoding="ascii")
+
+    recover_interrupted_backup_replacement(database)
+
+    assert database.read_bytes() == b"old-encrypted-database"
+    assert bootstrap.read_bytes() == b"old-bootstrap"
+    assert not marker.exists()
+    assert not previous_database.exists()
+    assert not previous_bootstrap.exists()
+    assert not staged_database.exists()
+    assert not staged_bootstrap.exists()
+
+
+def test_second_process_waits_for_replacement_before_startup_recovery(tmp_path):
+    database = tmp_path / "lifeledger.sqlite3"
+    bootstrap = bootstrap_path(database)
+    staged_database = Path(f"{database}.replace")
+    staged_bootstrap = bootstrap_path(staged_database)
+    previous_database = Path(f"{database}.replace-old")
+    previous_bootstrap = bootstrap_path(previous_database)
+    marker = Path(f"{database}.replace-in-progress")
+    ready = tmp_path / "child-ready"
+    database.write_bytes(b"old-database")
+    bootstrap.write_bytes(b"old-bootstrap")
+    staged_database.write_bytes(b"new-database")
+    staged_bootstrap.write_bytes(b"new-bootstrap")
+    script = (
+        "import sys; from pathlib import Path; "
+        "from fastapi.testclient import TestClient; "
+        "from lifeledger.app import create_app; "
+        "Path(sys.argv[2]).write_text('ready'); "
+        "TestClient(create_app(Path(sys.argv[1]), dev_api=True)).get('/api/v1/owner/status')"
+    )
+    child_env = os.environ.copy()
+    child_env["LIFELEDGER_DATABASE"] = str(tmp_path / "child-default.sqlite3")
+    process = None
+    try:
+        with DatabaseStateLock(database):
+            marker.write_text("replace", encoding="ascii")
+            process = subprocess.Popen(
+                [sys.executable, "-c", script, str(database), str(ready)],
+                env=child_env,
+            )
+            deadline = time.monotonic() + 15
+            while not ready.exists() and time.monotonic() < deadline:
+                assert process.poll() is None
+                time.sleep(0.05)
+            assert ready.exists()
+            time.sleep(0.3)
+            assert process.poll() is None
+            assert marker.exists()
+            assert staged_database.exists()
+            assert staged_bootstrap.exists()
+
+            os.replace(database, previous_database)
+            os.replace(bootstrap, previous_bootstrap)
+            os.replace(staged_database, database)
+            os.replace(staged_bootstrap, bootstrap)
+            marker.unlink()
+            previous_database.unlink()
+            previous_bootstrap.unlink()
+        assert process.wait(timeout=15) == 0
+        assert database.read_bytes() == b"new-database"
+        assert bootstrap.read_bytes() == b"new-bootstrap"
+    finally:
+        if process is not None and process.poll() is None:
+            process.terminate()
+            process.wait(timeout=5)
+
+
+@pytest.mark.parametrize("crash_after", [1, 2, 3, 4])
+def test_interrupted_replacement_preserves_previous_database(tmp_path, crash_after):
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    source, _, _, _ = create_client(source_dir)
+    source_patient = source.post("/api/v1/patients", json=patient_request()).json()
+    assert source.post(f"/api/v1/patients/{source_patient['id']}/documents", json={
+        "patient_id": source_patient["id"], "title": "Source document",
+        "content_type": "text/plain", "content_base64": b64encode(b"source blob"), "synthetic": True,
+    }).status_code == 201
+    backup_path = tmp_path / "backup.llbackup"
+    assert source.post(
+        "/api/v1/backup/file", json={"passphrase": BACKUP_PASSWORD, "path": str(backup_path)}
+    ).status_code == 204
+    current, database, secret, _ = create_client(tmp_path)
+    patient = current.post(
+        "/api/v1/patients", json=patient_request("Previous synthetic generation")
+    ).json()
+    document = current.post(f"/api/v1/patients/{patient['id']}/documents", json={
+        "patient_id": patient["id"], "title": "Previous document",
+        "content_type": "text/plain", "content_base64": b64encode(b"previous blob"), "synthetic": True,
+    }).json()
+    original_owner, _ = unlock_database_key(database, PASSWORD)
+    script = r"""
+import os
+import sys
+import time
+from pathlib import Path
+import pyotp
+from fastapi.testclient import TestClient
+from lifeledger.app import create_app
+from lifeledger.database import bootstrap_path, unlock_database_key
+
+database = Path(sys.argv[1])
+backup = sys.argv[2]
+password, passphrase, secret = sys.argv[3:6]
+code = pyotp.TOTP(secret).at((int(time.time() // 30) + 1) * 30)
+crash_after = int(sys.argv[6])
+app = create_app(database, dev_api=True)
+client = TestClient(app)
+client.get("/api/v1/owner/status")
+owner, key = unlock_database_key(database, password)
+token = app.state.sessions.issue(owner, key)
+original_replace = os.replace
+destinations = {
+    database,
+    bootstrap_path(database),
+    Path(f"{database}.replace-old"),
+    bootstrap_path(Path(f"{database}.replace-old")),
+}
+count = 0
+
+def crash_replace(source, destination):
+    global count
+    result = original_replace(source, destination)
+    if Path(destination) in destinations:
+        count += 1
+        if count == crash_after:
+            os._exit(77)
+    return result
+
+os.replace = crash_replace
+response = client.post(
+    "/api/v1/backup/file/replace",
+    headers={"Authorization": f"Bearer {token}"},
+    json={"passphrase": passphrase, "path": backup, "password": password, "code": code},
+)
+raise SystemExit(f"Replacement did not stop at publication point: {response.status_code}")
+"""
+    environment = os.environ.copy()
+    environment["LIFELEDGER_DATABASE"] = str(database)
+    result = subprocess.run(
+        [
+            sys.executable, "-c", script, str(database), str(backup_path),
+            PASSWORD, BACKUP_PASSWORD, secret, str(crash_after),
+        ],
+        env=environment,
+        timeout=45,
+        check=False,
+    )
+    assert result.returncode == 77
+    assert [item["id"] for item in current.get("/api/v1/patients").json()] == [patient["id"]]
+    restored_document = current.get(f"/api/v1/documents/{document['id']}")
+    assert b64decode(restored_document.json()["content"][0]["attachment"]["data"]) == b"previous blob"
+    restarted = TestClient(create_app(database, dev_api=True))
+    assert restarted.get("/api/v1/owner/status").json()["reset_required"] is False
+    assert unlock_database_key(database, PASSWORD)[0] == original_owner
 
 
 def test_sprint02_methods_are_allowed_by_desktop_cors_preflight(tmp_path):
@@ -836,7 +1127,7 @@ def test_backup_history_is_authorized_encrypted_and_part_of_the_snapshot(tmp_pat
     assert saved.status_code == 200
     assert saved.json()["path"] == path
     assert client.get("/api/v1/backup/history").json() == [saved.json()]
-    with sqlite3.connect(database) as db:
+    with open_encrypted_database(database) as db:
         payload = db.execute("SELECT payload FROM audit WHERE event_type = 'BACKUP_SAVED'").fetchone()[0]
         assert path.encode() not in payload
     assert path.encode() not in database.read_bytes()
@@ -910,12 +1201,12 @@ def test_offline_health_record_journey_and_encrypted_backup_restore(tmp_path):
         "MedicationStatement",
     }
 
+    backup_path = tmp_path / "snapshot.llbackup"
     backup_response = client.post(
-        "/api/v1/backup", json={"passphrase": BACKUP_PASSWORD}
+        "/api/v1/backup/file", json={"passphrase": BACKUP_PASSWORD, "path": str(backup_path)}
     )
-    assert backup_response.status_code == 200
-    backup = backup_response.json()["backup_base64"]
-    assert b"Synthetic Patient Marker" not in base64.b64decode(backup)
+    assert backup_response.status_code == 204, backup_response.text
+    assert b"Synthetic Patient Marker" not in backup_path.read_bytes()
 
     later_patient = client.post(
         "/api/v1/patients",
@@ -923,15 +1214,15 @@ def test_offline_health_record_journey_and_encrypted_backup_restore(tmp_path):
     )
     assert later_patient.status_code == 201
     wrong_passphrase = client.post(
-        "/api/v1/backup/restore",
-        json={"passphrase": "wrong-backup-passphrase", "backup_base64": backup},
+        "/api/v1/backup/file/restore",
+        json={"passphrase": "wrong-backup-passphrase", "path": str(backup_path)},
     )
     assert wrong_passphrase.status_code == 400
     assert len(client.get("/api/v1/patients").json()) == 2
 
     restore = client.post(
-        "/api/v1/backup/restore",
-        json={"passphrase": BACKUP_PASSWORD, "backup_base64": backup},
+        "/api/v1/backup/file/restore",
+        json={"passphrase": BACKUP_PASSWORD, "path": str(backup_path)},
     )
     assert restore.status_code == 204, restore.text
     assert client.get("/api/v1/patients").status_code == 401
@@ -950,16 +1241,84 @@ def test_offline_health_record_journey_and_encrypted_backup_restore(tmp_path):
     assert client.get(
         f"/api/v1/patients/{patient_id}/documents"
     ).json()[0]["id"] == document["id"]
+    assert b64decode(client.get(f"/api/v1/documents/{document['id']}").json()["content"][0]["attachment"]["data"]) == pdf
     assert client.get(
         f"/api/v1/patients/{patient_id}/medication-statements"
     ).json()[0]["id"] == medication["id"]
     assert database.exists()
     assert b"Synthetic Patient Marker" not in database.read_bytes()
-    with sqlite3.connect(database) as connection:
+    with open_encrypted_database(database) as connection:
         assert connection.execute("SELECT COUNT(*) FROM event_outbox").fetchone()[0] == 6
         assert connection.execute("SELECT COUNT(*) FROM audit").fetchone()[0] >= 5
     assert client.post("/api/v1/owner/lock").status_code == 204
     assert client.get("/api/v1/patients").status_code == 401
+
+
+def test_file_backup_recover_and_replace_with_separate_blobs(tmp_path):
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    source, source_db, source_secret, _ = create_client(source_dir)
+    patient = source.post("/api/v1/patients", json=patient_request()).json()
+    content = b"synthetic recovery attachment"
+    document = source.post(f"/api/v1/patients/{patient['id']}/documents", json={
+        "patient_id": patient["id"], "title": "Synthetic document",
+        "content_type": "text/plain", "content_base64": b64encode(content), "synthetic": True,
+    }).json()
+    blob_dir = Path(f"{source_db}.blobs")
+    blobs = list(blob_dir.glob("*.blob"))
+    assert len(blobs) == 1 and content not in blobs[0].read_bytes()
+    with open_encrypted_database(source_db) as db:
+        row = db.execute("SELECT payload FROM document_references").fetchone()
+        stored = app_module._open_resource(database_key(source_db), "document_references", document["id"], row["payload"])
+        attachment = stored["content"][0]["attachment"]
+        assert "data" not in attachment and attachment["url"].startswith("urn:lifeledger:blob:")
+    backup = tmp_path / "backup.llbackup"
+    assert source.post("/api/v1/backup/file", json={"passphrase": BACKUP_PASSWORD, "path": str(backup)}).status_code == 204
+    recovered = TestClient(create_app(tmp_path / "recovered.sqlite3", dev_api=True))
+    assert recovered.post("/api/v1/backup/file/recover", json={"passphrase": BACKUP_PASSWORD, "path": str(backup)}).status_code == 204
+    login = recovered.post("/api/v1/owner/unlock", json={
+        "password": PASSWORD,
+        "code": pyotp.TOTP(source_secret).at((int(time.time() // 30) + 1) * 30),
+    })
+    assert login.status_code == 200
+    recovered.headers["Authorization"] = f"Bearer {login.json()['access_token']}"
+    assert b64decode(recovered.get(f"/api/v1/documents/{document['id']}").json()["content"][0]["attachment"]["data"]) == content
+    target_dir = tmp_path / "target"
+    target_dir.mkdir()
+    target, _, target_secret, _ = create_client(target_dir)
+    target.post("/api/v1/patients", json=patient_request("Replaced owner"))
+    assert target.post("/api/v1/backup/file/validate", json={"passphrase": BACKUP_PASSWORD, "path": str(backup)}).status_code == 204
+    replaced = target.post("/api/v1/backup/file/replace", json={
+        "passphrase": BACKUP_PASSWORD, "path": str(backup), "password": PASSWORD,
+        "code": pyotp.TOTP(target_secret).at((int(time.time() // 30) + 1) * 30),
+    })
+    assert replaced.status_code == 204, replaced.text
+    assert target.get("/api/v1/patients").status_code == 401
+    login = target.post("/api/v1/owner/unlock", json={
+        "password": PASSWORD,
+        "code": pyotp.TOTP(source_secret).at((int(time.time() // 30) + 1) * 30),
+    })
+    assert login.status_code == 200
+    target.headers["Authorization"] = f"Bearer {login.json()['access_token']}"
+    assert b64decode(target.get(f"/api/v1/documents/{document['id']}").json()["content"][0]["attachment"]["data"]) == content
+
+
+def test_blob_damage_fails_backup_and_open_without_changing_database(tmp_path):
+    client, database, _, _ = create_client(tmp_path)
+    patient = client.post("/api/v1/patients", json=patient_request()).json()
+    document = client.post(f"/api/v1/patients/{patient['id']}/documents", json={
+        "patient_id": patient["id"], "title": "Synthetic",
+        "content_type": "text/plain", "content_base64": b64encode(b"synthetic"), "synthetic": True,
+    }).json()
+    blob = next(Path(f"{database}.blobs").glob("*.blob"))
+    data = bytearray(blob.read_bytes())
+    data[-1] ^= 1
+    blob.write_bytes(data)
+    assert client.get(f"/api/v1/documents/{document['id']}").status_code == 409
+    backup = tmp_path / "must-not-exist.llbackup"
+    assert client.post("/api/v1/backup/file", json={"passphrase": BACKUP_PASSWORD, "path": str(backup)}).status_code == 400
+    assert not backup.exists()
+    assert client.get("/api/v1/patients").status_code == 200
 
 
 def test_recover_backup_into_empty_database_without_owner(tmp_path):
@@ -985,7 +1344,7 @@ def test_recover_backup_into_empty_database_without_owner(tmp_path):
     )
     assert success.status_code == 204
     assert recovered.get("/api/v1/owner/status").json() == {
-        "owner_exists": True, "owner_confirmed": True,
+        "owner_exists": True, "owner_confirmed": True, "reset_required": False,
     }
     assert recovered.get("/api/v1/patients").status_code == 401
     unlock = recovered.post("/api/v1/owner/unlock", json={
@@ -1063,7 +1422,7 @@ def test_failed_replacement_rolls_back_current_database(tmp_path, monkeypatch):
     ).json()
 
     def fail_copy(source_db, target_db):
-        raise sqlite3.OperationalError("synthetic write failure")
+        raise app_module.sqlite.OperationalError("synthetic write failure")
 
     monkeypatch.setattr(app_module, "copy_backup_tables", fail_copy)
     response = current.post("/api/v1/backup/replace", json={
@@ -1072,7 +1431,7 @@ def test_failed_replacement_rolls_back_current_database(tmp_path, monkeypatch):
         "password": PASSWORD,
         "code": pyotp.TOTP(secret).at((int(time.time() // 30) + 1) * 30),
     })
-    assert response.status_code == 400
+    assert response.status_code == 500
     assert current.get("/api/v1/patients").json()[0]["id"] == patient["id"]
 
 
@@ -1088,7 +1447,8 @@ def test_same_owner_replacement_rejects_reuse_of_confirmation_totp(tmp_path):
         "password": PASSWORD, "code": code,
     }).status_code == 204
     assert client.post("/api/v1/owner/unlock", json={"password": PASSWORD, "code": code}).status_code == 401
-    with transaction(tmp_path / "lifeledger.sqlite3") as db:
+    database = tmp_path / "lifeledger.sqlite3"
+    with transaction(database, database_key(database)) as db:
         with pytest.raises(HTTPException) as error:
             app_module._authorize(db, already_resolved, "Patient", "read")
         assert error.value.status_code == 401
@@ -1126,21 +1486,80 @@ def test_concurrent_replacements_cannot_both_use_the_same_session(tmp_path):
         ))
     assert sorted(responses) == [204, 401]
 
+
+def test_resume_setup_cannot_overwrite_replaced_owner_bootstrap(tmp_path, monkeypatch):
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    source, _, source_secret, _ = create_client(source_dir)
+    backup = source.post(
+        "/api/v1/backup", json={"passphrase": BACKUP_PASSWORD}
+    ).json()["backup_base64"]
+    current, database, current_secret, _ = create_client(tmp_path)
+    original_write = app_module.write_bootstrap
+    before_write = threading.Event()
+    continue_write = threading.Event()
+
+    def blocked_write(path, **kwargs):
+        if Path(path) == database and kwargs["owner_confirmed"]:
+            before_write.set()
+            if not continue_write.wait(15):
+                raise TimeoutError("The test did not release bootstrap publication")
+        return original_write(path, **kwargs)
+
+    monkeypatch.setattr(app_module, "write_bootstrap", blocked_write)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            resume = executor.submit(
+                current.post, "/api/v1/owner/setup/resume", json={"password": PASSWORD}
+            )
+            assert before_write.wait(15)
+            replace = executor.submit(current.post, "/api/v1/backup/replace", json={
+                "passphrase": BACKUP_PASSWORD,
+                "backup_base64": backup,
+                "password": PASSWORD,
+                "code": pyotp.TOTP(current_secret).at((int(time.time() // 30) + 1) * 30),
+            })
+            try:
+                time.sleep(0.3)
+                assert not replace.done()
+            finally:
+                continue_write.set()
+            assert resume.result().status_code == 200
+            assert replace.result().status_code == 204
+        unlock = current.post("/api/v1/owner/unlock", json={
+            "password": PASSWORD,
+            "code": pyotp.TOTP(source_secret).at((int(time.time() // 30) + 1) * 30),
+        })
+        assert unlock.status_code == 200, unlock.text
+    finally:
+        continue_write.set()
+
+
 def test_recovery_rejects_authenticated_invalid_schema_without_partial_data(tmp_path):
     source_dir = tmp_path / "source"
     source_dir.mkdir()
     source, _, _, _ = create_client(source_dir)
     backup = source.post("/api/v1/backup", json={"passphrase": BACKUP_PASSWORD}).json()["backup_base64"]
-    raw = decrypt_backup(BackupRestore(passphrase=BACKUP_PASSWORD, backup_base64=backup))
-    with sqlite3.connect(":memory:") as db:
-        db.deserialize(raw)
+    raw, data_key = decrypt_backup(
+        BackupRestore(passphrase=BACKUP_PASSWORD, backup_base64=backup)
+    )
+    corrupted_database = tmp_path / "mutated.sqlite3"
+    corrupted_database.write_bytes(raw)
+    db = connect_encrypted(corrupted_database, data_key)
+    try:
         db.execute("ALTER TABLE patients ADD COLUMN unexpected TEXT")
-        raw = db.serialize()
+        db.commit()
+        raw = corrupted_database.read_bytes()
+    finally:
+        db.close()
     envelope = json.loads(b64decode(backup))
-    key = derive_key(BACKUP_PASSWORD, b64decode(envelope["kdf"]["salt"]))
-    envelope["ciphertext"] = b64encode(AESGCM(key).encrypt(
-        b64decode(envelope["cipher"]["nonce"]), raw, BACKUP_AAD,
-    ))
+    envelope["ciphertext"] = b64encode(
+        AESGCM(derive_backup_object_key(data_key)).encrypt(
+            b64decode(envelope["cipher"]["nonce"]),
+            raw,
+            app_module._backup_payload_aad(envelope["backup_id"], 1),
+        )
+    )
     invalid = b64encode(json.dumps(envelope).encode())
     target = tmp_path / "empty.sqlite3"
     client = TestClient(create_app(target, dev_api=True))
@@ -1149,8 +1568,7 @@ def test_recovery_rejects_authenticated_invalid_schema_without_partial_data(tmp_
     })
     assert response.status_code == 400
     assert client.get("/api/v1/owner/status").json()["owner_exists"] is False
-    with sqlite3.connect(target) as db:
-        assert db.execute("SELECT COUNT(*) FROM patients").fetchone()[0] == 0
+    assert not target.exists()
 
 
 def test_resumed_totp_setup_returns_matching_authenticator_uri(tmp_path):
@@ -1181,7 +1599,7 @@ def test_recovery_and_setup_cannot_both_create_an_owner(tmp_path):
         })
         outcomes = (recovery.result().status_code, setup.result().status_code)
     assert outcomes in ((204, 409), (409, 201))
-    with sqlite3.connect(tmp_path / "race.sqlite3") as db:
+    with open_encrypted_database(tmp_path / "race.sqlite3") as db:
         assert db.execute("SELECT COUNT(*) FROM identity_owner").fetchone()[0] == 1
 
 def test_wrong_mfa_consent_revocation_and_document_validation_fail_closed(tmp_path):
@@ -1306,6 +1724,15 @@ def test_sidecar_uses_pinned_tls_before_accepting_http(tmp_path, packaged):
     environment = os.environ.copy()
     environment["PYTHONPATH"] = str(repository / "backend")
     environment["LIFELEDGER_DATABASE"] = str(tmp_path / "sidecar.sqlite3")
+    if packaged:
+        runtime = environment.pop("LIFELEDGER_SQLCIPHER_CRYPTO_DLL", None)
+        environment.pop("LIFELEDGER_SQLCIPHER_CLI", None)
+        if runtime:
+            runtime_directory = os.path.normcase(os.path.abspath(os.path.dirname(runtime)))
+            environment["PATH"] = os.pathsep.join(
+                item for item in environment.get("PATH", "").split(os.pathsep)
+                if os.path.normcase(os.path.abspath(item)) != runtime_directory
+            )
     command = [executable] if packaged else [sys.executable, "-m", "lifeledger.app"]
     process = subprocess.Popen(
         [*command, "--port", str(port), "--ipc-stdin"],
@@ -1344,6 +1771,66 @@ def test_sidecar_uses_pinned_tls_before_accepting_http(tmp_path, packaged):
         with urlopen(request, context=trusted_context, timeout=2) as response:
             assert response.status == 200
             assert json.loads(response.read())["pid"] == process.pid
+
+        def call_api(path, payload=None, token=None):
+            headers = {"X-LifeLedger-IPC": secret_hex}
+            if token:
+                headers["Authorization"] = f"Bearer {token}"
+            data = None
+            if payload is not None:
+                headers["Content-Type"] = "application/json"
+                data = json.dumps(payload).encode()
+            request = Request(
+                f"https://127.0.0.1:{port}/api/v1{path}",
+                data=data,
+                headers=headers,
+            )
+            with urlopen(request, context=trusted_context, timeout=30) as response:
+                content = response.read()
+                return json.loads(content) if content else None
+
+        setup = call_api("/owner/setup", {
+            "display_name": "Synthetic Owner",
+            "password": PASSWORD,
+        })
+        totp = pyotp.TOTP(setup["totp_secret"])
+        session = call_api("/owner/setup/confirm", {
+            "password": PASSWORD,
+            "code": totp.now(),
+        })
+        token = session["access_token"]
+        patient = call_api("/patients", patient_request("Synthetic Cipher Marker"), token)
+        document_content = b"%PDF-1.7\nSynthetic encrypted document marker\n"
+        document = call_api(f"/patients/{patient['id']}/documents", {
+            "patient_id": patient["id"],
+            "title": "Synthetic Cipher Document",
+            "content_type": "application/pdf",
+            "content_base64": b64encode(document_content),
+            "synthetic": True,
+        }, token)
+        backup_path = tmp_path / "sidecar.llbackup"
+        call_api("/backup/file", {"passphrase": BACKUP_PASSWORD, "path": str(backup_path)}, token)
+        call_api("/patients", patient_request("After backup"), token)
+        call_api("/backup/file/restore", {
+            "passphrase": BACKUP_PASSWORD,
+            "path": str(backup_path),
+        }, token)
+        unlocked = call_api("/owner/unlock", {
+            "password": PASSWORD,
+            "code": totp.at((int(time.time() // 30) + 1) * 30),
+        })
+        token = unlocked["access_token"]
+        patients = call_api("/patients", token=token)
+        assert [item["id"] for item in patients] == [patient["id"]]
+        documents = call_api(f"/patients/{patient['id']}/documents", token=token)
+        assert documents[0]["id"] == document["id"]
+        restored_document = call_api(f"/documents/{document['id']}", token=token)
+        assert b64decode(restored_document["content"][0]["attachment"]["data"]) == document_content
+        database_bytes = Path(environment["LIFELEDGER_DATABASE"]).read_bytes()
+        assert not database_bytes.startswith(b"SQLite format 3\x00")
+        assert b"Synthetic Cipher Marker" not in database_bytes
+        assert document_content not in database_bytes
+        assert document_content not in backup_path.read_bytes()
     finally:
         process.terminate()
         process.wait(timeout=5)

@@ -17,8 +17,14 @@ if (!(Test-Path $desktop) -or !(Test-Path $sidecar)) {
 }
 
 $env:LIFELEDGER_DATABASE = Join-Path $env:RUNNER_TEMP "lifeledger-smoke-$([guid]::NewGuid()).sqlite3"
+if ($env:LIFELEDGER_SQLCIPHER_CRYPTO_DLL) {
+    $buildRuntimeDirectory = Split-Path -Parent $env:LIFELEDGER_SQLCIPHER_CRYPTO_DLL
+    $env:PATH = (($env:PATH -split ';' | Where-Object { $_ -ne $buildRuntimeDirectory }) -join ';')
+}
 Remove-Item Env:LIFELEDGER_API_BIN -ErrorAction SilentlyContinue
 Remove-Item Env:LIFELEDGER_DEV_MODE -ErrorAction SilentlyContinue
+Remove-Item Env:LIFELEDGER_SQLCIPHER_CLI -ErrorAction SilentlyContinue
+Remove-Item Env:LIFELEDGER_SQLCIPHER_CRYPTO_DLL -ErrorAction SilentlyContinue
 $errorLog = Join-Path $env:RUNNER_TEMP "lifeledger-smoke-stderr.log"
 $app = Start-Process $desktop -RedirectStandardError $errorLog -PassThru
 $apiProcessId = $null
@@ -30,13 +36,21 @@ try {
         $api = @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($app.Id)" |
             Where-Object { $_.Name -eq "lifeledger-api.exe" })
         if ($api.Count -eq 1) { $apiProcessId = $api[0].ProcessId }
-        if ($apiProcessId -and (Test-Path $env:LIFELEDGER_DATABASE) -and $app.MainWindowHandle -ne 0) {
+        if ($apiProcessId -and $app.MainWindowHandle -ne 0) {
             break
         }
         Start-Sleep -Milliseconds 500
     }
-    if (!$apiProcessId -or !(Test-Path $env:LIFELEDGER_DATABASE) -or $app.MainWindowHandle -eq 0) {
-        throw "Installed app did not complete startup and owner-status request."
+    if (!$apiProcessId -or $app.MainWindowHandle -eq 0) {
+        throw "Installed app or API sidecar did not start."
+    }
+    Start-Sleep -Seconds 3
+    $app.Refresh()
+    if ($app.HasExited -or !(Get-Process -Id $apiProcessId -ErrorAction SilentlyContinue)) {
+        throw "Installed app or API sidecar exited during startup."
+    }
+    if (Test-Path $env:LIFELEDGER_DATABASE) {
+        throw "The empty database must not be created before Owner setup."
     }
     if (!$app.CloseMainWindow()) { throw "Could not close the desktop window." }
     if (!$app.WaitForExit(15000)) { throw "Desktop did not exit after closing its window." }

@@ -349,6 +349,7 @@ Required For
 ```text
 Health-data objects
 Backup objects
+Synchronization objects
 Files and documents
 Exports
 ```
@@ -365,6 +366,9 @@ temporary files.
 Health-data objects and backup objects MUST use AES-256-GCM with authenticated
 integrity. This requirement applies to their encrypted object envelopes, not
 to the underlying SQLite page cipher.
+The owner explicitly confirmed on 2026-12-03 that AES-256-GCM remains
+mandatory for document, backup and synchronization objects. Local SQLite page
+encryption may use an established authenticated/integrity-protected method.
 
 ### Database encryption
 
@@ -374,11 +378,13 @@ is not mandatory for the SQLite page cipher. The selected engine and its
 cryptographic design must be reviewed and verified, including correct
 authentication of stored pages and failure on tampering or wrong keys.
 
-SQLite SEE is not approved for purchase. Before any purchase decision,
-evaluate open-source solutions, including SQLCipher, against confidentiality,
-integrity, key handling, licensing, Windows packaging, performance and
-recovery requirements. SQLCipher is a candidate, not an already selected or
-verified implementation.
+SQLite SEE is not approved for purchase. The owner selected SQLCipher 4.17.0
+Community Edition on 2026-12-03 for SQLite page encryption. Its Community
+Edition license requires attribution and reproduction of its license terms.
+This is an engine decision, not an implementation or release approval:
+confidentiality, integrity, key handling, licensing, Windows packaging,
+performance and recovery requirements remain acceptance gates. See the
+[SQLite Database Encryption Gate](../storage/sqlite_database_encryption_gate_v1.md).
 
 The implementation must account for the database, WAL, rollback journals,
 SHM, temporary files, snapshots, crash recovery and OS-created artifacts.
@@ -389,6 +395,25 @@ file is insufficient.
 Data-object and backup-object envelopes continue to use AES-256-GCM even if
 the database engine uses a different integrity-protected page-encryption
 scheme. Database encryption must not weaken those object-level requirements.
+
+Sprint 02.5 closes the database choice and object format through the
+[SQLite Database Encryption Gate](../storage/sqlite_database_encryption_gate_v1.md)
+and
+[Client-Owned Encrypted Storage Contract](../storage/client_owned_encrypted_storage_v1.md).
+SQLCipher 4.17.0 Community Edition is the approved Sprint-02.5 reference
+engine; this does not imply product integration or release approval. The gate
+remains open until Windows product integration, WAL/SHM/journal/temp/crash,
+bootstrap, backup/restore, greater-than-4-GiB integrity and performance
+evidence is complete. No SQLite SEE purchase is authorized.
+
+Storage is an interchangeable infrastructure component and owns no health
+semantics. VitaFabric retains FHIR, consent, provenance, validation and access
+decisions. Storage receives encrypted objects and encrypted semantic metadata;
+only the minimum opaque routing/version fields needed by the protocol may be
+exposed, with each field justified and documented. No plaintext health
+content, document title/name, patient/medication name or key material may be
+exposed. The owner confirmed this limited metadata visibility on 2026-12-03;
+the exact fields and retention remain implementation evidence to document.
 
 ---
 
@@ -430,6 +455,13 @@ and does not create another identity. Exact
 wrapping, composition, rotation, and recovery procedures are not yet
 specified. Authentication Recovery codes and the Backup Recovery Secret are
 separate systems; neither may be silently substituted for the other.
+
+Owner decision on 2026-12-03: an encrypted backup may contain a wrapped DEK
+for the Backup Passphrase and a wrapped DEK for the Backup Recovery Secret.
+It must not contain a plaintext DEK, password, Recovery Secret, TOTP secret or
+Windows Hello secret. Wrapper construction, cryptographic binding, usage
+limits, rotation and interruption-safe update behavior remain engineering
+design and verification work.
 
 
 
