@@ -192,7 +192,7 @@ vollständigen Offline-Journey oder der nachstehenden Anforderungen.
   entwerfen und unter Unterbrechung zu testen.
 - **Nicht umgesetzt:** vollständige Verschlüsselung der Datenbank samt
   WAL/SHM/Journalen und temporären Dateien sowie das Backup-Keymodell.
-  Sprint 02.5 hat SQLCipher 4.12.0 Community Edition als Engine ausgewählt;
+  Sprint 02.5 hat SQLCipher 4.17.0 Community Edition als Engine ausgewählt;
   Build, Windows-Paketierung und der Nachweis für alle persistenten Artefakte
   bleiben offen und blockieren datenbankabhängige Sprint-03-Implementierungen.
   AES-256-GCM bleibt für Daten- und Backupobjekte Pflicht; der aktuelle Slice
@@ -215,12 +215,12 @@ Stand 03.12.2026. Die frühere Sprint-03-Annahme, AES-256-GCM sei auch für
 SQLite-Seiten zwingend, ist durch die neue Owner-Entscheidung ersetzt. Für
 Daten- und Backupobjekte bleibt AES-256-GCM verbindlich. SQLite darf mit einem
 etablierten Verschlüsselungsverfahren mit Integritätsschutz geschützt werden.
-Der Projekteigentümer hat am 03.12.2026 SQLCipher 4.12.0 Community Edition
+Der Projekteigentümer hat am 03.12.2026 SQLCipher 4.17.0 Community Edition
 ausgewählt. Die Auswahl ist weder Integration noch technische Abnahme.
 
 | Kandidat | Eigenschaften | Bewertung für Sprint 03 |
 | --- | --- | --- |
-| [SQLCipher 4.12.0](https://github.com/sqlcipher/sqlcipher/releases/tag/v4.12.0) | Community-Edition, BSD-style; AES-256-CBC mit HMAC-SHA512 pro Seite. | **Ausgewählt am 03.12.2026.** Nächstliegende Integration zur bestehenden SQLite-DB-API; Windows-Build, Wrapper/Packaging, WAL/SHM/Temp, Key-Bootstrap und Performance bleiben Gates. Community-Lizenzhinweise müssen ausgeliefert werden. |
+| [SQLCipher 4.17.0](https://github.com/sqlcipher/sqlcipher/releases/tag/v4.17.0) | Community-Edition, BSD-style; AES-256-CBC mit HMAC-SHA512 pro Seite. | **Ausgewählt am 03.12.2026** anstelle von 4.12.0 wegen des dort gemeldeten Integritätsprüfungsfehlers ab 4 GiB. Windows-Build, Wrapper/Packaging, WAL/SHM/Temp, Key-Bootstrap und Performance bleiben Gates. Community-Lizenzhinweise müssen ausgeliefert werden. |
 | [SQLite3 Multiple Ciphers](https://github.com/utelle/SQLite3MultipleCiphers) | MIT-lizenziert. Die aktuelle Projektdokumentation beschreibt AES-256-GCM-SIV und XAES-256-GCM; der Quellbaum von v2.7.1 enthält diese Cipher-Implementierung nicht. | Nicht ausgewählt. Ein konkretes Release und Cipher wären vor einer erneuten Bewertung zu prüfen. Die APSW-Bindung erfordert größere Änderungen; Header-/Nebenartefakte bleiben nachzuweisen. |
 | [SQLite Encryption Extension (SEE)](https://sqlite.org/see/doc/release/www/readme.wiki) | Dokumentiert eine AES-256-GCM-Variante unter Windows; proprietäre, kostenpflichtige Erweiterung. | **Nicht beschaffen.** Die neue Regel nimmt den Kaufdruck weg; SEE kann erst bei einer späteren ausdrücklichen Kaufentscheidung wieder betrachtet werden. |
 

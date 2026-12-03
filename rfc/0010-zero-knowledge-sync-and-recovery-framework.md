@@ -241,7 +241,7 @@ Temp-Dateien sind vor Implementierung nachzuweisen. SQLite SEE wird nicht
 beschafft; Open-Source-Optionen, insbesondere SQLCipher, sind vor einer
 Kaufentscheidung zu prüfen.
 
-Ergänzende Owner-Entscheidung vom 2026-12-03: SQLCipher 4.12.0 Community
+Ergänzende Owner-Entscheidung vom 2026-12-03: SQLCipher 4.17.0 Community
 Edition ist für SQLite-Seiten ausgewählt. Die Auswahl ersetzt nicht den
 Windows-Build-, Integritäts-, Nebenartefakt-, Bootstrap- und Performance-
 Nachweis; diese bleiben Sprint-02.5-Gates. Daten- und Backupobjekte verwenden

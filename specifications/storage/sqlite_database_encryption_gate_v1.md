@@ -2,7 +2,7 @@
 
 Version: 1.0
 
-Status: SQLCipher 4.12.0 Community Edition selected on 2026-12-03; release
+Status: SQLCipher 4.17.0 Community Edition selected on 2026-12-03; release
 gate remains open pending implementation and Windows evidence.
 
 Owner: Platform Security
@@ -24,7 +24,7 @@ must provide:
 - backup, restore and repeatable upgrade support;
 - performance acceptable on the Windows reference system.
 
-The selected engine is SQLCipher 4.12.0 Community Edition, built from pinned
+The selected engine is SQLCipher 4.17.0 Community Edition, to be built from pinned
 upstream source. Do not rely on an unverified third-party binary wheel for
 release packaging. SQLite3 Multiple Ciphers 2.7.1 remains a documented
 alternative, not a second implementation target. Proprietary SQLite SEE
@@ -43,7 +43,7 @@ passed.
 
 ## 2. Candidate Evidence Matrix
 
-| Criterion | SQLCipher 4.12.0 (selected) | SQLite3 Multiple Ciphers 2.7.1 (alternative) |
+| Criterion | SQLCipher 4.17.0 (selected) | SQLite3 Multiple Ciphers 2.7.1 (alternative) |
 |---|---|---|
 | Page encryption/integrity | AES-256-CBC + HMAC-SHA512 per page; documented tamper detection | Version 2.7.1 does not contain the newer `aes256gcm` cipher; its exact supported cipher must be evaluated if the alternative is reconsidered |
 | License | Community Edition BSD-style notice and attribution requirements | MIT, with transitive dependency review |
@@ -54,7 +54,7 @@ passed.
 | Operational confidence | Selected for the smaller migration from current Python API; Windows and performance gates remain | Viable fallback if SQLCipher packaging or licensing fails; greater API/maintenance uncertainty |
 
 Selection references: [SQLCipher design](https://www.zetetic.net/sqlcipher/design/),
-[SQLCipher 4.12.0 release](https://github.com/sqlcipher/sqlcipher/releases/tag/v4.12.0),
+[SQLCipher 4.17.0 release](https://github.com/sqlcipher/sqlcipher/releases/tag/v4.17.0),
 [Windows build instructions](https://github.com/sqlcipher/sqlcipher/blob/master/doc/compile-for-windows.md),
 [Community Edition license](https://www.zetetic.net/sqlcipher/community/),
 [SQLite3 Multiple Ciphers GCM page scheme](https://utelle.github.io/SQLite3MultipleCiphers/docs/ciphers/cipher_aes256gcm/),
@@ -63,15 +63,15 @@ and [APSW bundled with SQLite3 Multiple Ciphers](https://github.com/utelle/apsw-
 The GCM page scheme documentation describes a newer source revision and is
 not evidence that this scheme exists in [version 2.7.1](https://github.com/utelle/SQLite3MultipleCiphers/tree/v2.7.1/src).
 
-**Open release blocker:** upstream [issue 604](https://github.com/sqlcipher/sqlcipher/issues/604)
+**Required regression test:** upstream [issue 604](https://github.com/sqlcipher/sqlcipher/issues/604)
 reports false `cipher_integrity_check` failures beyond 4 GiB. The reported
 32-bit offset expression is present in
 [SQLCipher 4.12.0](https://github.com/sqlcipher/sqlcipher/blob/v4.12.0/src/sqlcipher.c).
 Upstream reported the reproduction working on 4.17.0; the source for that
 release casts the multiplication to 64 bits. LifeLedger has not reproduced or
-verified either version. Reassess the pinned release or an
-upstream fix with security review; do not silently disable the check or
-misidentify user data as corrupt.
+verified either version. The owner selected 4.17.0 instead of 4.12.0. Verify
+the fix on the actual pinned Windows build with a database beyond 4 GiB; do
+not silently disable the check or misidentify user data as corrupt.
 
 ## 3. Persistent Artifact Treatment
 

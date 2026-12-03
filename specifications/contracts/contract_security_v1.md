@@ -374,7 +374,7 @@ is not mandatory for the SQLite page cipher. The selected engine and its
 cryptographic design must be reviewed and verified, including correct
 authentication of stored pages and failure on tampering or wrong keys.
 
-SQLite SEE is not approved for purchase. The owner selected SQLCipher 4.12.0
+SQLite SEE is not approved for purchase. The owner selected SQLCipher 4.17.0
 Community Edition on 2026-12-03 for SQLite page encryption. Its Community
 Edition license requires attribution and reproduction of its license terms.
 This is an engine decision, not an implementation or release approval:

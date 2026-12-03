@@ -12,7 +12,7 @@ Umsetzungsfreigabe.
 - [Sprint 01 – Vertical Slice Stabilisierung](sprint_01_vertical_slice.md)
 - [Sprint 02 – FHIR Foundation](sprint_02_fhir_foundation.md)
 - [Sprint 02.5 – Client-Owned Encrypted Storage](sprint_02_5_client_owned_encrypted_storage.md):
-  SQLCipher 4.12.0 ausgewählt; Windows-/Artefakt-/Bootstrap-/Performance-Gate
+  SQLCipher 4.17.0 ausgewählt; Windows-/Artefakt-/Bootstrap-/Performance-Gate
   bleibt offen; vorgeschaltete Abhängigkeit von Sprint 03
 - [Sprint 03 – Security & Identity](sprint_03_security_identity.md):
   03A Foundation und 03B Native Platform Identity – Produktscope entschieden,

@@ -1,6 +1,6 @@
 # Sprint 02.5 - Client-Owned Encrypted Storage
 
-**Status: SQLCipher 4.12.0 ausgewählt; Bootstrap-/Recovery-Design,
+**Status: SQLCipher 4.17.0 ausgewählt; Bootstrap-/Recovery-Design,
 Windows-Nachweise und formelle Abnahme stehen aus. Sprint nicht abgeschlossen.**
 Dieser vorgeschaltete Sprint schließt die Storage-, Kryptografie- und
 Migrationsverträge, die durch die Architekturentscheidung vom 03.12.2026
@@ -50,8 +50,9 @@ Client kann Gesundheitsdaten im Klartext lesen und migrieren.
    VitaFabric nach dem versionierten Konfliktvertrag.
 2. SQLite-Optionen anhand dokumentierter Kryptografie, Integritätsschutz,
    Lizenz, Build-/Packaging-Eignung auf Windows, Performance, Backup/Restore
-   und Upgrade-Unterstützung vergleichen. SQLCipher 4.12.0 wurde ausgewählt;
-   ein gemeldetes Integritätsprüfungsproblem ab 4 GiB muss bewertet werden.
+   und Upgrade-Unterstützung vergleichen. SQLCipher 4.17.0 wurde ausgewählt;
+   die Korrektur des in 4.12.0 gemeldeten Integritätsprüfungsproblems ab
+   4 GiB muss im konkreten Build nachgewiesen werden.
 3. Für die ausgewählte Engine nachweisen, welche Inhalte in DB, WAL,
    Rollback-Journalen, SHM, temporären Dateien, Snapshots und Crashartefakten
    liegen. Sensitive Daten müssen geschützt sein; nicht verschlüsselte
