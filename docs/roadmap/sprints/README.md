@@ -12,12 +12,12 @@ Umsetzungsfreigabe.
 - [Sprint 01 – Vertical Slice Stabilisierung](sprint_01_vertical_slice.md)
 - [Sprint 02 – FHIR Foundation](sprint_02_fhir_foundation.md)
 - [Sprint 02.5 – Client-Owned Encrypted Storage](sprint_02_5_client_owned_encrypted_storage.md):
-  SQLCipher-Produktintegration, Bootstrap und Backup-v2 implementiert;
-  Windows-Abnahme, technische Gates und Maintainer Security Review bleiben
-  offen; vorgeschaltete Abhängigkeit von Sprint 03
+  nach erfolgreichem Windows-Test auf Owner-Wunsch unter Vorbehalt abgeschlossen;
+  SQLCipher, separate Dokument-Blobs und Backup v3 implementiert, Restarbeiten
+  und Security-Gates dokumentiert
 - [Sprint 03 – Security & Identity](sprint_03_security_identity.md):
   03A Foundation und 03B Native Platform Identity – Produktscope entschieden,
-  teilweise implementiert, bis zur Abnahme von Sprint 02.5 pausiert
+  teilweise implementiert; Fortsetzung auf der freigegebenen Architektur
 - [Sprint 04 – Document Intelligence](sprint_04_document_intelligence.md)
 - [Prüfung der Sprints 01–04](review_sprints_01-04.md)
 
@@ -28,8 +28,8 @@ Storage-/Client-Architekturentscheidung vom 03.12.2026 erfordert Sprint 02.5
 vor den abhängigen Implementierungen in Sprint 03. Der Review ist eine
 historische Bewertung, keine aktuelle Umsetzungsvorgabe. Die Sprint-03-
 Produkterfordernisse sind festgelegt; technische Recovery-, Schlüssel- und
-Windows-Designs sowie die in Sprint 02.5 aufgeführten Storage-Gates müssen vor
-den jeweils betroffenen Implementierungen abgeschlossen und geprüft werden.
+Windows-Designs sowie die in Sprint 02.5 aufgeführten offenen Storage-Gates
+müssen für die jeweils betroffenen Arbeiten und Releases erfüllt werden.
 
 ## Abgeleitete Folge-Sprints
 

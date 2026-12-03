@@ -4,11 +4,13 @@ Version: 1.0
 
 Status: SQLCipher 4.17.0 Community Edition is the approved Sprint-02.5
 reference engine. Product DB-API integration, an external password-wrapped
-bootstrap record, and backup v2 are implemented. Linux tests and Windows CI
-run 47180115808 passed, including the packaged sidecar, MSI smoke test and
-an integrity check beyond 4 GiB. Complete Windows artifact inspection,
-reference-hardware performance, security review and owner acceptance remain
-open.
+bootstrap record, separate document blobs, and desktop backup v3 are
+implemented. Windows CI run 47200510941 passed, including the packaged
+sidecar, MSI smoke test and an integrity check beyond 4 GiB. On 03.12.2026
+the owner reported a successful Windows test and requested conditional sprint
+closure. Complete Windows artifact inspection, reference-hardware performance,
+maintainer security review and independent security review remain open; this
+is not a release or real-data approval.
 
 Owner: Platform Security
 
@@ -116,9 +118,9 @@ yet been validated with a real 10-GiB backup. Restore requires temporary
 disk space and reads the backup twice for authentication. Unreferenced blobs
 may remain after interruption and are not automatically deleted.
 The older memory-buffered backup v2 remains limited to 64 MiB and cannot
-back up blob references. Linux replacement process-kill tests pass for v3;
-Windows validation of the new version, power-loss tests and Windows
-durability/ACL validation remain open. Setup publication also needs
+back up blob references. Linux and Windows CI replacement process-kill tests
+pass for v3; power-loss tests and Windows durability/ACL validation remain
+open. Setup publication also needs
 interruption testing.
 
 ## 4. Key Bootstrap Gate
@@ -284,10 +286,11 @@ It does not establish product-database integration, an end-to-end offline
 acceptance, WAL/SHM/journal/crash handling, backup/restore, >4-GiB integrity
 behavior or performance.
 
-The remaining gates include verifying the Windows DB-API/installer build;
-completing the recovery-secret wrapper; persistent side-artifact analysis;
-setup/recovery/replacement interruption tests; greater-than-4-GiB integrity
-testing; performance on the reference Windows system; a user-run offline test
-of the current application; and documented Maintainer Security Review and
-Sprint acceptance. Independent Security Review is required before beta,
-production use or real health data.
+Subsequent product integration and Windows CI run 47200510941 passed the
+packaged sidecar, installer smoke and >4-GiB integrity tests. The owner
+reported a successful Windows test and requested conditional sprint closure.
+Remaining gates include the recovery-secret wrapper, complete persistent and
+OS artifact analysis, power-loss and further interruption tests, a real
+10-GiB backup/restore test, reference-hardware performance, detailed Windows
+test results and documented Maintainer Security Review. Independent Security
+Review remains required before beta, production use or real health data.
