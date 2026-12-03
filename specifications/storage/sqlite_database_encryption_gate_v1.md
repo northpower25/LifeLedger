@@ -206,3 +206,27 @@ SQLCipher source, build, wrapper and Windows application. If a required
 property cannot be met, stop the Sprint 03 database-dependent path and reopen
 the engine decision; do not silently substitute SQLite3 Multiple Ciphers or
 SQLite SEE.
+
+## 7. Isolated Linux engine verification
+
+On 2026-12-03, the upstream SQLCipher v4.17.0 source at commit
+`810db22f575ee7cf94ea96a3e91622b5fcece3dc` was built on Linux x86-64
+with OpenSSL 3.0.13, `SQLITE_TEMP_STORE=2` and SQLCipher test support.
+The upstream `test/sqlcipher.test` run reported 0 errors in 211 tests.
+With that CLI, `backend/tests/test_sqlcipher_engine.py` checked the engine
+version and temp-store build option, encrypted a synthetic marker, and
+confirmed that a wrong key and a modified first page fail.
+
+To rerun the project smoke test against an already-built CLI:
+
+```sh
+LIFELEDGER_SQLCIPHER_CLI=/absolute/path/to/sqlite3 \
+  PYTHONPATH=backend python -m pytest backend/tests/test_sqlcipher_engine.py -q
+```
+
+Without `LIFELEDGER_SQLCIPHER_CLI`, this test is skipped; a nonexistent
+explicit executable fails. This is an isolated upstream CLI test, not
+LifeLedger integration, a reproducible Windows build, a Python-wrapper test,
+or proof of WAL, SHM, temporary-file, restore, 4-GiB, interruption,
+performance or crash-artifact properties. None of those gates is closed by
+this result.
