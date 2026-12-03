@@ -10,11 +10,13 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from lifeledger.document_blobs import blob_path, read_blob, write_blob
 from lifeledger.crypto import encrypt_json
+from lifeledger.database import initialize
 from lifeledger.streaming_backup import (
     BackupIntegrityError,
     LOCAL_BLOB_URL_PREFIX,
     create_backup_file,
     open_backup_file,
+    open_verified_backup_file,
     verify_backup_blob_set,
 )
 import lifeledger.streaming_backup as backup_module
@@ -156,3 +158,51 @@ def test_backup_blob_set_requires_exact_authenticated_database_references(tmp_pa
             verify_backup_blob_set(db, key, {identifier: blob})
     finally:
         db.close()
+
+
+def test_verified_backup_requires_complete_database_and_blob_set(tmp_path):
+    key = os.urandom(32)
+    content = b"synthetic pdf"
+    identifier, _ = write_blob(tmp_path, key, io.BytesIO(content), len(content))
+    blob = blob_path(tmp_path, identifier)
+    document_id = str(uuid.uuid4())
+    patient_id = str(uuid.uuid4())
+    owner_id = str(uuid.uuid4())
+    database_path = tmp_path / "source.sqlite3"
+    db = initialize(database_path, key)
+    try:
+        db.execute(
+            "INSERT INTO identity_owner VALUES (?, ?, ?, ?, ?, 1, NULL)",
+            (owner_id, "synthetic", b"salt", b"wrapped", b"totp"),
+        )
+        db.execute(
+            "INSERT INTO patients VALUES (?, ?, ?, ?)",
+            (patient_id, owner_id, "now", b"encrypted"),
+        )
+        payload = encrypt_json(
+            key,
+            {"resource": {"content": [{"attachment": {
+                "url": LOCAL_BLOB_URL_PREFIX + identifier,
+                "size": len(content),
+                "hash": base64.b64encode(hashlib.sha256(content).digest()).decode(),
+            }}]}},
+            f"document_references:{document_id}".encode(),
+        )
+        db.execute(
+            "INSERT INTO document_references VALUES (?, ?, ?, ?, ?)",
+            (document_id, owner_id, patient_id, "now", payload),
+        )
+        db.commit()
+    finally:
+        db.close()
+    complete = tmp_path / "complete.llbackup"
+    create_backup_file(complete, PASSPHRASE, key, database_path, {identifier: blob})
+    with open_verified_backup_file(complete, PASSPHRASE) as (restored, blobs, restored_key):
+        assert restored_key == key
+        assert restored.execute("SELECT COUNT(*) FROM document_references").fetchone()[0] == 1
+        assert read_blob(blobs[identifier].parent, key, identifier) == content
+    missing = tmp_path / "missing.llbackup"
+    create_backup_file(missing, PASSPHRASE, key, database_path, {})
+    with pytest.raises(BackupIntegrityError):
+        with open_verified_backup_file(missing, PASSPHRASE):
+            pytest.fail("A backup missing a referenced document must fail.")

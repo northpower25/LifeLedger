@@ -19,7 +19,9 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from .crypto import b64decode, decrypt_bytes, decrypt_json, derive_key, encrypt_bytes, new_salt
+from .database import LegacyDatabaseError, connect, verify_integrity
 from .document_blobs import MAX_DOCUMENT_BYTES, blob_path, verify_blob
+from .sqlcipher_driver import sqlite
 
 MAX_BACKUP_BYTES = 10 * 1024**3
 MAX_BLOBS = 100_000
@@ -297,3 +299,27 @@ def open_backup_file(
         except (tarfile.TarError, EOFError) as exc:
             raise BackupIntegrityError("Invalid backup container.") from exc
         yield database, blobs, data_key
+
+
+@contextmanager
+def open_verified_backup_file(
+    path: Path, passphrase: str
+) -> Iterator[tuple[sqlite.Connection, dict[str, Path], bytes]]:
+    """Verify the database and every referenced blob before exposing a backup."""
+    with open_backup_file(path, passphrase) as (database_path, blobs, data_key):
+        database = None
+        try:
+            database = connect(database_path, data_key)
+            verify_integrity(database)
+            owners = database.execute("SELECT confirmed FROM identity_owner").fetchall()
+            if len(owners) != 1 or owners[0]["confirmed"] != 1:
+                raise BackupIntegrityError("Invalid backup owner.")
+            verify_backup_blob_set(database, data_key, blobs)
+        except (sqlite.Error, LegacyDatabaseError, OSError, ValueError) as exc:
+            if database is not None:
+                database.close()
+            raise BackupIntegrityError("Invalid backup database or document set.") from exc
+        try:
+            yield database, blobs, data_key
+        finally:
+            database.close()
