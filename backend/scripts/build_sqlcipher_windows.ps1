@@ -17,6 +17,15 @@ try {
     if (-not (Test-Path -LiteralPath $perl)) { throw "Strawberry Perl was not found." }
     $env:PATH = "C:\Strawberry\perl\bin;$env:PATH"
 
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+    $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    if (-not $vsPath) { throw "Visual Studio C++ build tools were not found." }
+    $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+    cmd /c "`"$vcvars`" >nul && set" | ForEach-Object {
+        if ($_ -match "^([^=]+)=(.*)$") { Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[2] }
+    }
+    $env:PATH = "C:\Strawberry\perl\bin;$env:PATH"
+
     git clone --quiet --depth 1 --branch $opensslTag https://github.com/openssl/openssl.git $opensslSource
     if ($LASTEXITCODE -ne 0) { throw "Cloning pinned OpenSSL source failed ($LASTEXITCODE)." }
     $checkedOutOpenSsl = git -C $opensslSource rev-parse HEAD
