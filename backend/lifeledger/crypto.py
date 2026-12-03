@@ -11,6 +11,8 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
 from argon2.low_level import Type, hash_secret_raw
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 ARGON2_TIME_COST = 3
 ARGON2_MEMORY_KIB = 65_536
@@ -35,6 +37,17 @@ def new_data_key() -> bytes:
 
 def new_salt() -> bytes:
     return os.urandom(16)
+
+
+def derive_backup_object_key(data_key: bytes) -> bytes:
+    if len(data_key) != 32:
+        raise ValueError("Backup key derivation requires a 256-bit data key")
+    return HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=None,
+        info=b"LifeLedger backup object v2",
+    ).derive(data_key)
 
 
 def derive_key(password: str, salt: bytes) -> bytes:

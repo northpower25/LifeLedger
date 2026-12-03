@@ -85,6 +85,40 @@
         }
       }
     },
+    "/api/v1/system/reset-synthetic-database": {
+      "post": {
+        "tags": [
+          "System"
+        ],
+        "summary": "Reset Synthetic Database",
+        "operationId": "reset_synthetic_database_api_v1_system_reset_synthetic_database_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetSyntheticDatabase"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/owner/setup": {
       "post": {
         "tags": [
@@ -150,7 +184,14 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": {
-                    "type": "string"
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "boolean"
+                      }
+                    ]
                   },
                   "type": "object",
                   "title": "Response Resume Owner Setup Api V1 Owner Setup Resume Post"
@@ -2729,6 +2770,11 @@
           "owner_confirmed": {
             "type": "boolean",
             "title": "Owner Confirmed"
+          },
+          "reset_required": {
+            "type": "boolean",
+            "title": "Reset Required",
+            "default": false
           }
         },
         "type": "object",
@@ -3122,6 +3168,21 @@
           "gender"
         ],
         "title": "PatientResource"
+      },
+      "ResetSyntheticDatabase": {
+        "properties": {
+          "confirmation": {
+            "type": "string",
+            "const": "DISCARD_SYNTHETIC_DATA",
+            "title": "Confirmation"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "confirmation"
+        ],
+        "title": "ResetSyntheticDatabase"
       },
       "SessionResponse": {
         "properties": {

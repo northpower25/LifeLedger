@@ -7,15 +7,15 @@ import logging
 import os
 import re
 import secrets
-import sqlite3
 import tempfile
 import threading
 import time
 import unicodedata
 import uuid
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Iterator, Literal
 
 import pyotp
 from cryptography.exceptions import InvalidTag
@@ -34,6 +34,7 @@ from .crypto import (
     ARGON2_TIME_COST,
     b64decode,
     b64encode,
+    derive_backup_object_key,
     decrypt_bytes,
     decrypt_json,
     derive_key,
@@ -44,7 +45,22 @@ from .crypto import (
     new_salt,
     verify_password,
 )
-from .database import SCHEMA_VERSION, connect, connection, transaction
+from .database import (
+    DatabaseBootstrapError,
+    LegacyDatabaseError,
+    SCHEMA_VERSION,
+    bootstrap_path,
+    connect as connect_encrypted,
+    connection as encrypted_connection,
+    create_database_key_wrapper,
+    has_plaintext_sqlite_header,
+    initialize as initialize_database,
+    read_bootstrap_status,
+    transaction as encrypted_transaction,
+    unlock_database_key,
+    verify_integrity,
+    write_bootstrap,
+)
 from .fhir_import import (
     ImportProblem,
     import_source_hash,
@@ -52,6 +68,7 @@ from .fhir_import import (
     parse_document,
 )
 from .sqlcipher_test import SqlcipherTestError, run_sqlcipher_test
+from .sqlcipher_driver import sqlite
 
 PHONE_PATTERN = re.compile(r"^\+?[0-9 ()\-]{3,30}$")
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -229,7 +246,7 @@ PASSWORD = Annotated[
 ]
 BACKUP_PASSPHRASE = Annotated[str, StringConstraints(min_length=14, max_length=256)]
 NAME = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
-BACKUP_AAD = b"LifeLedger offline backup v1"
+BACKUP_AAD = b"LifeLedger backup envelope v2"
 LOGGER = logging.getLogger(__name__)
 MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 MAX_BACKUP_DATABASE_BYTES = 64 * 1024 * 1024
@@ -567,22 +584,63 @@ class BackupReplace(BackupRestore):
     code: Annotated[str, StringConstraints(pattern=r"^\d{6}$")]
 
 
+class ResetSyntheticDatabase(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirmation: Literal["DISCARD_SYNTHETIC_DATA"]
+
+
 BACKUP_TABLES = (
     "identity_owner", "patients", "document_references", "medication_statements",
     "coverages", "consent", "capability_grants", "audit", "event_outbox", "metadata",
 )
 
 
-def decrypt_backup(request: BackupRestore) -> bytes:
+def _backup_payload_aad(backup_id: str, key_version: int) -> bytes:
+    return json.dumps(
+        {
+            "format": "lifledger-backup",
+            "version": 2,
+            "backup_id": backup_id,
+            "key_version": key_version,
+            "cipher": "AES-256-GCM",
+        },
+        separators=(",", ":"),
+        sort_keys=True,
+    ).encode("utf-8")
+
+
+def _backup_wrapper_aad(backup_id: str, key_version: int) -> bytes:
+    return f"LifeLedger backup DEK wrapper v2:{backup_id}:{key_version}".encode()
+
+
+def decrypt_backup(request: BackupRestore) -> tuple[bytes, bytes]:
     try:
         envelope = json.loads(b64decode(request.backup_base64))
-        if not isinstance(envelope, dict):
+        if not isinstance(envelope, dict) or set(envelope) != {
+            "format",
+            "version",
+            "backup_id",
+            "key_version",
+            "kdf",
+            "wrapped_dek",
+            "cipher",
+            "ciphertext",
+        }:
             raise ValueError("invalid backup envelope")
         kdf = envelope.get("kdf")
         cipher = envelope.get("cipher")
         if not isinstance(kdf, dict) or not isinstance(cipher, dict):
             raise ValueError("invalid backup parameters")
-        if envelope.get("format") != "lifledger-backup" or envelope.get("version") != 1:
+        backup_id = envelope.get("backup_id")
+        if (
+            envelope.get("format") != "lifledger-backup"
+            or type(envelope.get("version")) is not int
+            or envelope["version"] != 2
+            or type(envelope.get("key_version")) is not int
+            or envelope["key_version"] != 1
+            or not isinstance(backup_id, str)
+            or str(uuid.UUID(backup_id)) != backup_id
+        ):
             raise ValueError("unsupported backup")
         if (
             kdf.get("name") != "Argon2id"
@@ -593,40 +651,90 @@ def decrypt_backup(request: BackupRestore) -> bytes:
         ):
             raise ValueError("unsupported backup parameters")
         salt = b64decode(kdf["salt"])
+        wrapped_dek = b64decode(envelope["wrapped_dek"])
         nonce = b64decode(cipher["nonce"])
         ciphertext = b64decode(envelope["ciphertext"])
-        if len(salt) != 16 or len(nonce) != 12 or len(ciphertext) > MAX_BACKUP_DATABASE_BYTES + 16:
+        if (
+            len(salt) != 16
+            or len(wrapped_dek) != 60
+            or len(nonce) != 12
+            or not ciphertext
+            or len(ciphertext) > MAX_BACKUP_DATABASE_BYTES + 16
+        ):
             raise ValueError("invalid backup parameters")
-        return AESGCM(derive_key(request.passphrase, salt)).decrypt(
-            nonce, ciphertext, BACKUP_AAD
+        data_key = decrypt_bytes(
+            derive_key(request.passphrase, salt),
+            wrapped_dek,
+            _backup_wrapper_aad(backup_id, envelope["key_version"]),
+        )
+        if len(data_key) != 32:
+            raise ValueError("invalid backup data key")
+        encrypted_database = AESGCM(derive_backup_object_key(data_key)).decrypt(
+            nonce,
+            ciphertext,
+            _backup_payload_aad(backup_id, envelope["key_version"]),
         )
     except (ValueError, KeyError, TypeError, json.JSONDecodeError, InvalidTag) as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_backup") from exc
+    return encrypted_database, data_key
 
 
-def open_backup_database(request: BackupRestore) -> sqlite3.Connection:
-    plaintext = decrypt_backup(request)
-    source = sqlite3.connect(":memory:")
-    source.row_factory = sqlite3.Row
+@contextmanager
+def open_backup_database(
+    request: BackupRestore,
+) -> Iterator[tuple[sqlite.Connection, bytes]]:
+    encrypted_database, data_key = decrypt_backup(request)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix="lifeledger-backup-", suffix=".sqlite3"
+    )
+    temporary_path = Path(temporary_name)
+    source: sqlite.Connection | None = None
     try:
-        source.deserialize(plaintext)
-        if source.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-            raise ValueError("backup integrity check failed")
-        if source.execute("PRAGMA foreign_key_check").fetchone() is not None:
-            raise ValueError("backup foreign key check failed")
+        with os.fdopen(descriptor, "wb") as target:
+            target.write(encrypted_database)
+            target.flush()
+            os.fsync(target.fileno())
+        source = connect_encrypted(temporary_path, data_key)
+        verify_integrity(source)
         version = source.execute(
             "SELECT value FROM metadata WHERE key = 'schema_version'"
         ).fetchone()
         owners = source.execute("SELECT * FROM identity_owner").fetchall()
-        if version is None or version["value"] != SCHEMA_VERSION or len(owners) != 1 or owners[0]["confirmed"] != 1:
+        if (
+            version is None
+            or version["value"] != SCHEMA_VERSION
+            or len(owners) != 1
+            or owners[0]["confirmed"] != 1
+        ):
             raise ValueError("backup owner or version invalid")
-        return source
-    except (sqlite3.Error, ValueError) as exc:
-        source.close()
+    except (
+        OSError,
+        sqlite.Error,
+        LegacyDatabaseError,
+        ValueError,
+        InvalidTag,
+    ) as exc:
+        if source is not None:
+            source.close()
+        temporary_path.unlink(missing_ok=True)
+        Path(f"{temporary_path}-wal").unlink(missing_ok=True)
+        Path(f"{temporary_path}-shm").unlink(missing_ok=True)
+        Path(f"{temporary_path}-journal").unlink(missing_ok=True)
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_backup") from exc
+    try:
+        yield source, data_key
+    finally:
+        if source is not None:
+            source.close()
+        temporary_path.unlink(missing_ok=True)
+        Path(f"{temporary_path}-wal").unlink(missing_ok=True)
+        Path(f"{temporary_path}-shm").unlink(missing_ok=True)
+        Path(f"{temporary_path}-journal").unlink(missing_ok=True)
 
 
-def check_backup_schema(source: sqlite3.Connection, target: sqlite3.Connection) -> None:
+def check_backup_schema(
+    source: sqlite.Connection, target: sqlite.Connection
+) -> None:
     for table in BACKUP_TABLES:
         source_columns = source.execute(f'PRAGMA table_info("{table}")').fetchall()
         target_columns = target.execute(f'PRAGMA table_info("{table}")').fetchall()
@@ -636,8 +744,15 @@ def check_backup_schema(source: sqlite3.Connection, target: sqlite3.Connection) 
             raise ValueError("backup schema mismatch")
 
 
-def copy_backup_tables(source: sqlite3.Connection, target: sqlite3.Connection) -> None:
+def copy_backup_tables(
+    source: sqlite.Connection,
+    target: sqlite.Connection,
+    *,
+    include_owner: bool = True,
+) -> None:
     for table in BACKUP_TABLES:
+        if table == "identity_owner" and not include_owner:
+            continue
         order = " ORDER BY rowid" if table == "audit" else ""
         cursor = source.execute(f'SELECT * FROM "{table}"{order}')
         placeholders = ", ".join("?" for _ in cursor.description)
@@ -645,9 +760,49 @@ def copy_backup_tables(source: sqlite3.Connection, target: sqlite3.Connection) -
             target.executemany(f'INSERT INTO "{table}" VALUES ({placeholders})', rows)
 
 
+def recover_interrupted_backup_replacement(database_path: Path) -> None:
+    staged_database = Path(f"{database_path}.replace")
+    staged_bootstrap = bootstrap_path(staged_database)
+    previous_database = Path(f"{database_path}.replace-old")
+    previous_bootstrap = bootstrap_path(previous_database)
+    marker = Path(f"{database_path}.replace-in-progress")
+    recovery_marker = Path(f"{database_path}.recovery-in-progress")
+
+    if marker.exists():
+        if marker.read_text(encoding="ascii") == "replace":
+            for active, previous in (
+                (database_path, previous_database),
+                (bootstrap_path(database_path), previous_bootstrap),
+            ):
+                if previous.exists():
+                    active.unlink(missing_ok=True)
+                    os.replace(previous, active)
+        else:
+            raise RuntimeError("Unknown interrupted database replacement state.")
+        marker.unlink(missing_ok=True)
+    if recovery_marker.exists():
+        if recovery_marker.read_text(encoding="ascii") != "recover":
+            raise RuntimeError("Unknown interrupted database recovery state.")
+        database_path.unlink(missing_ok=True)
+        bootstrap_path(database_path).unlink(missing_ok=True)
+        recovery_marker.unlink(missing_ok=True)
+
+    for candidate in (
+        staged_database,
+        staged_bootstrap,
+        previous_database,
+        previous_bootstrap,
+        Path(f"{staged_database}-wal"),
+        Path(f"{staged_database}-shm"),
+        Path(f"{staged_database}-journal"),
+    ):
+        candidate.unlink(missing_ok=True)
+
+
 class OwnerStatusResponse(BaseModel):
     owner_exists: bool
     owner_confirmed: bool
+    reset_required: bool = False
 
 
 class SqlcipherDiagnosticResponse(BaseModel):
@@ -783,6 +938,15 @@ class SessionStore:
                 raise HTTPException(status.HTTP_401_UNAUTHORIZED, "session_expired")
             return session
 
+    def active_key(self) -> bytes | None:
+        now = datetime.now(timezone.utc)
+        with self._lock:
+            for token, session in list(self._sessions.items()):
+                if session.expires_at <= now or not session.active:
+                    self._sessions.pop(token, None)
+            session = next(iter(self._sessions.values()), None)
+            return session.key if session is not None else None
+
     def clear(self) -> None:
         with self._lock:
             for session in self._sessions.values():
@@ -794,26 +958,29 @@ def _password_valid(stored_hash: str, password: str) -> bool:
     return verify_password(stored_hash, password)
 
 
-def _owner_row(connection: sqlite3.Connection) -> sqlite3.Row | None:
+def _owner_row(connection: sqlite.Connection) -> sqlite.Row | None:
     return connection.execute(
         "SELECT * FROM identity_owner LIMIT 1"
     ).fetchone()
 
 
-def _unlock_key(owner: sqlite3.Row, password: str) -> bytes | None:
+def _unlock_key(
+    owner: sqlite.Row, password: str, expected_key: bytes
+) -> bytes | None:
     if not _password_valid(owner["password_hash"], password):
         return None
     wrap_key = derive_key(password, owner["kdf_salt"])
     try:
-        return decrypt_bytes(
+        stored_key = decrypt_bytes(
             wrap_key, owner["wrapped_key"], f"owner-key:{owner['owner_id']}".encode()
         )
     except (InvalidTag, ValueError):
         return None
+    return expected_key if hmac.compare_digest(stored_key, expected_key) else None
 
 
 def _audit(
-    connection: sqlite3.Connection,
+    connection: sqlite.Connection,
     owner_id: str,
     key: bytes,
     event_type: str,
@@ -835,7 +1002,7 @@ def _audit(
 
 
 def _outbox(
-    connection: sqlite3.Connection,
+    connection: sqlite.Connection,
     owner_id: str,
     key: bytes,
     event_type: str,
@@ -862,7 +1029,7 @@ def _outbox(
 
 
 def _authorize(
-    connection: sqlite3.Connection,
+    connection: sqlite.Connection,
     session: Session,
     resource_type: str,
     operation: str,
@@ -902,7 +1069,7 @@ def _authorize(
         raise HTTPException(status.HTTP_403_FORBIDDEN, "consent_or_capability_denied")
 
 
-def _check_session(connection: sqlite3.Connection, session: Session) -> None:
+def _check_session(connection: sqlite.Connection, session: Session) -> None:
     owner = _owner_row(connection)
     if (
         not session.active
@@ -914,7 +1081,7 @@ def _check_session(connection: sqlite3.Connection, session: Session) -> None:
 
 
 def _record_resource(
-    connection: sqlite3.Connection,
+    connection: sqlite.Connection,
     session: Session,
     resource_type: str,
     resource_id: str,
@@ -1257,7 +1424,9 @@ def create_app(
         str(default_database_path()),
     )
     db_path = Path(configured_path)
+    recover_interrupted_backup_replacement(db_path)
     sessions = SessionStore()
+    database_state_lock = threading.RLock()
     import_previews: dict[str, dict[str, Any]] = {}
     import_previews_lock = threading.Lock()
     app = FastAPI(
@@ -1269,6 +1438,7 @@ def create_app(
         ),
     )
     app.state.database_path = db_path
+    app.state.bootstrap_path = bootstrap_path(db_path)
     app.state.sessions = sessions
     app.state.ipc_secret = ipc_secret
     app.state.dev_api = (
@@ -1278,6 +1448,18 @@ def create_app(
             or os.environ.get("LIFELEDGER_DEV_MODE") == "1"
         )
     )
+
+    def connection(path: str | Path = db_path, key: bytes | None = None):
+        selected_key = key or sessions.active_key()
+        if selected_key is None:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "database_locked")
+        return encrypted_connection(path, selected_key)
+
+    def transaction(path: str | Path = db_path, key: bytes | None = None):
+        selected_key = key or sessions.active_key()
+        if selected_key is None:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "database_locked")
+        return encrypted_transaction(path, selected_key)
 
     @app.exception_handler(HTTPException)
     async def api_http_error(request: Request, exc: HTTPException) -> JSONResponse:
@@ -1344,6 +1526,21 @@ def create_app(
 
     SessionDependency = Annotated[Session, Depends(get_session)]
 
+    def owner_status_state() -> tuple[bool, bool, bool]:
+        try:
+            owner_exists, owner_confirmed = read_bootstrap_status(db_path)
+        except DatabaseBootstrapError:
+            return False, False, True
+        setup_database = Path(f"{db_path}.setup")
+        setup_bootstrap = bootstrap_path(setup_database)
+        database_exists = db_path.exists() and db_path.stat().st_size > 0
+        reset_required = (
+            database_exists != owner_exists
+            or setup_database.exists()
+            or setup_bootstrap.exists()
+        )
+        return owner_exists, owner_confirmed, reset_required
+
     @app.get("/api/v1/health", tags=["System"])
     def health() -> dict[str, str | int]:
         return {"status": "ok", "mode": "offline", "pid": os.getpid()}
@@ -1372,12 +1569,47 @@ def create_app(
         tags=["Owner"],
     )
     def owner_status() -> OwnerStatusResponse:
-        with connection(db_path) as db:
-            owner = _owner_row(db)
+        owner_exists, owner_confirmed, reset_required = owner_status_state()
         return OwnerStatusResponse(
-            owner_exists=owner is not None,
-            owner_confirmed=bool(owner["confirmed"]) if owner else False,
+            owner_exists=owner_exists,
+            owner_confirmed=owner_confirmed,
+            reset_required=reset_required,
         )
+
+    @app.post(
+        "/api/v1/system/reset-synthetic-database",
+        status_code=status.HTTP_204_NO_CONTENT,
+        tags=["System"],
+    )
+    def reset_synthetic_database(request: ResetSyntheticDatabase) -> Response:
+        with database_state_lock:
+            sessions.clear()
+            known_files = (
+                db_path,
+                Path(f"{db_path}-wal"),
+                Path(f"{db_path}-shm"),
+                Path(f"{db_path}-journal"),
+                bootstrap_path(db_path),
+                Path(f"{db_path}.setup"),
+                bootstrap_path(Path(f"{db_path}.setup")),
+                Path(f"{db_path}.recovery"),
+                bootstrap_path(Path(f"{db_path}.recovery")),
+                Path(f"{db_path}.replace"),
+                bootstrap_path(Path(f"{db_path}.replace")),
+                Path(f"{db_path}.replace-old"),
+                bootstrap_path(Path(f"{db_path}.replace-old")),
+                Path(f"{db_path}.replace-in-progress"),
+                Path(f"{db_path}.recovery-in-progress"),
+                Path(f"{db_path}.recovery-wal"),
+                Path(f"{db_path}.recovery-shm"),
+                Path(f"{db_path}.recovery-journal"),
+                Path(f"{db_path}.replace-wal"),
+                Path(f"{db_path}.replace-shm"),
+                Path(f"{db_path}.replace-journal"),
+            )
+            for candidate in known_files:
+                candidate.unlink(missing_ok=True)
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.post(
         "/api/v1/owner/setup",
@@ -1386,84 +1618,108 @@ def create_app(
         tags=["Owner"],
     )
     def setup_owner(request: OwnerSetup) -> OwnerSetupResponse:
-        with transaction(db_path) as connection:
-            if _owner_row(connection) is not None:
+        with database_state_lock:
+            exists, _, reset_required = owner_status_state()
+            if exists:
                 raise HTTPException(status.HTTP_409_CONFLICT, "owner_already_exists")
+            if reset_required:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "synthetic_database_reset_required"
+                )
             owner_id = str(uuid.uuid4())
-            salt = new_salt()
             data_key = new_data_key()
-            wrapping_key = derive_key(request.password, salt)
-            wrapped_key = encrypt_bytes(
-                wrapping_key, data_key, f"owner-key:{owner_id}".encode()
+            salt, wrapped_key = create_database_key_wrapper(
+                owner_id, request.password, data_key
             )
             totp_secret = pyotp.random_base32()
             totp_ciphertext = encrypt_bytes(
                 data_key, totp_secret.encode(), f"owner-totp:{owner_id}".encode()
             )
-            connection.execute(
-                "INSERT INTO identity_owner(owner_id, password_hash, kdf_salt, "
-                "wrapped_key, totp_ciphertext, confirmed, last_totp_step) "
-                "VALUES (?, ?, ?, ?, ?, 0, NULL)",
-                (
-                    owner_id,
-                    hash_password(request.password),
-                    salt,
-                    wrapped_key,
-                    totp_ciphertext,
-                ),
+            setup_database = Path(f"{db_path}.setup")
+            setup_bootstrap = bootstrap_path(setup_database)
+            if setup_database.exists() or setup_bootstrap.exists():
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "synthetic_database_reset_required"
+                )
+            staged = initialize_database(setup_database, data_key)
+            try:
+                staged.execute(
+                    "INSERT INTO identity_owner(owner_id, password_hash, kdf_salt, "
+                    "wrapped_key, totp_ciphertext, confirmed, last_totp_step) "
+                    "VALUES (?, ?, ?, ?, ?, 0, NULL)",
+                    (
+                        owner_id,
+                        hash_password(request.password),
+                        salt,
+                        wrapped_key,
+                        totp_ciphertext,
+                    ),
+                )
+                consent_id = str(uuid.uuid4())
+                consent_payload = {
+                    "owner_id": owner_id,
+                    "resource_types": [
+                        "Patient",
+                        "Coverage",
+                        "DocumentReference",
+                        "MedicationStatement",
+                        "Backup",
+                    ],
+                    "operations": ["read", "write", "create", "restore"],
+                    "purpose": "health_record",
+                }
+                staged.execute(
+                    "INSERT INTO consent(consent_id, owner_id, status, payload) "
+                    "VALUES (?, ?, 'ACTIVE', ?)",
+                    (
+                        consent_id,
+                        owner_id,
+                        _seal(data_key, "consent", consent_id, consent_payload),
+                    ),
+                )
+                grant_id = str(uuid.uuid4())
+                capability_payload = {
+                    "owner_id": owner_id,
+                    "capabilities": [
+                        "READ_PATIENT",
+                        "WRITE_PATIENT",
+                        "READ_COVERAGE",
+                        "WRITE_COVERAGE",
+                        "READ_DOCUMENT",
+                        "WRITE_DOCUMENT",
+                        "READ_MEDICATION",
+                        "WRITE_MEDICATION",
+                        "CREATE_BACKUP",
+                        "RESTORE_BACKUP",
+                    ],
+                }
+                staged.execute(
+                    "INSERT INTO capability_grants(grant_id, owner_id, status, payload) "
+                    "VALUES (?, ?, 'ACTIVE', ?)",
+                    (
+                        grant_id,
+                        owner_id,
+                        _seal(data_key, "capability_grants", grant_id, capability_payload),
+                    ),
+                )
+                _audit(staged, owner_id, data_key, "OWNER_CREATED", {
+                    "display_name": request.display_name,
+                })
+                _outbox(staged, owner_id, data_key, "identity.user_created.v1", owner_id)
+                _outbox(staged, owner_id, data_key, "consent.granted.v1", consent_id)
+                staged.commit()
+                verify_integrity(staged)
+            finally:
+                staged.close()
+            write_bootstrap(
+                setup_database,
+                owner_id=owner_id,
+                salt=salt,
+                wrapped_key=wrapped_key,
+                owner_confirmed=False,
             )
-            consent_id = str(uuid.uuid4())
-            consent_payload = {
-                "owner_id": owner_id,
-                "resource_types": [
-                    "Patient",
-                    "Coverage",
-                    "DocumentReference",
-                    "MedicationStatement",
-                    "Backup",
-                ],
-                "operations": ["read", "write", "create", "restore"],
-                "purpose": "health_record",
-            }
-            connection.execute(
-                "INSERT INTO consent(consent_id, owner_id, status, payload) "
-                "VALUES (?, ?, 'ACTIVE', ?)",
-                (
-                    consent_id,
-                    owner_id,
-                    _seal(data_key, "consent", consent_id, consent_payload),
-                ),
-            )
-            grant_id = str(uuid.uuid4())
-            capability_payload = {
-                "owner_id": owner_id,
-                "capabilities": [
-                    "READ_PATIENT",
-                    "WRITE_PATIENT",
-                    "READ_COVERAGE",
-                    "WRITE_COVERAGE",
-                    "READ_DOCUMENT",
-                    "WRITE_DOCUMENT",
-                    "READ_MEDICATION",
-                    "WRITE_MEDICATION",
-                    "CREATE_BACKUP",
-                    "RESTORE_BACKUP",
-                ],
-            }
-            connection.execute(
-                "INSERT INTO capability_grants(grant_id, owner_id, status, payload) "
-                "VALUES (?, ?, 'ACTIVE', ?)",
-                (
-                    grant_id,
-                    owner_id,
-                    _seal(data_key, "capability_grants", grant_id, capability_payload),
-                ),
-            )
-            _audit(connection, owner_id, data_key, "OWNER_CREATED", {
-                "display_name": request.display_name,
-            })
-            _outbox(connection, owner_id, data_key, "identity.user_created.v1", owner_id)
-            _outbox(connection, owner_id, data_key, "consent.granted.v1", consent_id)
+            os.replace(setup_database, db_path)
+            os.replace(setup_bootstrap, bootstrap_path(db_path))
         return OwnerSetupResponse(
             owner_id=owner_id,
             totp_secret=totp_secret,
@@ -1474,25 +1730,52 @@ def create_app(
         )
 
     @app.post("/api/v1/owner/setup/resume", tags=["Owner"])
-    def resume_owner_setup(request: SetupResume) -> dict[str, str]:
-        with transaction(db_path) as db:
+    def resume_owner_setup(request: SetupResume) -> dict[str, str | bool]:
+        try:
+            unlocked = unlock_database_key(db_path, request.password)
+        except DatabaseBootstrapError as exc:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "database_bootstrap_invalid"
+            ) from exc
+        if unlocked is None:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
+        bootstrap_owner_id, data_key = unlocked
+        with transaction(db_path, data_key) as db:
             owner = _owner_row(db)
-            if owner is None or owner["confirmed"]:
+            if owner is None or owner["owner_id"] != bootstrap_owner_id:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, "pending_setup_not_found")
-            data_key = _unlock_key(owner, request.password)
-            if data_key is None:
+            if _unlock_key(owner, request.password, data_key) is None:
                 raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
-            secret = decrypt_bytes(
-                data_key,
-                owner["totp_ciphertext"],
-                f"owner-totp:{owner['owner_id']}".encode(),
-            ).decode()
-            _audit(db, owner["owner_id"], data_key, "OWNER_SETUP_RESUMED", {})
+            if owner["confirmed"]:
+                owner_salt = bytes(owner["kdf_salt"])
+                owner_wrapped_key = bytes(owner["wrapped_key"])
+                already_confirmed = True
+                secret = ""
+            else:
+                owner_salt = bytes(owner["kdf_salt"])
+                owner_wrapped_key = bytes(owner["wrapped_key"])
+                already_confirmed = False
+                secret = decrypt_bytes(
+                    data_key,
+                    owner["totp_ciphertext"],
+                    f"owner-totp:{owner['owner_id']}".encode(),
+                ).decode()
+            if not already_confirmed:
+                _audit(db, owner["owner_id"], data_key, "OWNER_SETUP_RESUMED", {})
+        if already_confirmed:
+            write_bootstrap(
+                db_path,
+                owner_id=bootstrap_owner_id,
+                salt=owner_salt,
+                wrapped_key=owner_wrapped_key,
+                owner_confirmed=True,
+            )
         return {
             "totp_secret": secret,
             "totp_uri": pyotp.TOTP(secret).provisioning_uri(
                 name="Owner", issuer_name="LifeLedger"
-            ),
+            ) if secret else "",
+            "owner_confirmed": already_confirmed,
         }
 
     @app.post(
@@ -1501,12 +1784,24 @@ def create_app(
         tags=["Owner"],
     )
     def confirm_owner(request: TotpConfirmation) -> SessionResponse:
-        with transaction(db_path) as connection:
+        try:
+            unlocked = unlock_database_key(db_path, request.password)
+        except DatabaseBootstrapError as exc:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "database_bootstrap_invalid"
+            ) from exc
+        if unlocked is None:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
+        bootstrap_owner_id, data_key = unlocked
+        with transaction(db_path, data_key) as connection:
             owner = _owner_row(connection)
-            if owner is None or owner["confirmed"]:
+            if (
+                owner is None
+                or owner["confirmed"]
+                or owner["owner_id"] != bootstrap_owner_id
+            ):
                 raise HTTPException(status.HTTP_404_NOT_FOUND, "pending_setup_not_found")
-            data_key = _unlock_key(owner, request.password)
-            if data_key is None:
+            if _unlock_key(owner, request.password, data_key) is None:
                 raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
             secret = decrypt_bytes(
                 data_key,
@@ -1522,6 +1817,15 @@ def create_app(
                 (step, owner["owner_id"]),
             )
             _audit(connection, owner["owner_id"], data_key, "OWNER_MFA_CONFIRMED", {})
+            owner_salt = bytes(owner["kdf_salt"])
+            owner_wrapped_key = bytes(owner["wrapped_key"])
+        write_bootstrap(
+            db_path,
+            owner_id=bootstrap_owner_id,
+            salt=owner_salt,
+            wrapped_key=owner_wrapped_key,
+            owner_confirmed=True,
+        )
         return SessionResponse(
             access_token=sessions.issue(owner["owner_id"], data_key),
             token_type="bearer",
@@ -1530,12 +1834,25 @@ def create_app(
 
     @app.post("/api/v1/owner/unlock", response_model=SessionResponse, tags=["Owner"])
     def unlock_owner(request: UnlockRequest) -> SessionResponse:
-        with transaction(db_path) as connection:
+        try:
+            unlocked = unlock_database_key(db_path, request.password)
+        except DatabaseBootstrapError as exc:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "database_bootstrap_invalid"
+            ) from exc
+        if unlocked is None:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
+        bootstrap_owner_id, data_key = unlocked
+        with transaction(db_path, data_key) as connection:
+            verify_integrity(connection)
             owner = _owner_row(connection)
-            if owner is None or not owner["confirmed"]:
+            if (
+                owner is None
+                or not owner["confirmed"]
+                or owner["owner_id"] != bootstrap_owner_id
+            ):
                 raise HTTPException(status.HTTP_409_CONFLICT, "owner_setup_required")
-            data_key = _unlock_key(owner, request.password)
-            if data_key is None:
+            if _unlock_key(owner, request.password, data_key) is None:
                 raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
             secret = decrypt_bytes(
                 data_key,
@@ -2728,35 +3045,58 @@ def create_app(
     def create_backup(
         request: BackupCreate, session: SessionDependency
     ) -> dict[str, str]:
-        with transaction(db_path) as connection:
-            _authorize(connection, session, "Backup", "create")
-            _audit(connection, session.owner_id, session.key, "BACKUP_CREATED", {})
+        with transaction(db_path) as db:
+            _authorize(db, session, "Backup", "create")
+            _audit(db, session.owner_id, session.key, "BACKUP_CREATED", {})
             _outbox(
-                connection,
+                db,
                 session.owner_id,
                 session.key,
                 "backup.created.v1",
                 session.owner_id,
             )
-        source = sqlite3.connect(db_path)
-        destination = sqlite3.connect(":memory:")
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix="lifeledger-backup-", suffix=".sqlite3", dir=db_path.parent
+        )
+        os.close(descriptor)
+        temporary_path = Path(temporary_name)
         try:
-            source.backup(destination)
-            raw = destination.serialize()
+            with connection(db_path, session.key) as source:
+                destination = connect_encrypted(
+                    temporary_path, session.key, create=True
+                )
+                try:
+                    source.backup(destination)
+                    destination.commit()
+                    verify_integrity(destination)
+                finally:
+                    destination.close()
+            encrypted_database = temporary_path.read_bytes()
         finally:
-            destination.close()
-            source.close()
-        if len(raw) > MAX_BACKUP_DATABASE_BYTES:
+            temporary_path.unlink(missing_ok=True)
+            Path(f"{temporary_path}-wal").unlink(missing_ok=True)
+            Path(f"{temporary_path}-shm").unlink(missing_ok=True)
+            Path(f"{temporary_path}-journal").unlink(missing_ok=True)
+        if len(encrypted_database) > MAX_BACKUP_DATABASE_BYTES:
             raise HTTPException(
                 status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "backup_size_out_of_range"
             )
+        backup_id = str(uuid.uuid4())
         salt = new_salt()
-        backup_key = derive_key(request.passphrase, salt)
+        wrapped_dek = encrypt_bytes(
+            derive_key(request.passphrase, salt),
+            session.key,
+            _backup_wrapper_aad(backup_id, 1),
+        )
         nonce = os.urandom(12)
-        ciphertext = AESGCM(backup_key).encrypt(nonce, raw, BACKUP_AAD)
+        ciphertext = AESGCM(derive_backup_object_key(session.key)).encrypt(
+            nonce, encrypted_database, _backup_payload_aad(backup_id, 1)
+        )
         envelope = {
             "format": "lifledger-backup",
-            "version": 1,
+            "version": 2,
+            "backup_id": backup_id,
+            "key_version": 1,
             "kdf": {
                 "name": "Argon2id",
                 "time_cost": ARGON2_TIME_COST,
@@ -2764,6 +3104,7 @@ def create_app(
                 "parallelism": ARGON2_PARALLELISM,
                 "salt": b64encode(salt),
             },
+            "wrapped_dek": b64encode(wrapped_dek),
             "cipher": {"name": "AES-256-GCM", "nonce": b64encode(nonce)},
             "ciphertext": b64encode(ciphertext),
         }
@@ -2798,81 +3139,38 @@ def create_app(
 
     @app.post("/api/v1/backup/restore", status_code=status.HTTP_204_NO_CONTENT, tags=["Backup"])
     def restore_backup(request: BackupRestore, session: SessionDependency) -> Response:
-        with transaction(db_path) as db:
-            _authorize(db, session, "Backup", "restore")
-        plaintext = decrypt_backup(request)
-        fd, temporary_name = tempfile.mkstemp(
-            prefix="lifledger-restore-", suffix=".sqlite3", dir=db_path.parent
-        )
-        os.close(fd)
-        temporary_path = Path(temporary_name)
-        replacement_path = db_path.with_suffix(db_path.suffix + ".previous")
-        try:
-            if len(plaintext) > MAX_BACKUP_DATABASE_BYTES:
-                raise ValueError("backup exceeds size limit")
-            temporary_path.write_bytes(plaintext)
-            restored = sqlite3.connect(
-                f"{temporary_path.as_uri()}?mode=ro", uri=True
-            )
-            restored.row_factory = sqlite3.Row
-            try:
-                check = restored.execute("PRAGMA integrity_check").fetchone()[0]
-                version = restored.execute(
-                    "SELECT value FROM metadata WHERE key = 'schema_version'"
-                ).fetchone()
-                restored_owner = _owner_row(restored)
-                tables = {
-                    row["name"]
-                    for row in restored.execute(
-                        "SELECT name FROM sqlite_master WHERE type = 'table'"
+        with open_backup_database(request) as (source, backup_key):
+            if not hmac.compare_digest(backup_key, session.key):
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_backup")
+            source_owner = _owner_row(source)
+            if (
+                source_owner is None
+                or source_owner["owner_id"] != session.owner_id
+                or not source_owner["confirmed"]
+            ):
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_backup")
+            with transaction(db_path) as target:
+                _authorize(target, session, "Backup", "restore")
+                check_backup_schema(source, target)
+                current_owner = _owner_row(target)
+                if current_owner is None or current_owner["owner_id"] != session.owner_id:
+                    raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
+                prior_totp_step = current_owner["last_totp_step"]
+                restored_totp_step = source_owner["last_totp_step"]
+                for table in reversed(BACKUP_TABLES):
+                    if table != "identity_owner":
+                        target.execute(f'DELETE FROM "{table}"')
+                copy_backup_tables(source, target, include_owner=False)
+                if restored_totp_step is not None:
+                    target.execute(
+                        "UPDATE identity_owner SET last_totp_step = ? WHERE owner_id = ?",
+                        (
+                            max(prior_totp_step or 0, restored_totp_step),
+                            session.owner_id,
+                        ),
                     )
-                }
-                if (
-                    check != "ok"
-                    or version is None
-                    or version["value"] != SCHEMA_VERSION
-                    or restored_owner is None
-                    or restored_owner["owner_id"] != session.owner_id
-                    or not restored_owner["confirmed"]
-                    or not {
-                        "identity_owner",
-                        "patients",
-                        "document_references",
-                        "medication_statements",
-                        "consent",
-                        "capability_grants",
-                        "audit",
-                        "event_outbox",
-                        "metadata",
-                    }.issubset(tables)
-                ):
-                    raise ValueError("backup database validation failed")
-            finally:
-                restored.close()
-            with connection(db_path) as current:
-                check = current.execute("PRAGMA integrity_check").fetchone()[0]
-                if check != "ok":
-                    raise HTTPException(status.HTTP_409_CONFLICT, "current_database_invalid")
-            os.replace(db_path, replacement_path)
-            try:
-                os.replace(temporary_path, db_path)
-                with transaction(db_path) as restored:
-                    _audit(restored, session.owner_id, session.key, "BACKUP_RESTORED", {})
-            except Exception:
-                if db_path.exists():
-                    db_path.unlink()
-                os.replace(replacement_path, db_path)
-                raise
-            replacement_path.unlink(missing_ok=True)
-            sessions.clear()
-        except HTTPException:
-            raise
-        except (OSError, sqlite3.Error, ValueError) as exc:
-            LOGGER.exception("Backup restore failed")
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "backup_restore_failed") from exc
-        finally:
-            temporary_path.unlink(missing_ok=True)
-            replacement_path.unlink(missing_ok=True)
+                _audit(target, session.owner_id, session.key, "BACKUP_RESTORED", {})
+        sessions.clear()
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.post(
@@ -2882,87 +3180,219 @@ def create_app(
         description="Recover into an empty local database, then unlock using the backed-up Owner credentials.",
     )
     def recover_backup(request: BackupRestore) -> Response:
-        source = open_backup_database(request)
-        try:
-            with transaction(db_path) as target:
-                existing_tables = {
-                    row[0] for row in target.execute(
-                        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'"
+        with database_state_lock:
+            _, _, reset_required = owner_status_state()
+            if reset_required or db_path.exists() or bootstrap_path(db_path).exists():
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "recovery_database_not_empty"
+                )
+            staging_database = Path(f"{db_path}.recovery")
+            staging_bootstrap = bootstrap_path(staging_database)
+            if staging_database.exists() or staging_bootstrap.exists():
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "synthetic_database_reset_required"
+                )
+            try:
+                with open_backup_database(request) as (source, data_key):
+                    staged = initialize_database(staging_database, data_key)
+                    try:
+                        try:
+                            check_backup_schema(source, staged)
+                        except ValueError as exc:
+                            raise HTTPException(
+                                status.HTTP_400_BAD_REQUEST, "invalid_backup"
+                            ) from exc
+                        for table in reversed(BACKUP_TABLES):
+                            staged.execute(f'DELETE FROM "{table}"')
+                        copy_backup_tables(source, staged)
+                        restored_owner = _owner_row(staged)
+                        if (
+                            restored_owner is None
+                            or not restored_owner["confirmed"]
+                            or len(restored_owner["kdf_salt"]) != 16
+                            or len(restored_owner["wrapped_key"]) != 60
+                        ):
+                            raise HTTPException(
+                                status.HTTP_400_BAD_REQUEST, "invalid_backup"
+                            )
+                        owner_id = restored_owner["owner_id"]
+                        owner_salt = bytes(restored_owner["kdf_salt"])
+                        owner_wrapped_key = bytes(restored_owner["wrapped_key"])
+                        staged.commit()
+                        verify_integrity(staged)
+                    finally:
+                        staged.close()
+                    write_bootstrap(
+                        staging_database,
+                        owner_id=owner_id,
+                        salt=owner_salt,
+                        wrapped_key=owner_wrapped_key,
+                        owner_confirmed=True,
                     )
-                }
-                if existing_tables != set(BACKUP_TABLES):
-                    raise HTTPException(status.HTTP_409_CONFLICT, "recovery_database_not_empty")
-                if any(
-                    target.execute(f'SELECT 1 FROM "{table}" LIMIT 1').fetchone()
-                    for table in BACKUP_TABLES if table != "metadata"
+                    db_path.parent.mkdir(parents=True, exist_ok=True)
+                    recovery_marker = Path(f"{db_path}.recovery-in-progress")
+                    recovery_marker.write_text("recover", encoding="ascii")
+                    try:
+                        os.replace(staging_database, db_path)
+                        os.replace(staging_bootstrap, bootstrap_path(db_path))
+                        recovery_marker.unlink()
+                    except Exception:
+                        db_path.unlink(missing_ok=True)
+                        bootstrap_path(db_path).unlink(missing_ok=True)
+                        recovery_marker.unlink(missing_ok=True)
+                        raise
+            except Exception:
+                for candidate in (
+                    staging_database,
+                    staging_bootstrap,
+                    Path(f"{staging_database}-wal"),
+                    Path(f"{staging_database}-shm"),
+                    Path(f"{staging_database}-journal"),
                 ):
-                    raise HTTPException(status.HTTP_409_CONFLICT, "recovery_database_not_empty")
-                metadata = target.execute("SELECT key, value FROM metadata").fetchall()
-                if len(metadata) != 1 or tuple(metadata[0]) != ("schema_version", SCHEMA_VERSION):
-                    raise HTTPException(status.HTTP_409_CONFLICT, "recovery_database_not_empty")
-                check_backup_schema(source, target)
-                target.execute("DELETE FROM metadata")
-                copy_backup_tables(source, target)
+                    candidate.unlink(missing_ok=True)
+                raise
             sessions.clear()
-        except HTTPException:
-            raise
-        except (sqlite3.Error, ValueError) as exc:
-            LOGGER.warning("Backup recovery failed: %s", type(exc).__name__)
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_backup") from exc
-        finally:
-            source.close()
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.post("/api/v1/backup/validate", status_code=204, tags=["Backup"])
     def validate_backup(request: BackupRestore, session: SessionDependency) -> Response:
-        source = open_backup_database(request)
-        try:
+        with open_backup_database(request) as (source, _):
             with transaction(db_path) as target:
                 _authorize(target, session, "Backup", "restore")
-                check_backup_schema(source, target)
-        except (sqlite3.Error, ValueError) as exc:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_backup") from exc
-        finally:
-            source.close()
+                try:
+                    check_backup_schema(source, target)
+                except ValueError as exc:
+                    raise HTTPException(
+                        status.HTTP_400_BAD_REQUEST, "invalid_backup"
+                    ) from exc
         return Response(status_code=204)
 
     @app.post("/api/v1/backup/replace", status_code=204, tags=["Backup"])
     def replace_backup(request: BackupReplace, session: SessionDependency) -> Response:
-        source = open_backup_database(request)
-        try:
-            with transaction(db_path) as target:
-                _authorize(target, session, "Backup", "restore")
-                check_backup_schema(source, target)
-                owner = _owner_row(target)
-                if owner is None or owner["owner_id"] != session.owner_id or not owner["confirmed"]:
-                    raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
-                key = _unlock_key(owner, request.password)
-                if key is None or not hmac.compare_digest(key, session.key):
-                    raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
-                secret = decrypt_bytes(
-                    key, owner["totp_ciphertext"], f"owner-totp:{owner['owner_id']}".encode()
-                ).decode()
-                step = _totp_step(secret, request.code, owner["last_totp_step"])
-                if step is None:
-                    raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code")
-                for table in reversed(BACKUP_TABLES):
-                    target.execute(f'DELETE FROM "{table}"')
-                copy_backup_tables(source, target)
-                restored_owner = _owner_row(target)
-                if restored_owner is not None and restored_owner["owner_id"] == session.owner_id:
-                    prior = restored_owner["last_totp_step"]
-                    target.execute(
-                        "UPDATE identity_owner SET last_totp_step = ? WHERE owner_id = ?",
-                        (max(step, prior) if prior is not None else step, session.owner_id),
+        with database_state_lock:
+            staging_database = Path(f"{db_path}.replace")
+            staging_bootstrap = bootstrap_path(staging_database)
+            marker = Path(f"{db_path}.replace-in-progress")
+            previous_database = Path(f"{db_path}.replace-old")
+            previous_bootstrap = bootstrap_path(previous_database)
+            if any(
+                path.exists()
+                for path in (
+                    staging_database,
+                    staging_bootstrap,
+                    marker,
+                    previous_database,
+                    previous_bootstrap,
+                )
+            ):
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "synthetic_database_reset_required"
+                )
+            with open_backup_database(request) as (source, backup_key):
+                source_owner = _owner_row(source)
+                if source_owner is None or not source_owner["confirmed"]:
+                    raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid_backup")
+                with transaction(db_path) as target:
+                    _authorize(target, session, "Backup", "restore")
+                    try:
+                        check_backup_schema(source, target)
+                    except ValueError as exc:
+                        raise HTTPException(
+                            status.HTTP_400_BAD_REQUEST, "invalid_backup"
+                        ) from exc
+                    current_owner = _owner_row(target)
+                    if (
+                        current_owner is None
+                        or current_owner["owner_id"] != session.owner_id
+                        or not current_owner["confirmed"]
+                    ):
+                        raise HTTPException(
+                            status.HTTP_401_UNAUTHORIZED, "invalid_credentials"
+                        )
+                    current_key = _unlock_key(
+                        current_owner, request.password, session.key
                     )
+                    if current_key is None:
+                        raise HTTPException(
+                            status.HTTP_401_UNAUTHORIZED, "invalid_credentials"
+                        )
+                    secret = decrypt_bytes(
+                        current_key,
+                        current_owner["totp_ciphertext"],
+                        f"owner-totp:{current_owner['owner_id']}".encode(),
+                    ).decode()
+                    step = _totp_step(
+                        secret, request.code, current_owner["last_totp_step"]
+                    )
+                    if step is None:
+                        raise HTTPException(
+                            status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code"
+                        )
+
+                try:
+                    staged = initialize_database(staging_database, backup_key)
+                    try:
+                        check_backup_schema(source, staged)
+                        for table in reversed(BACKUP_TABLES):
+                            staged.execute(f'DELETE FROM "{table}"')
+                        copy_backup_tables(source, staged)
+                        restored_owner = _owner_row(staged)
+                        if restored_owner is None or not restored_owner["confirmed"]:
+                            raise HTTPException(
+                                status.HTTP_400_BAD_REQUEST, "invalid_backup"
+                            )
+                        if restored_owner["owner_id"] == session.owner_id:
+                            prior_step = restored_owner["last_totp_step"]
+                            staged.execute(
+                                "UPDATE identity_owner SET last_totp_step = ? "
+                                "WHERE owner_id = ?",
+                                (
+                                    max(step, prior_step or 0),
+                                    session.owner_id,
+                                ),
+                            )
+                            restored_owner = _owner_row(staged)
+                        staged.commit()
+                        verify_integrity(staged)
+                        restored_owner_id = restored_owner["owner_id"]
+                        restored_salt = bytes(restored_owner["kdf_salt"])
+                        restored_wrapped_key = bytes(restored_owner["wrapped_key"])
+                    finally:
+                        staged.close()
+                    write_bootstrap(
+                        staging_database,
+                        owner_id=restored_owner_id,
+                        salt=restored_salt,
+                        wrapped_key=restored_wrapped_key,
+                        owner_confirmed=True,
+                    )
+                except (OSError, sqlite.Error, ValueError) as exc:
+                    LOGGER.exception("Backup replacement staging failed.")
+                    for candidate in (
+                        staging_database,
+                        staging_bootstrap,
+                        Path(f"{staging_database}-wal"),
+                        Path(f"{staging_database}-shm"),
+                        Path(f"{staging_database}-journal"),
+                    ):
+                        candidate.unlink(missing_ok=True)
+                    raise HTTPException(
+                        status.HTTP_500_INTERNAL_SERVER_ERROR,
+                        "backup_replace_failed",
+                    ) from exc
+                marker.write_text("replace", encoding="ascii")
+                try:
+                    os.replace(db_path, previous_database)
+                    os.replace(bootstrap_path(db_path), previous_bootstrap)
+                    os.replace(staging_database, db_path)
+                    os.replace(staging_bootstrap, bootstrap_path(db_path))
+                    marker.unlink()
+                except Exception:
+                    recover_interrupted_backup_replacement(db_path)
+                    raise
+                previous_database.unlink(missing_ok=True)
+                previous_bootstrap.unlink(missing_ok=True)
                 sessions.clear()
-        except HTTPException:
-            raise
-        except (sqlite3.Error, ValueError, InvalidTag) as exc:
-            LOGGER.warning("Backup replacement failed: %s", type(exc).__name__)
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "backup_restore_failed") from exc
-        finally:
-            source.close()
         return Response(status_code=204)
 
     @app.get("/api/v1/openapi.json", include_in_schema=False)

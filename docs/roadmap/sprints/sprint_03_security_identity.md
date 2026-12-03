@@ -67,12 +67,12 @@ TPM/Windows Hello, wenn verfügbar. Hardwareverlust darf die Daten nicht
 unwiederbringlich machen. Datenobjekte und Backupobjekte müssen AES-256-GCM
 verwenden. SQLite bleibt die lokale Referenzdatenbank; ein etabliertes
 Verschlüsselungsverfahren mit kryptografischem Integritätsschutz ist für die
-Datenbank zulässig. SQLite SEE wird nicht beschafft; Open-Source-Lösungen,
-einschließlich SQLCipher, werden zuerst im vorgeschalteten Sprint 02.5
-bewertet. Datenbank, WAL, Journal, SHM und temporäre Dateien müssen gegen
-unbefugten Zugriff geschützt oder nachweislich frei von sensiblen Inhalten
-sein. Auswahl und Schutz sämtlicher Artefakte werden in Sprint 02.5
-nachgewiesen; Sprint 03 darf diese Architektur nicht vorwegnehmen.
+Datenbank zulässig. SQLCipher 4.17.0 Community Edition ist in Sprint 02.5 als
+Referenzengine freigegeben; SQLite SEE wird nicht beschafft. Datenbank, WAL,
+Journal, SHM und temporäre Dateien müssen gegen unbefugten Zugriff geschützt
+oder nachweislich frei von sensiblen Inhalten sein. Die Produktintegration
+und die Nachweise dazu werden in Sprint 02.5 abgeschlossen; Sprint 03 setzt
+die freigegebene Architektur ohne erneute Grundsatzdiskussion voraus.
 
 Audit-Ausfälle allein dürfen eine ansonsten erfolgreiche Authentifizierung
 nicht blockieren. Der Ausfall muss als Security Event über einen unabhängigen
@@ -220,13 +220,14 @@ ausgewählt. Die Auswahl ist weder Integration noch technische Abnahme.
 
 | Kandidat | Eigenschaften | Bewertung für Sprint 03 |
 | --- | --- | --- |
-| [SQLCipher 4.17.0](https://github.com/sqlcipher/sqlcipher/releases/tag/v4.17.0) | Community-Edition, BSD-style; AES-256-CBC mit HMAC-SHA512 pro Seite. | **Ausgewählt am 03.12.2026** anstelle von 4.12.0 wegen des dort gemeldeten Integritätsprüfungsfehlers ab 4 GiB. Windows-Build, Wrapper/Packaging, WAL/SHM/Temp, Key-Bootstrap und Performance bleiben Gates. Community-Lizenzhinweise müssen ausgeliefert werden. |
+| [SQLCipher 4.17.0](https://github.com/sqlcipher/sqlcipher/releases/tag/v4.17.0) | Community-Edition, BSD-style; AES-256-CBC mit HMAC-SHA512 pro Seite. | **Als Sprint-02.5-Referenz freigegeben am 03.12.2026** anstelle von 4.12.0 wegen des dort gemeldeten Integritätsprüfungsfehlers ab 4 GiB. Windows-Diagnosebuild und Installer wurden in CI erfolgreich erstellt; der Owner meldet den synthetischen Engine-Test bestanden. Produktdatenbank-Integration, WAL/SHM/Temp/Crash, Key-Bootstrap, >4-GiB-Test und Performance bleiben Gates. Community-Lizenzhinweise müssen ausgeliefert werden. |
 | [SQLite3 Multiple Ciphers](https://github.com/utelle/SQLite3MultipleCiphers) | MIT-lizenziert. Die aktuelle Projektdokumentation beschreibt AES-256-GCM-SIV und XAES-256-GCM; der Quellbaum von v2.7.1 enthält diese Cipher-Implementierung nicht. | Nicht ausgewählt. Ein konkretes Release und Cipher wären vor einer erneuten Bewertung zu prüfen. Die APSW-Bindung erfordert größere Änderungen; Header-/Nebenartefakte bleiben nachzuweisen. |
 | [SQLite Encryption Extension (SEE)](https://sqlite.org/see/doc/release/www/readme.wiki) | Dokumentiert eine AES-256-GCM-Variante unter Windows; proprietäre, kostenpflichtige Erweiterung. | **Nicht beschaffen.** Die neue Regel nimmt den Kaufdruck weg; SEE kann erst bei einer späteren ausdrücklichen Kaufentscheidung wieder betrachtet werden. |
 
-**Nächster Schritt:** Sprint 02.5 integriert den ausgewählten SQLCipher-
-Release reproduzierbar und testet Integrität, Schlüssel-Bootstrap,
-Nebenartefakte und Windows-Packaging. SQLite WAL nutzt eine SHM-Datei als WAL-Index; dasselbe gilt nicht
+**Nächster Schritt:** Sprint 02.5 integriert den freigegebenen SQLCipher-
+Release reproduzierbar in die Produktdatenbank und testet Integrität,
+Schlüssel-Bootstrap, Nebenartefakte und Windows-Verhalten. SQLite WAL nutzt
+eine SHM-Datei als WAL-Index; dasselbe gilt nicht
 als Beleg für Inhaltsverschlüsselung. TEMP-Verhalten, Crash-/Restore-Pfade
 und alle persistenten Artefakte sind separat zu untersuchen. Ohne erfolgreiche
 Engine- und Integrationsnachweise beginnt die datenbankabhängige Umsetzung in

@@ -2,8 +2,12 @@
 
 Version: 1.0
 
-Status: SQLCipher 4.17.0 Community Edition selected on 2026-12-03; the isolated
-Windows diagnostic path is implemented, but the release gate remains open.
+Status: SQLCipher 4.17.0 Community Edition is the approved Sprint-02.5
+reference engine. Product DB-API integration, an external password-wrapped
+bootstrap record, and backup v2 are implemented in the current worktree.
+Linux backend/frontend tests pass; the updated Windows build and installer
+have not yet been run. Windows artifact, storage, performance, 4-GiB, security
+review and owner acceptance gates remain open.
 
 Owner: Platform Security
 
@@ -24,11 +28,12 @@ must provide:
 - backup, restore and repeatable upgrade support;
 - performance acceptable on the Windows reference system.
 
-The selected engine is SQLCipher 4.17.0 Community Edition, to be built from pinned
-upstream source. Do not rely on an unverified third-party binary wheel for
-release packaging. SQLite3 Multiple Ciphers 2.7.1 remains a documented
-alternative, not a second implementation target. Proprietary SQLite SEE
-remains excluded and unpurchased.
+The selected and owner-approved Sprint-02.5 reference engine is SQLCipher
+4.17.0 Community Edition, to be built from pinned upstream source. Do not rely
+on an unverified third-party binary wheel for release packaging. SQLite3
+Multiple Ciphers 2.7.1 remains a documented alternative, not a second
+implementation target. Proprietary SQLite SEE remains excluded and
+unpurchased.
 
 The selected page construction is AES-256-CBC with per-page HMAC-SHA512.
 This is permitted by the security contract: AES-256-GCM remains mandatory
@@ -100,27 +105,30 @@ SHM/WAL-index, rollback-journal headers and payloads separately. SQLCipher
 documents encrypted database pages in WAL and rollback journals, but that is
 not evidence that SHM/index and all transient files are safe.
 
-The current backup path serializes a database snapshot in memory, wraps it
-with AES-256-GCM, then restores by writing the decrypted snapshot to disk.
-When SQLCipher is introduced, restore must instead produce a correctly keyed
-SQLCipher database before the active database is replaced. Keep the
-backup-object AES-256-GCM envelope unchanged. Prove interruption-safe restore
-and inspect temporary/replacement files. Any plaintext snapshot that exists
-in process memory is subject to the project's declared Windows pagefile,
-hibernation and crash-dump threat boundary.
+Backup v2 creates a SQLCipher-encrypted snapshot, then encrypts that snapshot
+with AES-256-GCM and wraps the database DEK with an Argon2id-derived
+backup-passphrase key. Recovery stages an encrypted SQLCipher database;
+replacement stages a new encrypted database and matching bootstrap record
+before publishing them. The encrypted snapshot is held in process memory,
+which increases peak memory and is not suitable for unbounded multi-gigabyte
+backups. The configured backup size limit must be measured and reconciled with
+the 4-GiB integrity gate. Recovery/replacement markers exist, but explicit
+process-kill/power-loss tests and Windows durability/ACL validation remain
+open. Setup publication also needs interruption testing.
 
 ## 4. Key Bootstrap Gate
 
 The DB key is supplied after a local bootstrap decision. A database key or
 DEK unwrap must not be sent to storage or used as login evidence.
 
-The current `identity_owner.wrapped_key` is stored inside SQLite and therefore
-cannot bootstrap that same encrypted database. A reviewed Sprint 03 design
-must place the credential-protected DEK wrapper in a separate, minimal local
-bootstrap record (or an equivalent mechanism that is readable before opening
-SQLite). That record must be authenticated, atomically updated with the
-database, excluded from remote storage, and must not itself grant a session.
-The exact format and wrapper policy remain a Sprint 03 design gate.
+The current `identity_owner.wrapped_key` remains inside SQLite, so an
+additional minimal bootstrap JSON record stores the same Argon2id/AES-256-GCM
+password wrapper for pre-open DEK retrieval. The record is local and is not
+sent to remote storage. DEK unwrap is followed by SQLCipher and SQLite
+integrity checks and independent password/TOTP verification; it does not
+create a session. The format is implemented but has not received maintainer
+security review. Windows ACLs, atomic durability, tamper/replay behavior and
+setup crash recovery remain open gates.
 
 If the key is unavailable or integrity validation fails, the client fails
 closed and no health-data migration or API read occurs.
@@ -143,43 +151,29 @@ For Sprint 03, the DEK may derive from credential wrappers, but there must be
 no remote key escrow. Exact password, recovery and TPM/Hello wrapper formats
 remain blocked/owned by the dependent Sprint 03 design.
 
-### Proposed bootstrap and recovery design — review required
+### Implemented bootstrap and backup behavior — review and verification required
 
-The following is a proposal, not an accepted implementation contract. It
-requires maintainer security review before the database, login, credential
-change or restore paths use it.
+- New installations generate a random 256-bit DEK and wrap it with an
+  Argon2id-derived key and AES-256-GCM. The external record is written after a
+  staged SQLCipher database is created. Password and TOTP are validated
+  independently after opening the database.
+- Backup v2 includes an Argon2id/AES-256-GCM-wrapped DEK and an AES-256-GCM
+  payload containing a SQLCipher-encrypted snapshot. No plaintext DEK,
+  password, TOTP secret or recovery secret is exported.
+- Backup-passphrase recovery into an empty database and fresh-factor
+  replacement of an existing database are implemented. They use encrypted
+  staging files and bootstrap records. Recovery/replacement markers exist,
+  but interruption behavior must be failure-injection tested. Recovery Secret
+  wrapping is not implemented and remains required for full policy compliance.
+- Legacy/plaintext database files and inconsistent bootstrap pairs are never
+  opened as new databases. The desktop client offers a separately confirmed
+  reset for disposable synthetic data; do not use it on data that needs to be
+  retained. Old backup envelopes are rejected; there is no legacy DB migration.
 
-- New synthetic installations generate a random 256-bit DEK. Derive a
-  password wrapping key with Argon2id and a random salt. Authenticate the
-  wrapper and its format, KDF parameters, key version and opaque identity
-  using AES-256-GCM. Bound and validate untrusted parameters before KDF work.
-- The wrapper lives outside SQLite; no plaintext key, TOTP secret or password
-  verifier is written there. It grants no session. Use the unwrapped DEK to
-  open SQLCipher; validate the database and independently verify the password,
-  TOTP and replay state before creating an authorized session.
-- Avoid SQL tracing, URI parameters, process arguments, log output and
-  environment variables for key material. Prefer an explicitly reviewed
-  native key API; if a Python wrapper lacks it, its alternative and secret
-  handling must be reviewed before adoption.
-- Installation and credential changes need a documented crash-safe generation
-  protocol covering both the database and wrapper. Keep the prior complete
-  generation until the new generation is durably published and verified.
-  Startup rejects incomplete or ambiguous generations; it must never silently
-  create a new database or discard an old one.
-- An encrypted backup requires independently protected DEK wrappers for the
-  backup passphrase and recovery secret, plus an authenticated versioned
-  AES-256-GCM backup payload. Specify whether credential-wrapped keys may be
-  included in the exported encrypted backup under the no-keys-to-storage
-  policy before implementing it. A recovery credential does not authenticate
-  or create a session.
-- Restore validates the entire envelope and content, stages only an encrypted
-  SQLCipher database and its compatible bootstrap generation, and publishes
-  them using a tested interruption-safe protocol. Test interruptions before
-  and after each durable publication step. Do not delete the previous
-  generation until a verified commit; retain it if rollback is uncertain.
-- Old synthetic databases and backup formats are rejected explicitly; no
-  migration or implicit deletion is added. Explicit user confirmation remains
-  necessary before discarding a synthetic installation.
+The Python DB-API binding is built from pinned `sqlcipher3` source against
+the pinned SQLCipher amalgamation and OpenSSL. The Linux build and smoke test
+passed locally; the changed Windows wheel, DLL loading, PyInstaller bundle,
+installer and owner-run test remain unverified.
 
 The design must also define nonce allocation and per-key usage limits, key
 separation across database/object/backup/wrapper purposes, error handling,
@@ -246,9 +240,22 @@ by the desktop IPC secret and an authenticated Owner session. This does not
 implement SQLCipher as the product database engine; the existing database
 remains unchanged.
 
-The workflow has not yet produced a Windows artifact: the repository's recent
-GitHub Actions runs were marked `action_required` without jobs. Windows build,
-installer startup, runtime behavior and downloadable artifact therefore
-remain unverified until the workflow is allowed to run. The bootstrap,
-recovery, WAL/SHM, backup/restore, performance and 4-GiB gates above also remain
-open.
+GitHub Actions run 47151795337 completed successfully and produced unsigned
+MSI and NSIS installers. The workflow built the pinned SQLCipher CLI, ran the
+Windows backend tests, packaged the sidecar, built the desktop installers and
+passed the MSI startup/shutdown smoke test. The owner reported the following
+synthetic diagnostic results from the Windows client: SQLCipher 4.17.0
+community; encrypted temporary database; in-memory temporary database
+storage; correct key accepted; wrong key rejected; tampering rejected; and
+temporary files removed. This is evidence for the isolated diagnostic only.
+It does not establish product-database integration, an end-to-end offline
+acceptance, WAL/SHM/journal/crash handling, backup/restore, >4-GiB integrity
+behavior or performance.
+
+The remaining gates include verifying the Windows DB-API/installer build;
+completing the recovery-secret wrapper; persistent side-artifact analysis;
+setup/recovery/replacement interruption tests; greater-than-4-GiB integrity
+testing; performance on the reference Windows system; a user-run offline test
+of the current application; and documented Maintainer Security Review and
+Sprint acceptance. Independent Security Review is required before beta,
+production use or real health data.

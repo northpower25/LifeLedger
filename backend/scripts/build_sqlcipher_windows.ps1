@@ -76,8 +76,19 @@ PRAGMA cipher_version;
         Pop-Location
     }
 
+    python (Join-Path $PSScriptRoot "build_sqlcipher_python.py") `
+        --amalgamation $sqlcipherSource `
+        --output $dist `
+        --openssl-include (Join-Path $opensslInstall "include") `
+        --openssl-lib $cryptoLibrary.DirectoryName
+    if ($LASTEXITCODE -ne 0) { throw "Building the pinned SQLCipher DB-API extension failed ($LASTEXITCODE)." }
+
     Copy-Item -LiteralPath (Join-Path $sqlcipherSource "sqlite3.exe") -Destination (Join-Path $dist "sqlite3.exe")
     Copy-Item -LiteralPath $cryptoRuntime.FullName -Destination (Join-Path $dist $cryptoRuntime.Name)
+    $licenses = Join-Path $dist "licenses"
+    New-Item -ItemType Directory -Force -Path $licenses | Out-Null
+    Copy-Item -LiteralPath (Join-Path $sqlcipherSource "LICENSE.md") -Destination (Join-Path $licenses "SQLCipher-LICENSE.txt")
+    Copy-Item -LiteralPath (Join-Path $opensslSource "LICENSE.txt") -Destination (Join-Path $licenses "OpenSSL-LICENSE.txt")
     if ($env:GITHUB_ENV) {
         Add-Content -LiteralPath $env:GITHUB_ENV -Value "LIFELEDGER_SQLCIPHER_CLI=$(Join-Path $dist 'sqlite3.exe')"
         Add-Content -LiteralPath $env:GITHUB_ENV -Value "LIFELEDGER_SQLCIPHER_CRYPTO_DLL=$(Join-Path $dist $cryptoRuntime.Name)"

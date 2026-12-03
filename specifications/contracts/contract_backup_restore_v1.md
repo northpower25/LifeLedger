@@ -54,6 +54,16 @@ Authentication Recovery-Codes bleiben von beiden Data-Recovery-Credentials
 getrennt. Ein erfolgreicher DEK-Unwrap beweist weder Anmeldung noch
 Session-Berechtigung.
 
+**Owner-Entscheidung vom 03.12.2026:** Ein verschlüsseltes Backup darf
+verschlüsselte DEK-Wrapper für die Backup-Passphrase und für das Backup
+Recovery Secret enthalten. Nicht zulässig sind Klartext-DEK, Passwörter,
+Recovery Secret, TOTP-Secrets oder Windows Hello-Secrets im Backup.
+Die Wrapper müssen unabhängig nutzbar und kryptografisch an Format und
+Backupgeneration gebunden sein. Konkrete KDF-/Wrapperparameter,
+Integritätsbindung, Rotation, Limits und crash-sichere Erneuerung sind
+technische Sprint-02.5-/Sprint-03-Arbeit und vor dem Einsatz zu spezifizieren
+und zu testen.
+
 Sprint 03 verlangt vollständige Verschlüsselung lokaler Datenbestände im
 Ruhezustand, einschließlich Datenbank, WAL, SHM, temporärer Dateien, Backups
 und Dokumentenspeicher. Der First Offline Slice verschlüsselt Payloads, lässt

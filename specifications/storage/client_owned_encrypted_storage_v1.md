@@ -2,8 +2,9 @@
 
 Version: 1.0
 
-Status: Engineering contract; implementation blocked until the SQLite and
-bootstrap gates below are closed.
+Status: Owner-approved engineering contract; implementation and acceptance
+remain blocked until the SQLite, bootstrap, artifact and Windows evidence
+gates below are closed.
 
 Owner: Platform Core + VitaFabric
 
@@ -14,8 +15,17 @@ requirements. It does not implement synchronization, Windows Hello,
 recovery codes, authentication changes or a cloud provider.
 
 All authoritative health logic, validation, provenance, consent, capability
-checks and conflict resolution remain in VitaFabric. Storage and backup
-adapters are untrusted encrypted persistence only.
+checks and conflict resolution remain in VitaFabric. Storage is an
+interchangeable infrastructure component with no health logic. Storage and
+backup adapters are untrusted encrypted persistence only.
+
+Semantic metadata, including FHIR content, titles, filenames, patient linkage,
+provenance and document hashes, is encrypted inside the client-protected
+object. A protocol may expose only the minimum opaque routing, version and
+transfer fields needed to operate; each field must have a documented purpose
+and must not disclose health semantics. The owner confirmed this limited
+metadata exposure on 2026-12-03. The complete visible field set and retention
+behavior are an implementation evidence item.
 
 ## 2. Data and Backup Envelope
 
@@ -78,6 +88,14 @@ coordination and is not integrated into a storage or sync path.
 The random 256-bit DEK belongs to the authorized client/user trust boundary.
 The storage backend never receives it or any credential capable of deriving
 it.
+
+An encrypted backup may contain wrapped DEKs for the Backup Passphrase and
+Backup Recovery Secret, as approved by the owner on 2026-12-03. It must never
+contain a plaintext DEK, password, Recovery Secret, TOTP secret or Windows
+Hello secret. Wrapper format, independent recovery behavior, authenticated
+binding to backup generation, limits and rotation must be specified and
+verified before backup implementation is considered accepted. Unwrapping a
+DEK never authenticates a user or creates a session.
 
 The V1 envelope contains an integer `key_version` but no `key_id`.
 The version contains no key or key derivation parameter. Key wrapping,

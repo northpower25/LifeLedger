@@ -46,6 +46,33 @@ test("backup recovery warns about offline storage in both languages", async () =
   expect(screen.getByText(/Anyone with the backup and its passphrase/)).toBeTruthy();
 });
 
+test("legacy local storage requires explicit discard before setup or recovery", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  let reset = false;
+  mocks.api.mockImplementation(async (path: string, options: RequestInit = {}) => {
+    if (path === "/owner/status") {
+      return reset
+        ? { owner_exists: false, owner_confirmed: false, reset_required: false }
+        : { owner_exists: false, owner_confirmed: false, reset_required: true };
+    }
+    if (path === "/system/reset-synthetic-database") {
+      expect(options.method).toBe("POST");
+      expect(JSON.parse(String(options.body))).toEqual({ confirmation: "DISCARD_SYNTHETIC_DATA" });
+      reset = true;
+      return {};
+    }
+    throw new Error(`Unexpected request: ${path}`);
+  });
+
+  render(<App />);
+  expect(await screen.findByRole("button", { name: "Synthetische Datenbank verwerfen" })).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Lokalen Owner anlegen" })).toBeNull();
+  expect(screen.queryByRole("heading", { name: "Aus Backup wiederherstellen" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Synthetische Datenbank verwerfen" }));
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(await screen.findByRole("heading", { name: "Lokalen Owner anlegen" })).toBeTruthy();
+});
+
 test("backup creation rejects thirteen supplementary Unicode codepoints", async () => {
   mocks.api.mockImplementation(async (path: string) => {
     if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };

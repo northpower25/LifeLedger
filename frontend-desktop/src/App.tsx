@@ -9,7 +9,7 @@ import { createDocumentPreview, DocumentAttachment, DocumentPreview, documentCon
 import { Locale, message } from "./i18n";
 import { countries, countryCode } from "./countries";
 
-type OwnerStatus = { owner_exists: boolean; owner_confirmed: boolean };
+type OwnerStatus = { owner_exists: boolean; owner_confirmed: boolean; reset_required: boolean };
 type TimelineEntry = {
   occurred_at: string;
   resource_type: string;
@@ -236,6 +236,7 @@ export default function App() {
   const selectedPatientRef = useRef("");
   const documentInput = useRef<HTMLInputElement>(null);
   const [recovering, setRecovering] = useState(false);
+  const [resettingDatabase, setResettingDatabase] = useState(false);
   const [recoveryStatus, setRecoveryStatus] = useState("");
   const [replacementBackup, setReplacementBackup] = useState("");
   const [replacementPassword, setReplacementPassword] = useState("");
@@ -371,7 +372,7 @@ export default function App() {
       });
       setTotpSecret(result.totp_secret);
       setTotpUri(result.totp_uri);
-      setOwnerStatus({ owner_exists: true, owner_confirmed: false });
+      setOwnerStatus({ owner_exists: true, owner_confirmed: false, reset_required: false });
     });
   }
 
@@ -384,7 +385,7 @@ export default function App() {
       setToken(session.access_token);
       setTotpSecret("");
       setTotpUri("");
-      setOwnerStatus({ owner_exists: true, owner_confirmed: true });
+      setOwnerStatus({ owner_exists: true, owner_confirmed: true, reset_required: false });
       await refreshPatients(session.access_token);
     });
   }
@@ -811,7 +812,7 @@ export default function App() {
       setReplacementBackup("");
       setReplacementPassword("");
       setReplacementCode("");
-      setOwnerStatus({ owner_exists: true, owner_confirmed: true });
+      setOwnerStatus({ owner_exists: true, owner_confirmed: true, reset_required: false });
       setRecoveryStatus(text("recoverySucceeded"));
     } catch {
       setBackupError(text("replacementFailed"));
@@ -846,13 +847,34 @@ export default function App() {
       setReplacementPassword("");
       setReplacementCode("");
       form.reset();
-      setOwnerStatus({ owner_exists: true, owner_confirmed: true });
+      setOwnerStatus({ owner_exists: true, owner_confirmed: true, reset_required: false });
       setRecoveryStatus(text("recoverySucceeded"));
     } catch (error) {
       setError(error instanceof Error && error.message === "recovery_database_not_empty"
         ? text("recoveryNotEmpty") : text("recoveryFailed"));
     } finally {
       setRecovering(false);
+    }
+  }
+
+  async function resetSyntheticDatabase() {
+    if (!window.confirm(text("resetSyntheticConfirm"))) return;
+    setResettingDatabase(true);
+    setError("");
+    setRecoveryStatus("");
+    try {
+      await api("/system/reset-synthetic-database", {
+        method: "POST",
+        body: JSON.stringify({ confirmation: "DISCARD_SYNTHETIC_DATA" }),
+      });
+      setOwnerStatus(await api<OwnerStatus>("/owner/status"));
+      setPassword("");
+      setTotp("");
+      setRecoveryStatus(text("resetSyntheticSucceeded"));
+    } catch {
+      setError(text("resetSyntheticFailed"));
+    } finally {
+      setResettingDatabase(false);
     }
   }
 
@@ -921,7 +943,17 @@ export default function App() {
             : backupOverdue(latestBackup.saved_at, now) && <p className="warning" role="note">{text("backupReminder").replace("{days}", String(age))}</p>
       )}
 
-      {!token && !totpSecret && ownerStatus?.owner_exists === false && (
+      {!token && ownerStatus?.reset_required && (
+        <section className="card narrow">
+          <h2>{text("resetSyntheticTitle")}</h2>
+          <p className="warning" role="note">{text("resetSyntheticWarning")}</p>
+          <button type="button" className="secondary" disabled={resettingDatabase} onClick={resetSyntheticDatabase}>
+            {resettingDatabase ? text("resetSyntheticRunning") : text("resetSyntheticAction")}
+          </button>
+        </section>
+      )}
+
+      {!token && !ownerStatus?.reset_required && !totpSecret && ownerStatus?.owner_exists === false && (
         <>
           <form className="card narrow" onSubmit={setup}>
             <h2>{text("setup")}</h2>
@@ -940,7 +972,7 @@ export default function App() {
         </>
       )}
 
-      {!token && !totpSecret && ownerStatus?.owner_exists && !ownerStatus.owner_confirmed && (
+      {!token && !ownerStatus?.reset_required && !totpSecret && ownerStatus?.owner_exists && !ownerStatus.owner_confirmed && (
         <form className="card narrow" onSubmit={resumeSetup}>
           <h2>{text("resumeSetup")}</h2>
           <label>{text("password")}<PasswordInput normalize value={password} onChange={setPassword} errorMessage={text("passwordLengthError")} /></label>
@@ -948,7 +980,7 @@ export default function App() {
         </form>
       )}
 
-      {!token && totpSecret && (
+      {!token && !ownerStatus?.reset_required && totpSecret && (
         <form className="card narrow" onSubmit={confirmSetup}>
           <h2>{text("confirm")}</h2>
           <p>{text("totpSetup")}</p>
@@ -959,7 +991,7 @@ export default function App() {
         </form>
       )}
 
-      {!token && !totpSecret && ownerStatus?.owner_confirmed && (
+      {!token && !ownerStatus?.reset_required && !totpSecret && ownerStatus?.owner_confirmed && (
         <form className="card narrow" onSubmit={unlock}>
           <h2>{text("unlock")}</h2>
           <label>{text("password")}<PasswordInput normalize value={password} onChange={setPassword} errorMessage={text("passwordLengthError")} /></label>
