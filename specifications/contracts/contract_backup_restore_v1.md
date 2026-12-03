@@ -26,22 +26,33 @@ festgelegt:
 - **Authentication Recovery:** Recovery-Codes zur Wiederherstellung des
   Anmeldezugangs nach Verlust des TOTP-Geräts. Diese Codes sind kein
   Datenentschlüsselungs- oder Backup-Credential und dürfen nicht alle Faktoren
-  deaktivieren oder ohne Eigentumsnachweis Zugang gewähren.
+  deaktivieren oder ohne Eigentumsnachweis Zugang gewähren. Es werden zehn
+  einmalig nutzbare Codes erzeugt und als Hash gespeichert; sie sind
+  widerrufbar, rotierbar und auditierbar.
 - **Data Recovery:** Ein Backup Recovery Secret für verschlüsselte Daten nach
   Geräteverlust oder Anwendungsneuinstallation. Die Wiederherstellung darf
   nicht ausschließlich vom ursprünglichen TPM oder Windows Hello abhängen.
   Sie setzt ein intaktes, zugängliches Backup und das zugehörige Secret
   voraus; nach dem letzten Backup entstandene Änderungen sind nicht enthalten.
+  Die vorhandene Backup-Passphrase bleibt erhalten; sowohl sie als auch das
+  zusätzliche Backup Recovery Secret können zum Entschlüsseln von Backups
+  verwendet werden. Das Recovery Secret ist kein Login und darf keine Session
+  oder Benutzeridentität erzeugen. Nach dem Entschlüsseln müssen neue
+  Authentifizierungs-Credentials und TOTP registriert werden; erst ein
+  anschließender normaler Login erstellt eine Session.
 
-Das DEK soll laut Produktentscheidung durch passwortbasierte Ableitung, Backup
-Recovery Secret und optional TPM/Windows Hello geschützt werden. Die genaue
-Schlüsselhierarchie, Envelope-Form, Secret-Erzeugung und -Rotation, die
-Bestätigung des Eigentums, der Wiederherstellungsablauf und der Umgang mit
-Authentifizierungs-Credentials im Backup sind noch nicht technisch
-spezifiziert. Insbesondere ist offen, ob das bestehende Backup-Passphrase-
-Verfahren bestehen bleibt oder durch ein separates Recovery Secret ergänzt
-wird. Keines der Verfahren darf implementiert oder als verfügbar beschrieben
-werden, bevor diese Punkte in einem geprüften Vertragsupdate festgelegt sind.
+  Die Mindestlänge der Backup-Passphrase wird für Sprint 03 auf 14 Zeichen
+  vereinheitlicht und im aktuellen Sprint-03-Arbeitsstand umgesetzt. Eine
+  Legacy-Migration für inkompatible synthetische Backups ist nicht vorgesehen.
+
+Ein einzelner DEK schützt alle geschützten Daten einschließlich Backups und
+wird über passwortbasierte Ableitung, Backup Recovery Secret und
+optional TPM/Windows Hello geschützt. Die genaue Schlüsselhierarchie,
+Envelope-Form, Secret-Erzeugung und -Rotation, Eigentumsnachweis,
+Backup-Wrapper und Absturzverhalten sind technische Entwurfsaufgaben.
+Authentication Recovery-Codes bleiben von beiden Data-Recovery-Credentials
+getrennt. Ein erfolgreicher DEK-Unwrap beweist weder Anmeldung noch
+Session-Berechtigung.
 
 Sprint 03 verlangt vollständige Verschlüsselung lokaler Datenbestände im
 Ruhezustand, einschließlich Datenbank, WAL, SHM, temporärer Dateien, Backups
@@ -50,6 +61,13 @@ aber SQLite-Metadaten sichtbar und erfüllt das neue Ziel nicht. Die konkrete
 Umsetzung und der Nachweis für Journale, Backup-Snapshots, Absturzpfade und
 betriebssystemseitig erzeugte Artefakte sind noch zu spezifizieren.
 Same-User-Isolation ist ausdrücklich nicht zugesichert.
+
+Für inkompatible synthetische Installationen und Backups werden keine
+Migrationspfade entwickelt; sie dürfen ausdrücklich verworfen und neu
+initialisiert werden. `schema_version`, `identity_version`, `crypto_version`
+und `backup_format_version` sind als Vorbereitung für spätere
+Produktivmigrationen vorzusehen. Produktivmigrationen sind nicht Teil von
+Sprint 03.
 
 Für den Backup-Restore gilt als Sprint-03-Abnahmeziel ≤ 30 Sekunden mit einem
 synthetischen Testdatensatz. Datensatz, Testhardware, Messgrenzen und Verfahren
@@ -267,6 +285,9 @@ Minimum:
 14 characters
 ```
 
+Hinweis: Der ursprüngliche First Slice akzeptierte 12 Zeichen; der aktuelle
+Sprint-03-Arbeitsstand verlangt mindestens 14 Zeichen.
+
 Recommended:
 
 ```text
@@ -459,6 +480,10 @@ Unrecoverable Corruption
 
 Missing Passphrase
 
+Sprint 03 also permits the Backup Recovery Secret instead of the passphrase
+for backup decryption. Recovery remains impossible without an intact backup
+and a valid supported Data Recovery credential.
+
 ---
 
 # Audit Requirements
@@ -498,6 +523,13 @@ Restore process requires:
 ```text
 Authenticated User
 ```
+
+For Sprint 03 device-loss Data Recovery, importing and decrypting a backup
+with a valid Data Recovery credential is an explicitly scoped exception to
+the authenticated restore flow. It does not create a session or authorize
+health-data access: new credentials and TOTP must be registered for the
+recovered User ID, followed by a normal login. Existing authenticated restore
+and replacement permissions are not relaxed.
 
 Restore does NOT automatically grant:
 

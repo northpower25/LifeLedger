@@ -252,11 +252,36 @@ is not yet the versioned Sprint 03 API schema. Before implementing either
 method, update and version the API schemas, routes, errors, audit behavior,
 and session invalidation rules against
 [`identity-authentication-sprint03.md`](../security/identity-authentication-sprint03.md).
-Authentication-method changes require re-authentication, new-method
-registration and atomic storage; failed registration or storage leaves the
-previous method active. After a successful commit the session ends and only
-the new method may be used. Detailed request/response and crash-safe rollback
-semantics remain to be specified.
+The decided method-change flow requires re-authentication, registration and
+testing of the new method, atomic activation, revocation of the previous
+method, and session termination. Failed registration, testing or storage
+leaves the previous method active. After a successful commit only the new
+method may be used. API request/response shapes, crash-safe rollback and
+native-provider cleanup are implementation design tasks, not pending product
+decisions.
+
+Sprint 03 supports only local Windows accounts on Windows 10 22H2+ and
+Windows 11; Microsoft Accounts, Entra ID, Active Directory, domain and hybrid
+accounts are excluded. LifeLedger password validation is Unicode NFC, no
+trimming, minimum 14 Unicode codepoints, identically enforced by client and
+API. Backup passphrase rules remain separate.
+
+The Backup Passphrase minimum is separately set to 14 characters and is
+implemented in the current Sprint 03 working branch.
+The authentication audit-store failure policy in the
+[Sprint 03 specification](../security/identity-authentication-sprint03.md)
+requires successful authentication not to be blocked solely by audit failure,
+but requires a separate security-event report; factor and authorization checks
+and replay protection remain mandatory.
+
+Ten Recovery Codes are single-use, hash-stored, revocable and rotatable
+Authentication Recovery credentials. They permit only the TOTP-replacement
+recovery flow and do not directly grant health-data access or unwrap the DEK.
+The Backup Passphrase and
+Backup Recovery Secret are separate Data Recovery credentials that can decrypt
+backups. The Backup Recovery Secret must not create an authenticated session;
+restore requires new credentials and TOTP enrollment bound to the recovered
+internal User ID, followed by a normal login.
 
 ---
 

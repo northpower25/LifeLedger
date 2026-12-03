@@ -5,8 +5,10 @@
 **Einordnung, 02.12.2026:** Diese Bewertung ist historisch. Sprint 02
 hat inzwischen [eigene Erweiterungsverträge](sprint_02_fhir_foundation.md);
 Sprint 03 wurde als [03A Foundation und 03B Native Platform Identity](sprint_03_security_identity.md)
-neu geplant. Dessen optionale Erweiterungen sind Ziele und bedürfen vor
-Implementierung weiterhin eigener Entscheidungen und Vertragsfreigaben.
+neu geplant. Der Projekteigentümer hat den gesamten 03A/03B-Produktscope
+konsolidiert entschieden; technische Designs, Vertragsabgleich, Tests und
+Security-Reviews bleiben Implementierungsarbeit, keine offenen
+Produktentscheidungen.
 
 **Statusaktualisierung, 30.11.2026:** Der Projekteigentümer meldet die
 Windows-Offline-Journey W01–W10 als erfolgreich und hat Sprint 05 für die

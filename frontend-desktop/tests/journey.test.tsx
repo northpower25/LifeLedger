@@ -12,6 +12,60 @@ afterEach(() => {
   mocks.api.mockReset();
 });
 
+test("owner password validation counts NFC-normalized codepoints", async () => {
+  mocks.api.mockResolvedValue({ owner_exists: false, owner_confirmed: false });
+  render(<App />);
+  const input = await screen.findByLabelText("Passwort (mindestens 14 Zeichen)") as HTMLInputElement;
+
+  fireEvent.change(input, { target: { value: "a".repeat(12) + "e\u0301" } });
+  expect(input.checkValidity()).toBe(false);
+  fireEvent.change(input, { target: { value: "a".repeat(13) + "e\u0301" } });
+  expect(input.checkValidity()).toBe(true);
+  fireEvent.change(input, { target: { value: "😀".repeat(7) } });
+  expect(input.checkValidity()).toBe(false);
+  fireEvent.change(input, { target: { value: " " + "😀".repeat(13) } });
+  expect(input.checkValidity()).toBe(true);
+});
+
+test("backup passphrase validation enforces the fourteen-character boundary", async () => {
+  mocks.api.mockResolvedValue({ owner_exists: false, owner_confirmed: false });
+  render(<App />);
+  const input = await screen.findByLabelText("Backup-Passphrase") as HTMLInputElement;
+
+  fireEvent.change(input, { target: { value: "a".repeat(13) } });
+  expect(input.checkValidity()).toBe(false);
+  fireEvent.change(input, { target: { value: "a".repeat(14) } });
+  expect(input.checkValidity()).toBe(true);
+});
+
+test("backup recovery warns about offline storage in both languages", async () => {
+  mocks.api.mockResolvedValue({ owner_exists: false, owner_confirmed: false });
+  render(<App />);
+  expect(await screen.findByText(/Wer das Backup und seine Passphrase besitzt/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Language"), { target: { value: "en" } });
+  expect(screen.getByText(/Anyone with the backup and its passphrase/)).toBeTruthy();
+});
+
+test("backup creation rejects thirteen supplementary Unicode codepoints", async () => {
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
+    if (path === "/owner/unlock") return { access_token: "synthetic-token" };
+    if (path === "/backup/history" || path === "/patients") return [];
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), { target: { value: "synthetic-password" } });
+  fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
+  const form = (await screen.findByRole("button", { name: "Verschlüsseltes Backup erstellen" })).closest("form")!;
+  const input = within(form).getByLabelText("Backup-Passphrase") as HTMLInputElement;
+  expect(screen.getByText(/Wer das Backup und seine Passphrase besitzt/)).toBeTruthy();
+  fireEvent.change(input, { target: { value: "😀".repeat(13) } });
+  fireEvent.submit(form);
+  expect(screen.getByText("Bitte eine Backup-Passphrase mit 14 bis 256 Zeichen eingeben.")).toBeTruthy();
+  expect(mocks.api.mock.calls.some(([path]) => path === "/backup")).toBe(false);
+});
+
 test("a new patient can immediately receive a document and medication even while the initial list is pending", async () => {
   let resolvePatients!: (value: unknown) => void;
   const pendingPatients = new Promise((resolve) => { resolvePatients = resolve; });
@@ -62,7 +116,7 @@ test("a new patient can immediately receive a document and medication even while
   HTMLDialogElement.prototype.close = function () { this.open = false; };
 
   render(<App />);
-  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 12 Zeichen)"), { target: { value: "synthetic-password" } });
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), { target: { value: "synthetic-password" } });
   fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
   fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
   fireEvent.change(await screen.findByLabelText("Synthetischer Patientenname"), { target: { value: "Testperson" } });
@@ -117,7 +171,7 @@ test("a delayed timeline response cannot replace the newly selected patient's re
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
-  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 12 Zeichen)"), { target: { value: "synthetic-password" } });
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), { target: { value: "synthetic-password" } });
   fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
   fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
   await waitFor(() => expect(mocks.api).toHaveBeenCalledWith("/patients/first/timeline", {}, "synthetic-token"));
@@ -151,7 +205,7 @@ test("patient selection loads editable data and preserves additional contacts an
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
-  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 12 Zeichen)"), { target: { value: "synthetic-password" } });
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), { target: { value: "synthetic-password" } });
   fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
   fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
   await waitFor(() => expect((screen.getByLabelText("Synthetischer Patientenname") as HTMLInputElement).value).toBe("Alpha"));
@@ -191,7 +245,7 @@ test("German and English country names are stored as ISO codes", async () => {
   });
 
   render(<App />);
-  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 12 Zeichen)"), { target: { value: "synthetic-password" } });
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), { target: { value: "synthetic-password" } });
   fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
   fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
   fireEvent.change(await screen.findByLabelText("Synthetischer Patientenname"), { target: { value: "Test" } });
@@ -254,7 +308,7 @@ test("FHIR import previews unsupported-resource warnings and requires an explici
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
-  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 12 Zeichen)"), { target: { value: "synthetic-password" } });
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), { target: { value: "synthetic-password" } });
   fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
   fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
   await screen.findByRole("button", { name: "FHIR-Bundle exportieren" });
@@ -310,7 +364,7 @@ test("FHIR import refreshes the selected patient's editable data immediately aft
   });
 
   render(<App />);
-  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 12 Zeichen)"), { target: { value: "synthetic-password" } });
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), { target: { value: "synthetic-password" } });
   fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
   fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
   await waitFor(() => expect((screen.getByLabelText("Geschlecht") as HTMLSelectElement).value).toBe("male"));
@@ -365,7 +419,7 @@ test("FHIR import requires explicit conflict and field choices", async () => {
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
-  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 12 Zeichen)"), { target: { value: "synthetic-password" } });
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), { target: { value: "synthetic-password" } });
   fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
   fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
   await screen.findByRole("button", { name: "FHIR-Bundle exportieren" });
@@ -406,7 +460,7 @@ test("a delayed coverage response cannot replace the newly selected patient's co
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
-  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 12 Zeichen)"), { target: { value: "synthetic-password" } });
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), { target: { value: "synthetic-password" } });
   fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
   fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
   await waitFor(() => expect(mocks.api).toHaveBeenCalledWith("/coverages?beneficiary_id=first", {}, "synthetic-token"));
@@ -430,7 +484,7 @@ test("coverage dates display known timestamps and do not invent missing cancella
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
-  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 12 Zeichen)"), { target: { value: "synthetic-password" } });
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), { target: { value: "synthetic-password" } });
   fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
   fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
   expect(await screen.findByText(/Versicherung — ABC — cancelled/)).toBeTruthy();

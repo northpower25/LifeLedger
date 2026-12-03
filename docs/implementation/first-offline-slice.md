@@ -88,6 +88,37 @@ must remain visible in the test UI and must not be represented as production
 security clearance. Opening a document creates a temporary WebView preview
 URL (and decodes text into a UI string); the URL is revoked when the viewer
 closes. This adds transient memory use up to the document-size limit.
+
+## Sprint 03 decision overlay
+
+The consolidated owner decisions in the
+[Sprint 03 Identity & Authentication Specification](../../specifications/security/identity-authentication-sprint03.md)
+supersede the relevant original-slice assumptions above for Sprint 03 work.
+They require local Windows accounts only (Windows 10 22H2+ / Windows 11),
+LifeLedger password validation using Unicode NFC without trimming and a
+14-codepoint minimum, two distinct Data Recovery credentials (Backup
+Passphrase and Backup Recovery Secret), separate single-use Authentication
+Recovery codes, and full at-rest encryption. The existing table remains a
+description of current implementation, not evidence that these new
+requirements are implemented.
+
+Sprint 03 does not build migrations or legacy compatibility for synthetic
+installations or backups. Incompatible synthetic test state may be explicitly
+discarded and initialized again; never delete it silently. Prepare
+`schema_version`, `identity_version`, `crypto_version`, and
+`backup_format_version` for future product migrations, but do not implement
+production migration paths. The current Sprint 03 working branch validates
+backup passphrases at the newly unified minimum of 14 characters; the
+12-character entry in the original-slice table is historical. No compatibility
+or migration path is required for incompatible synthetic backups.
+
+The agreed threat boundary covers stolen backups, lost devices, other local
+users, and offline access to storage media. Protection against compromised
+same-user processes, local administrators, kernel drivers, memory dumps, and
+a fully compromised OS is not claimed. Document the boundary and verify
+full-encryption coverage for all in-scope persistent artifacts before claiming
+the Sprint 03 target.
+
 The host allows 120 seconds for API requests, while readiness probes retain
 their 500 ms limit. A timed-out write may still have committed; check the
 current state before retrying instead of assuming it failed.
@@ -108,7 +139,7 @@ platform prerequisites are not complete.
 | B6 | P0 | Build Tauri Windows shell and integrated Health Record journey | Implemented; Windows CI and functional journey passed | L | B1–B5 | Windows app starts the local service, completes Owner → Patient → document → medication → timeline → backup/restore without network. |
 | B7 | P0 | Verify/package the Windows IPC and service lifecycle | Basic lifecycle reported successful; W12 and security verification remain open | L | B6 | Untrusted loopback listeners cannot receive API requests or credentials; no unauthenticated local HTTP fallback; safe startup/shutdown, packaged offline dependencies, and Windows-specific negative tests pass. Same-user process isolation is not claimed. |
 | B8 | P0 | Run integration/offline/negative tests and dependency/license review | Conditionally accepted for further sprints; additional checks and license review remain open | M | B1–B7 | Acceptance suite passes on a clean Windows reference machine with networking disabled; only synthetic fixtures used. |
-| B9 | P1 | Add signed release packaging and upgrade/migration verification | Not started | M | B8 | Signed installer and upgrade do not expose, reset or corrupt local data. Not required for the first internal test build. |
+| B9 | P1 | Add signed release packaging and future production migration verification | Not started; future release gate, not Sprint 03 | M | B8 | Signed installer and future approved production migrations do not expose, reset or corrupt local data. Sprint 03 does not build synthetic-data or production migration paths. Not required for the first internal test build. |
 
 ## Deliverable 2: repository structure
 

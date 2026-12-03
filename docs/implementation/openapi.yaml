@@ -756,7 +756,7 @@ components:
         passphrase:
           type: string
           maxLength: 256
-          minLength: 12
+          minLength: 14
           title: Passphrase
       additionalProperties: false
       type: object
@@ -782,7 +782,7 @@ components:
         passphrase:
           type: string
           maxLength: 256
-          minLength: 12
+          minLength: 14
           title: Passphrase
         backup_base64:
           type: string
@@ -792,7 +792,7 @@ components:
         password:
           type: string
           maxLength: 256
-          minLength: 12
+          minLength: 14
           title: Password
         code:
           type: string
@@ -824,7 +824,7 @@ components:
         passphrase:
           type: string
           maxLength: 256
-          minLength: 12
+          minLength: 14
           title: Passphrase
         backup_base64:
           type: string
@@ -1558,7 +1558,7 @@ components:
         password:
           type: string
           maxLength: 256
-          minLength: 12
+          minLength: 14
           title: Password
       additionalProperties: false
       type: object
@@ -1891,7 +1891,7 @@ components:
         password:
           type: string
           maxLength: 256
-          minLength: 12
+          minLength: 14
           title: Password
       additionalProperties: false
       type: object
@@ -1928,7 +1928,7 @@ components:
         password:
           type: string
           maxLength: 256
-          minLength: 12
+          minLength: 14
           title: Password
         code:
           type: string
@@ -1945,7 +1945,7 @@ components:
         password:
           type: string
           maxLength: 256
-          minLength: 12
+          minLength: 14
           title: Password
         code:
           type: string

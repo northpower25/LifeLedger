@@ -39,7 +39,11 @@ unsigniert und keine Freigabe für echte Gesundheitsdaten.
 
 ## Vorbereitung und Build
 
-1. Windows 10/11 x64 (möglichst saubere VM), WebView2 Runtime, Python 3.12,
+1. Für Sprint-03-Plattformnachweise Windows 10 22H2+ oder Windows 11 x64 mit
+   lokalem Windows-Konto (keine Microsoft-, Entra-, Active-Directory-,
+   Domänen- oder Hybridkonten) verwenden. Für den bisherigen First-Slice-
+   Funktionstest wird Windows 10/11 x64 verwendet. Möglichst saubere VM,
+   WebView2 Runtime, Python 3.12,
    Node.js 22, Rust mit `x86_64-pc-windows-msvc` sowie Visual Studio C++ Build
    Tools installieren. Für Setup, Paketdownloads und Installer-Build ist
    Internetzugang erforderlich. Der eigentliche Offline-Test erfolgt erst
@@ -70,8 +74,11 @@ unsigniert und keine Freigabe für echte Gesundheitsdaten.
    interaktiven Tests nicht.
 3. Einen erzeugten Installer installieren. Für einen isolierten Erststart eine
    neue Windows-Testbenutzerumgebung verwenden. Standard-Datenbank:
-   `%LOCALAPPDATA%\LifeLedger\lifeledger.sqlite3`. Keine bestehende Datenbank
-   löschen oder überschreiben. Das Restore ersetzt den aktuellen Datenbestand.
+   `%LOCALAPPDATA%\LifeLedger\lifeledger.sqlite3`. Bestehende Datenbanken
+   nicht ungefragt löschen oder überschreiben. Falls eine inkompatible
+   Änderung eine Neuinitialisierung erfordert, darf ausschließlich ein als
+   synthetisch bestätigter Testbestand nach ausdrücklicher Bestätigung
+   verworfen werden. Das Restore ersetzt den aktuellen Datenbestand.
 4. Lokal eine UTF-8-Textdatei `synthetisch.txt` mit dem Inhalt
    `SYNTHETISCHES TESTDOKUMENT 123` anlegen. Einen offlinefähigen
    TOTP-Authenticator bereithalten und die Windows-Uhr überprüfen. Passwörter
@@ -86,12 +93,26 @@ Ergebnis jeweils **bestanden**, **fehlgeschlagen** oder **nicht durchgeführt**
 eintragen. Bei Abweichungen Schritte, Zeitpunkt und bereinigte Fehlermeldung
 festhalten; keine Geheimnisse, Tokens oder personenbezogenen Daten teilen.
 
+Dieses Protokoll dokumentiert den bestehenden First Offline Slice. Die GUI
+weist bei Backup-Erstellung und Wiederherstellung auf die getrennte sichere
+Offline-Aufbewahrung der Backup-Passphrase hin. Ein entsprechender Hinweis
+für das noch nicht implementierte Backup Recovery Secret ist bei dessen
+Einführung zu ergänzen. Das Protokoll belegt
+keine Sprint-03-Abnahme für Windows Hello/Passkeys, Recovery Codes, Backup
+Recovery Secret, Authentifizierungswechsel, Unicode-Passwortregeln oder
+vollständige DB/WAL/SHM-/Temp-Dateiverschlüsselung. Dafür sind die
+Akzeptanzszenarien der
+[Sprint-03-Identity-Spezifikation](../../specifications/security/identity-authentication-sprint03.md)
+als eigene Tests zu ergänzen; insbesondere darf der bestehende Restore-Test
+mit der alten Owner-Anmeldung nicht als Nachweis des neuen Data-Recovery-
+Flows gelten.
+
 | ID | Durchführung | Erwartetes Ergebnis |
 | --- | --- | --- |
 | W01 Start | App starten; im Task-Manager den Prozess `lifeledger-api.exe` suchen. | UI mit Hinweis auf synthetische Daten erscheint; ein API-Prozess läuft. |
-| W02 Owner | Owner mit Testnamen und Passwort (mindestens 12 Zeichen) anlegen; QR-Code im Authenticator scannen oder den angezeigten TOTP-Schlüssel manuell erfassen und aktuellen Code bestätigen. Auch Wiederaufnahme einer unterbrochenen Einrichtung prüfen. | Einrichtung erfolgreich, Patient-Bereich erscheint; QR-Code und manueller Schlüssel richten denselben TOTP-Zugang ein. |
+| W02 Owner | Owner mit Testnamen und Passwort (mindestens 14 Zeichen) anlegen; QR-Code im Authenticator scannen oder den angezeigten TOTP-Schlüssel manuell erfassen und aktuellen Code bestätigen. Auch Wiederaufnahme einer unterbrochenen Einrichtung prüfen. | Einrichtung erfolgreich, Patient-Bereich erscheint; QR-Code und manueller Schlüssel richten denselben TOTP-Zugang ein. Dieser bestehende First-Slice-Test belegt nicht die Sprint-03-Anforderung Unicode-NFC, kein Trimmen und 14 Unicode-Codepoints; dafür gilt die separate Sprint-03-Abnahme in der Identity-Spezifikation. |
 | W03 Daten | Patient `Testperson Alpha` anlegen, auswählen, `synthetisch.txt` unter Titel `Testdokument 123` importieren, Medikation `Testmedikation 123` anlegen. | Timeline zeigt Patient, DocumentReference und MedicationStatement mit den Testbezeichnungen. |
-| W04 Backup | Separate Test-Passphrase mit mindestens 12 Zeichen eingeben und verschlüsseltes Backup erstellen. Im Speicherdialog neuen Dateinamen wählen; danach erneut denselben Dateinamen wählen und den Dialog zusätzlich abbrechen. | Datei ist vorhanden und nicht leer; Speicherort wird bestätigt. Eine vorhandene Datei wird nicht überschrieben; bei Abbruch wird nichts gespeichert. |
+| W04 Backup | Separate Test-Passphrase mit mindestens 14 Zeichen eingeben und verschlüsseltes Backup erstellen. Im Speicherdialog neuen Dateinamen wählen; danach erneut denselben Dateinamen wählen und den Dialog zusätzlich abbrechen. | Datei ist vorhanden und nicht leer; Speicherort wird bestätigt. Eine vorhandene Datei wird nicht überschrieben; bei Abbruch wird nichts gespeichert. W04 allein belegt nicht, dass kürzere Passphrasen abgelehnt werden. |
 | W05 Veränderung | Nach dem Backup `Testperson Beta` anlegen. | Beide Testpersonen sind auswählbar. |
 | W06 Negativ-Restore | Backup mit falscher Passphrase und anschließend mit falschem Owner-Passwort oder bereits verwendetem TOTP-Code wiederherstellen. | Fehlermeldung; beide Testpersonen bleiben erhalten. |
 | W07 Restore | Korrekte Backup-Passphrase eingeben, Warnung prüfen, optional aktuelle Daten in eine neue Datei sichern. Ersetzen bestätigen und Owner-Passwort sowie frischen TOTP-Code eingeben; nach Restore erneut entsperren. | Erneute Anmeldung erforderlich; Alpha und dessen drei Timeline-Einträge vorhanden, Beta fehlt. |
