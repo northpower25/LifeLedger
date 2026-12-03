@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import hmac
 import os
 import struct
 import tarfile
@@ -17,8 +18,8 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from .crypto import decrypt_bytes, derive_key, encrypt_bytes, new_salt
-from .document_blobs import MAX_DOCUMENT_BYTES, blob_path
+from .crypto import b64decode, decrypt_bytes, decrypt_json, derive_key, encrypt_bytes, new_salt
+from .document_blobs import MAX_DOCUMENT_BYTES, blob_path, verify_blob
 
 MAX_BACKUP_BYTES = 10 * 1024**3
 MAX_BLOBS = 100_000
@@ -34,6 +35,48 @@ _TAG_SIZE = 16
 
 class BackupIntegrityError(ValueError):
     """The backup is malformed, incomplete, or failed authentication."""
+
+
+LOCAL_BLOB_URL_PREFIX = "urn:lifeledger:blob:"
+
+
+def verify_backup_blob_set(database, data_key: bytes, blobs: Mapping[str, Path]) -> None:
+    """Verify that the authenticated database and its encrypted blobs agree."""
+    expected: set[str] = set()
+    try:
+        rows = database.execute("SELECT resource_id, payload FROM document_references")
+        for resource_id, payload in rows:
+            envelope = decrypt_json(
+                data_key, payload, f"document_references:{resource_id}".encode()
+            )
+            resource = envelope["resource"]
+            attachment = resource["content"][0]["attachment"]
+            if "data" in attachment:
+                raise BackupIntegrityError("Inline document data is not supported.")
+            url = attachment.get("url")
+            if not isinstance(url, str) or not url:
+                raise BackupIntegrityError("Document attachment reference is missing.")
+            if not url.startswith(LOCAL_BLOB_URL_PREFIX):
+                continue
+            identifier = url.removeprefix(LOCAL_BLOB_URL_PREFIX)
+            if identifier in expected or identifier not in blobs:
+                raise BackupIntegrityError("Missing or duplicate document blob.")
+            if blobs[identifier] != blob_path(blobs[identifier].parent, identifier):
+                raise BackupIntegrityError("Invalid document blob path.")
+            size, digest = verify_blob(blobs[identifier].parent, data_key, identifier)
+            expected_hash = b64decode(attachment["hash"])
+            if (
+                type(attachment.get("size")) is not int
+                or attachment["size"] != size
+                or len(expected_hash) != 32
+                or not hmac.compare_digest(bytes.fromhex(digest), expected_hash)
+            ):
+                raise BackupIntegrityError("Document blob metadata does not match.")
+            expected.add(identifier)
+    except (InvalidTag, KeyError, TypeError, IndexError, AttributeError, ValueError) as exc:
+        raise BackupIntegrityError("Invalid document blob reference or content.") from exc
+    if expected != set(blobs):
+        raise BackupIntegrityError("Backup contains unreferenced document blobs.")
 
 
 def _backup_key(data_key: bytes, backup_id: bytes) -> bytes:

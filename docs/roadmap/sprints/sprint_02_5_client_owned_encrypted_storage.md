@@ -140,8 +140,9 @@ Bestätigung neu initialisieren.
   Ein neuer testbarer Client setzt die vollständige Integration und Tests voraus.
 - Ein separater Streaming-Backup-Baustein für verschlüsselte Datenbank- und
   Blob-Dateien ist in Entwicklung. Er ist nicht an API oder Desktop angebunden;
-  Vollständigkeitsprüfung anhand der Datenbank, sichere Generationen-
-  Veröffentlichung und End-to-End-/10-GiB-/Windows-Nachweise fehlen. Der
+  Ein noch nicht integrierter Prüfbaustein gleicht Blob-IDs, Größe und Hash
+  mit Datenbankreferenzen ab. Sichere Generationen-Veröffentlichung und
+  End-to-End-/10-GiB-/Windows-Nachweise fehlen. Der
   Restore muss ausreichend temporären Speicher für die verschlüsselten
   Staging-Dateien haben und prüft das Archiv vor und nach dem Staging.
 - Produktive Backend-DB-Verbindungen verwenden das gebaute `sqlcipher3`

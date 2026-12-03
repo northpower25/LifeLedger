@@ -1,14 +1,21 @@
+import base64
+import hashlib
 import io
 import os
+import sqlite3
+import uuid
 
 import pytest
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from lifeledger.document_blobs import blob_path, read_blob, write_blob
+from lifeledger.crypto import encrypt_json
 from lifeledger.streaming_backup import (
     BackupIntegrityError,
+    LOCAL_BLOB_URL_PREFIX,
     create_backup_file,
     open_backup_file,
+    verify_backup_blob_set,
 )
 import lifeledger.streaming_backup as backup_module
 
@@ -102,3 +109,50 @@ def test_ten_gib_limit_accounts_for_authentication_tag():
     assert writer.write(b"x") == 1
     with pytest.raises(ValueError, match="size"):
         writer.write(b"x")
+
+
+def test_backup_blob_set_requires_exact_authenticated_database_references(tmp_path):
+    key = os.urandom(32)
+    content = b"synthetic attachment"
+    identifier, _ = write_blob(tmp_path, key, io.BytesIO(content), len(content))
+    blob = blob_path(tmp_path, identifier)
+    document_id = str(uuid.uuid4())
+    attachment = {
+        "url": LOCAL_BLOB_URL_PREFIX + identifier,
+        "size": len(content),
+        "hash": base64.b64encode(hashlib.sha256(content).digest()).decode(),
+    }
+    db = sqlite3.connect(":memory:")
+    try:
+        db.execute("CREATE TABLE document_references(resource_id TEXT, payload BLOB)")
+
+        def set_attachment(value):
+            payload = encrypt_json(
+                key,
+                {"resource": {"content": [{"attachment": value}]}},
+                f"document_references:{document_id}".encode(),
+            )
+            db.execute("DELETE FROM document_references")
+            db.execute("INSERT INTO document_references VALUES (?, ?)", (document_id, payload))
+
+        set_attachment(attachment)
+        verify_backup_blob_set(db, key, {identifier: blob})
+        with pytest.raises(BackupIntegrityError):
+            verify_backup_blob_set(db, key, {})
+        other = str(uuid.uuid4())
+        with pytest.raises(BackupIntegrityError):
+            verify_backup_blob_set(db, key, {identifier: blob, other: blob})
+        set_attachment({**attachment, "size": len(content) + 1})
+        with pytest.raises(BackupIntegrityError):
+            verify_backup_blob_set(db, key, {identifier: blob})
+        set_attachment({**attachment, "data": base64.b64encode(content).decode()})
+        with pytest.raises(BackupIntegrityError):
+            verify_backup_blob_set(db, key, {identifier: blob})
+        set_attachment(attachment)
+        raw = bytearray(blob.read_bytes())
+        raw[-1] ^= 1
+        blob.write_bytes(raw)
+        with pytest.raises(BackupIntegrityError):
+            verify_backup_blob_set(db, key, {identifier: blob})
+    finally:
+        db.close()

@@ -91,8 +91,9 @@ def write_blob(
     return str(identifier), digest.hexdigest()
 
 
-def read_blob(directory: Path, data_key: bytes, blob_id: str) -> bytes:
-    """Authenticate the complete blob before returning its plaintext."""
+def _read_blob(
+    directory: Path, data_key: bytes, blob_id: str, *, return_content: bool
+) -> tuple[int, str, bytes | None]:
     identifier = _blob_id(blob_id)
     path = blob_path(directory, blob_id)
     try:
@@ -114,17 +115,37 @@ def read_blob(directory: Path, data_key: bytes, blob_id: str) -> bytes:
             source.seek(_HEADER.size)
             decryptor = Cipher(algorithms.AES(_key(data_key, identifier)), modes.GCM(nonce, tag)).decryptor()
             decryptor.authenticate_additional_data(header)
-            plaintext = bytearray()
+            plaintext = bytearray() if return_content else None
+            digest = hashlib.sha256()
             remaining = size
             while remaining:
                 block = source.read(min(_BLOCK_SIZE, remaining))
                 if not block:
                     raise BlobIntegrityError("Truncated document blob.")
-                plaintext.extend(decryptor.update(block))
+                decrypted = decryptor.update(block)
+                digest.update(decrypted)
+                if plaintext is not None:
+                    plaintext.extend(decrypted)
                 remaining -= len(block)
-            plaintext.extend(decryptor.finalize())
-            return bytes(plaintext)
+            final = decryptor.finalize()
+            digest.update(final)
+            if plaintext is not None:
+                plaintext.extend(final)
+            return size, digest.hexdigest(), bytes(plaintext) if plaintext is not None else None
     except InvalidTag as exc:
         raise BlobIntegrityError("Document blob authentication failed.") from exc
     except FileNotFoundError as exc:
         raise BlobIntegrityError("Document blob is missing.") from exc
+
+
+def verify_blob(directory: Path, data_key: bytes, blob_id: str) -> tuple[int, str]:
+    """Verify a blob in bounded memory and return its authenticated size and SHA-256."""
+    size, digest, _ = _read_blob(directory, data_key, blob_id, return_content=False)
+    return size, digest
+
+
+def read_blob(directory: Path, data_key: bytes, blob_id: str) -> bytes:
+    """Authenticate the complete blob before returning its plaintext."""
+    _, _, content = _read_blob(directory, data_key, blob_id, return_content=True)
+    assert content is not None
+    return content

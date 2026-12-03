@@ -10,6 +10,7 @@ from lifeledger.document_blobs import (
     BlobIntegrityError,
     blob_path,
     read_blob,
+    verify_blob,
     write_blob,
 )
 
@@ -23,6 +24,7 @@ def test_blob_round_trip_encrypts_content_and_uses_opaque_name(tmp_path):
     assert b"synthetic document marker" not in path.read_bytes()
     assert digest == hashlib.sha256(content).hexdigest()
     assert read_blob(tmp_path, key, identifier) == content
+    assert verify_blob(tmp_path, key, identifier) == (len(content), digest)
 
 
 def test_blob_rejects_tampering_wrong_key_missing_and_wrong_identity(tmp_path):
@@ -77,3 +79,4 @@ def test_document_at_100_mib_limit(tmp_path):
     content = read_blob(tmp_path, key, identifier)
     assert len(content) == MAX_DOCUMENT_BYTES
     assert hashlib.sha256(content).hexdigest() == digest
+    assert verify_blob(tmp_path, key, identifier) == (MAX_DOCUMENT_BYTES, digest)
