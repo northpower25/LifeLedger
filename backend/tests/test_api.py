@@ -1,5 +1,5 @@
 import base64
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import ipaddress
 import json
 import os
@@ -893,9 +893,10 @@ def test_schema_v1_requires_explicit_discard_and_v2_is_initialized_fresh(tmp_pat
 
 def test_legacy_database_requires_explicit_reset_before_setup_or_recovery(tmp_path):
     database = tmp_path / "lifeledger.sqlite3"
-    with sqlite3.connect(database) as db:
-        db.execute("CREATE TABLE synthetic_legacy_marker(value TEXT)")
-        db.execute("INSERT INTO synthetic_legacy_marker VALUES ('keep-until-confirmed')")
+    with closing(sqlite3.connect(database)) as db:
+        with db:
+            db.execute("CREATE TABLE synthetic_legacy_marker(value TEXT)")
+            db.execute("INSERT INTO synthetic_legacy_marker VALUES ('keep-until-confirmed')")
     client = TestClient(create_app(database, dev_api=True))
 
     status_response = client.get("/api/v1/owner/status")
