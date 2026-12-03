@@ -1,10 +1,10 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
-import { save } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { QRCodeSVG } from "qrcode.react";
 import { api, FhirResource } from "./api";
-import { backupAge, backupFilename, backupOverdue, BackupEntry, saveBackup, writeNewBackup } from "./backup";
+import { backupAge, backupFilename, backupOverdue, BackupEntry } from "./backup";
 import { createDocumentPreview, DocumentAttachment, DocumentPreview, documentContentType, getDocumentAttachment, releaseDocumentPreview } from "./documents";
 import { Locale, message } from "./i18n";
 import { countries, countryCode } from "./countries";
@@ -89,9 +89,12 @@ function addressLines(address?: Record<string, unknown>) {
 }
 
 function base64(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary);
+  const result: string[] = [];
+  for (let offset = 0; offset < bytes.length; offset += 32766) {
+    const chunk = bytes.subarray(offset, offset + 32766);
+    result.push(btoa(String.fromCharCode(...chunk)));
+  }
+  return result.join("");
 }
 
 function validPasswordLength(value: string, normalize = false): boolean {
@@ -239,6 +242,7 @@ export default function App() {
   const [resettingDatabase, setResettingDatabase] = useState(false);
   const [recoveryStatus, setRecoveryStatus] = useState("");
   const [replacementBackup, setReplacementBackup] = useState("");
+  const [backupFilePath, setBackupFilePath] = useState("");
   const [replacementPassword, setReplacementPassword] = useState("");
   const [replacementCode, setReplacementCode] = useState("");
   const [replacementConfirmed, setReplacementConfirmed] = useState(false);
@@ -668,6 +672,7 @@ export default function App() {
   async function addDocument(event: FormEvent) {
     await submit(event, async () => {
       if (!documentFile) throw new Error("missing_file");
+      if (documentFile.size > 100 * 1024 * 1024) throw new Error("document_too_large");
       const contentType = documentContentType(documentFile);
       if (!contentType) throw new Error("unsupported_file");
       const content = base64(new Uint8Array(await documentFile.arrayBuffer()));
@@ -715,14 +720,16 @@ export default function App() {
         return result.backup_base64;
       };
       if (isTauri()) {
-        const path = await saveBackup(
-          () => save({
-            defaultPath: backupFilename(new Date()),
-            filters: [{ name: "LifeLedger Backup", extensions: ["llbackup"] }],
-          }),
-          create,
-          (path, content) => writeNewBackup(path, content, writeTextFile),
-        );
+        const path = await save({
+          defaultPath: backupFilename(new Date()),
+          filters: [{ name: "LifeLedger Backup", extensions: ["llbackup"] }],
+        });
+        if (path !== null) {
+          await api("/backup/file", {
+            method: "POST",
+            body: JSON.stringify({ passphrase: backupPassword, path }),
+          }, token);
+        }
         setBackupStatus(path === null ? text("backupCancelled") : `${text("backupSaved")} ${path}`);
         if (path !== null) {
           ++historyVersion.current;
@@ -767,11 +774,13 @@ export default function App() {
     setBackupError("");
     setReplacementBusy(true);
     try {
-      if (!file || !validPasswordLength(restorePassword)) throw new Error("invalid_backup_input");
-      const backupBase64 = (await file.text()).trim();
-      await api("/backup/validate", {
+      if ((!isTauri() && !file) || (isTauri() && !backupFilePath) || !validPasswordLength(restorePassword)) throw new Error("invalid_backup_input");
+      const backupBase64 = isTauri() ? backupFilePath : (await file!.text()).trim();
+      await api(isTauri() ? "/backup/file/validate" : "/backup/validate", {
         method: "POST",
-        body: JSON.stringify({
+        body: JSON.stringify(isTauri() ? {
+          passphrase: restorePassword, path: backupBase64,
+        } : {
           passphrase: restorePassword,
           backup_base64: backupBase64,
         }),
@@ -785,14 +794,47 @@ export default function App() {
     }
   }
 
+  async function chooseBackupFile() {
+    try {
+      const path = await open({
+        multiple: false,
+        filters: [{ name: "LifeLedger Backup", extensions: ["llbackup"] }],
+      });
+      if (typeof path === "string") setBackupFilePath(path);
+    } catch {
+      setBackupError(text("recoveryFailed"));
+    }
+  }
+
+  async function showDocument(resource: FhirResource) {
+    try {
+      const attachment = getDocumentAttachment(resource);
+      if (attachment) {
+        setSelectedDocument(attachment);
+        return;
+      }
+      const loaded = await api<FhirResource>(`/documents/${resource.id}`, {}, token);
+      const result = getDocumentAttachment(loaded);
+      if (!result) throw new Error("document_unavailable");
+      setSelectedDocument(result);
+    } catch {
+      setError(text("documentPreviewFailed"));
+    }
+  }
+
   async function replaceBackup(event: FormEvent) {
     event.preventDefault();
     setBackupError("");
     setReplacementBusy(true);
     try {
-      await api("/backup/replace", {
+      await api(isTauri() ? "/backup/file/replace" : "/backup/replace", {
         method: "POST",
-        body: JSON.stringify({
+        body: JSON.stringify(isTauri() ? {
+          passphrase: restorePassword,
+          path: replacementBackup,
+          password: replacementPassword,
+          code: replacementCode,
+        } : {
           passphrase: restorePassword,
           backup_base64: replacementBackup,
           password: replacementPassword,
@@ -814,6 +856,7 @@ export default function App() {
       setBackupPassword("");
       setRestorePassword("");
       setReplacementBackup("");
+      setBackupFilePath("");
       setReplacementPassword("");
       setReplacementCode("");
       setOwnerStatus({ owner_exists: true, owner_confirmed: true, reset_required: false });
@@ -832,22 +875,25 @@ export default function App() {
     const file = fileInput instanceof HTMLInputElement ? fileInput.files?.[0] : undefined;
     setError("");
     setRecoveryStatus("");
-    if (!file || !validPasswordLength(backupPassword)) {
+    if ((!isTauri() && !file) || (isTauri() && !backupFilePath) || !validPasswordLength(backupPassword)) {
       setError(text("recoveryInputInvalid"));
       return;
     }
     setRecovering(true);
     try {
-      await api("/backup/recover", {
+      await api(isTauri() ? "/backup/file/recover" : "/backup/recover", {
         method: "POST",
-        body: JSON.stringify({
+        body: JSON.stringify(isTauri() ? {
+          passphrase: backupPassword, path: backupFilePath,
+        } : {
           passphrase: backupPassword,
-          backup_base64: (await file.text()).trim(),
+          backup_base64: (await file!.text()).trim(),
         }),
       });
       setBackupPassword("");
       setRestorePassword("");
       setReplacementBackup("");
+      setBackupFilePath("");
       setReplacementPassword("");
       setReplacementCode("");
       form.reset();
@@ -969,7 +1015,8 @@ export default function App() {
             <h2>{text("recover")}</h2>
             <p>{text("recoveryHint")}</p>
             <p className="warning" role="note">{text("backupSecretWarning")}</p>
-            <label>{text("backupFile")}<input required name="recoveryFile" type="file" accept=".llbackup,text/plain" /></label>
+            {isTauri() ? <div><button type="button" onClick={chooseBackupFile}>{text("chooseBackupFile")}</button><p>{backupFilePath}</p></div>
+              : <label>{text("backupFile")}<input required name="recoveryFile" type="file" accept=".llbackup,text/plain" /></label>}
             <label>{text("backupPassword")}<PasswordInput value={backupPassword} onChange={setBackupPassword} errorMessage={text("passwordLengthError")} /></label>
             <button disabled={recovering}>{text("recover")}</button>
           </form>
@@ -1280,17 +1327,19 @@ export default function App() {
             <ol className="timeline">
               {timeline.map((entry) => {
                 const attachment = getDocumentAttachment(entry.resource);
+                const rawAttachment = ((entry.resource.content as Array<{ attachment?: { title?: string; url?: string } }> | undefined)?.[0]?.attachment);
+                const localBlob = rawAttachment?.url?.startsWith("urn:lifeledger:blob:");
                 return (
                   <li key={entry.resource.id}>
                     <time>{new Date(entry.occurred_at).toLocaleString(locale)}</time>
                     <strong>{entry.resource_type}</strong>
-                    {attachment
+                    {attachment || localBlob
                       ? <button
                         type="button"
                         className="timeline-document"
-                        onClick={() => setSelectedDocument(attachment)}
+                        onClick={() => { void showDocument(entry.resource); }}
                       >
-                        {attachment.title}
+                        {attachment?.title ?? rawAttachment?.title ?? text("document")}
                       </button>
                       : <span>{entry.resource_type === "Patient"
                         ? String((entry.resource.name as Array<{ text?: string }> | undefined)?.[0]?.text ?? "")
@@ -1327,8 +1376,9 @@ export default function App() {
                 <label>{text("backupPassword")}<PasswordInput value={backupPassword} onChange={setBackupPassword} errorMessage={text("passwordLengthError")} /></label>
                 <button disabled={savingBackup || replacementBusy}>{text("backup")}</button>
               </form>
-              {!replacementBackup && <form onSubmit={(event) => restoreBackup(event, (event.currentTarget.elements.namedItem("backup") as HTMLInputElement).files?.[0])}>
-                <label>{text("backupFile")}<input required name="backup" type="file" accept=".llbackup,text/plain" /></label>
+              {!replacementBackup && <form onSubmit={(event) => restoreBackup(event, (event.currentTarget.elements.namedItem("backup") as HTMLInputElement | null)?.files?.[0])}>
+                {isTauri() ? <div><button type="button" onClick={chooseBackupFile}>{text("chooseBackupFile")}</button><p>{backupFilePath}</p></div>
+                  : <label>{text("backupFile")}<input required name="backup" type="file" accept=".llbackup,text/plain" /></label>}
                 <label>{text("backupPassword")}<PasswordInput value={restorePassword} onChange={setRestorePassword} errorMessage={text("passwordLengthError")} /></label>
                 <button disabled={replacementBusy || savingBackup}>{text("restore")}</button>
               </form>}

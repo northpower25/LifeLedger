@@ -131,21 +131,21 @@ Bestätigung neu initialisieren.
 
 ## Aktueller Implementierungsstand
 
-- Der Owner hat separate verschlüsselte Dokument-Blobs und ein gemeinsames
-  Backup von Datenbank und Blobs freigegeben, mit einem Ziel von 100 MiB pro
-  Dokument und 10 GiB pro Backup. Der Blob-Baustein ist isoliert vorhanden,
-  aber **noch nicht** an Dokumentimport, FHIR oder Backup/Restore angebunden.
-  Der Windows-Client 0.1.1 speichert Dokumente weiterhin inline; seine Limits
-  von 10 MiB pro Dokument und 64 MiB pro Datenbank-Snapshot gelten unverändert.
-  Ein neuer testbarer Client setzt die vollständige Integration und Tests voraus.
-- Ein separater Streaming-Backup-Baustein für verschlüsselte Datenbank- und
-  Blob-Dateien ist in Entwicklung. Er ist nicht an API oder Desktop angebunden;
-  Ein noch nicht integrierter Prüfbaustein prüft die SQLCipher-Datenbank und
-  gleicht Blob-IDs, Größe und Hash mit deren Referenzen ab. Sichere
-  Generationen-Veröffentlichung und End-to-End-/10-GiB-/Windows-Nachweise
-  fehlen. Der
-  Restore muss ausreichend temporären Speicher für die verschlüsselten
-  Staging-Dateien haben und prüft das Archiv vor und nach dem Staging.
+- Der aktuelle Entwicklungsstand speichert importierte Dokumente als
+  separate AES-256-GCM-Blobs; die Datenbank enthält verschlüsselte
+  `DocumentReference`-Metadaten und opake Blob-IDs. Soft Delete behält die
+  Blobs. Das Original am Importort bleibt unverändert. Direkter Dokumentimport
+  erlaubt bis 100 MiB; FHIR-Import behält seine eigenen kleineren Grenzen.
+- Desktop-Backup v3 schreibt Datenbank und zugehörige Blobs dateibasiert,
+  verschlüsselt und auf bis zu 10 GiB begrenzt. Es prüft Referenzen, Größe und
+  Hash und lehnt fehlende oder manipulierte Blobs ab. Beim Restore werden
+  authentifizierte verschlüsselte Dateien zwischengespeichert und alle
+  Referenzen vor Veröffentlichung geprüft. Nicht referenzierte ältere Blobs
+  bleiben für Abbruch- und Rollback-Sicherheit erhalten; sie belegen Speicher.
+  Linux-End-to-End- und Prozessabbruchtests wurden ausgeführt; Windows und ein
+  echter 10-GiB-Lauf müssen noch für diesen Stand nachgewiesen werden.
+  Backup und Restore benötigen ausreichend freien Speicher für Staging; der
+  Restore liest das Backup zur Authentifizierung zweimal.
 - Produktive Backend-DB-Verbindungen verwenden das gebaute `sqlcipher3`
   DB-API-Modul, SQLCipher 4.17.0, 256-Bit-DEK, `temp_store=MEMORY` sowie
   SQLCipher-/SQLite-Integritätsprüfungen. Linux und der Windows-CI-Lauf
@@ -153,9 +153,9 @@ Bestätigung neu initialisieren.
 - Ein separates lokales Bootstrap-JSON enthält einen
   Argon2id/AES-256-GCM-DEK-Wrapper. Es öffnet die DB, erzeugt aber keine
   Sitzung. Passwort, TOTP und Replay-Schutz werden unabhängig geprüft.
-- Backup v2 verpackt einen SQLCipher-verschlüsselten Snapshot zusätzlich mit
-  AES-256-GCM und einem Argon2id-geschützten DEK-Wrapper. Wiederherstellung
-  und Austausch der lokalen DB sind umgesetzt; der Recovery-Secret-Wrapper
+- Backup v3 verpackt einen SQLCipher-verschlüsselten Snapshot und Blobs
+  zusätzlich mit AES-256-GCM und einem Argon2id-geschützten DEK-Wrapper.
+  Wiederherstellung und Austausch der lokalen DB sind umgesetzt; der Recovery-Secret-Wrapper
   fehlt. Der Owner hat ein dauerhaftes Secret pro Profil gewählt, nicht
   separate Secrets pro Backup. Erzeugung, sichere Anzeige, Rotation und
   Recovery mit neuer Passwort- und TOTP-Registrierung bleiben offen.
@@ -175,9 +175,11 @@ Bestätigung neu initialisieren.
   auf dem CI-Runner, nicht auf der Referenzhardware. Da der Login vollständige
   Integritätsprüfungen ausführt, können große Datenbanken entsprechend lange
   Anmeldezeiten verursachen.
-- Der aktuelle Testclient ist als Version 0.1.1 gekennzeichnet, damit er von
-  der vorherigen isolierten SQLCipher-Diagnoseversion unterscheidbar ist.
-  Backups sind derzeit auf einen Datenbank-Snapshot von 64 MiB begrenzt.
+- Der neue Testclient ist als Version 0.1.2 vorgesehen. Testdatenbank und
+  Backups aus 0.1.1 werden nicht migriert; ein Reset löscht nach ausdrücklicher
+  Bestätigung auch die Blobs. Der bisherige JSON-Backup-v2-Pfad ist für
+  Blob-Dokumente gesperrt. Dokumentimport und Vorschau puffern Dateien im
+  Arbeitsspeicher; insbesondere bei 100 MiB ist mit erhöhtem Bedarf zu rechnen.
 - Der durchgeführte technische Security Review identifizierte zwei
   hochpriorisierte Konkurrenzsituationen: Startup-Recovery während eines
   laufenden Replace sowie Bootstrap-Aktualisierung nach einem parallelen

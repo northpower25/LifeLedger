@@ -2,11 +2,13 @@
 
 import hashlib
 import hmac
+import io
 import json
 import logging
 import os
 import re
 import secrets
+import shutil
 import tempfile
 import threading
 import time
@@ -64,6 +66,20 @@ from .database import (
     write_bootstrap,
 )
 from .database_lock import DatabaseStateLock
+from .document_blobs import (
+    MAX_DOCUMENT_BYTES as MAX_BLOB_DOCUMENT_BYTES,
+    BlobIntegrityError,
+    blob_path,
+    read_blob,
+    write_blob,
+)
+from .streaming_backup import (
+    BackupIntegrityError,
+    LOCAL_BLOB_URL_PREFIX,
+    create_backup_file,
+    open_verified_backup_file,
+    verify_backup_blob_set,
+)
 from .fhir_import import (
     ImportProblem,
     import_source_hash,
@@ -553,7 +569,7 @@ class DocumentCreate(BaseModel):
     patient_id: str
     title: NAME
     content_type: Literal["application/pdf", "text/plain", "image/png"]
-    content_base64: Annotated[str, StringConstraints(min_length=4, max_length=14_000_000)]
+    content_base64: Annotated[str, StringConstraints(min_length=4, max_length=139_810_136)]
     synthetic: Literal[True]
 
 
@@ -583,6 +599,17 @@ class BackupRestore(BaseModel):
 
 
 class BackupReplace(BackupRestore):
+    password: PASSWORD
+    code: Annotated[str, StringConstraints(pattern=r"^\d{6}$")]
+
+
+class BackupFileRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    passphrase: BACKUP_PASSPHRASE
+    path: Annotated[str, StringConstraints(min_length=1, max_length=4096)]
+
+
+class BackupFileReplace(BackupFileRequest):
     password: PASSWORD
     code: Annotated[str, StringConstraints(pattern=r"^\d{6}$")]
 
@@ -710,11 +737,19 @@ def open_backup_database(
             or owners[0]["confirmed"] != 1
         ):
             raise ValueError("backup owner or version invalid")
+        for row in source.execute("SELECT resource_id, payload FROM document_references"):
+            document = _open_resource(data_key, "document_references", row["resource_id"], row["payload"])
+            attachment = document["content"][0]["attachment"]
+            if "data" in attachment or str(attachment.get("url", "")).startswith(LOCAL_BLOB_URL_PREFIX):
+                raise ValueError("Legacy backup document format is unsupported.")
     except (
         OSError,
         sqlite.Error,
         LegacyDatabaseError,
         ValueError,
+        KeyError,
+        IndexError,
+        TypeError,
         InvalidTag,
     ) as exc:
         if source is not None:
@@ -1425,6 +1460,7 @@ def create_app(
         str(default_database_path()),
     )
     db_path = Path(configured_path)
+    blobs_dir = Path(f"{db_path}.blobs")
     database_state_lock = DatabaseStateLock(db_path)
     database_initialized = False
     sessions = SessionStore()
@@ -1460,6 +1496,74 @@ def create_app(
                 return function(*args, **kwargs)
 
         return guarded
+
+    def store_document_blob(resource: dict[str, Any], key: bytes) -> dict[str, Any]:
+        resource = json.loads(json.dumps(resource))
+        attachment = resource["content"][0]["attachment"]
+        if "data" in attachment:
+            content = b64decode(attachment.pop("data"))
+            identifier, digest = write_blob(blobs_dir, key, io.BytesIO(content), len(content))
+            if not hmac.compare_digest(bytes.fromhex(digest), hashlib.sha256(content).digest()):
+                raise RuntimeError("Document blob digest mismatch.")
+            attachment["url"] = LOCAL_BLOB_URL_PREFIX + identifier
+        return resource
+
+    def load_document_blob(resource: dict[str, Any], key: bytes) -> dict[str, Any]:
+        resource = json.loads(json.dumps(resource))
+        attachment = resource["content"][0]["attachment"]
+        url = attachment.get("url")
+        if isinstance(url, str) and url.startswith(LOCAL_BLOB_URL_PREFIX):
+            try:
+                content = read_blob(blobs_dir, key, url.removeprefix(LOCAL_BLOB_URL_PREFIX))
+                if len(content) != attachment["size"] or not hmac.compare_digest(
+                    hashlib.sha256(content).digest(), b64decode(attachment["hash"])
+                ):
+                    raise BlobIntegrityError("Document metadata mismatch.")
+            except (ValueError, KeyError) as exc:
+                raise HTTPException(status.HTTP_409_CONFLICT, "document_integrity_failure") from exc
+            attachment.pop("url")
+            attachment["data"] = b64encode(content)
+        return resource
+
+    def referenced_blobs(db: sqlite.Connection, key: bytes) -> dict[str, Path]:
+        blobs: dict[str, Path] = {}
+        for row in db.execute("SELECT resource_id, payload FROM document_references"):
+            resource = _open_resource(key, "document_references", row["resource_id"], row["payload"])
+            attachment = resource["content"][0]["attachment"]
+            if "data" in attachment:
+                raise BackupIntegrityError("Legacy inline document requires explicit reset.")
+            url = attachment.get("url")
+            if isinstance(url, str) and url.startswith(LOCAL_BLOB_URL_PREFIX):
+                identifier = url.removeprefix(LOCAL_BLOB_URL_PREFIX)
+                if identifier in blobs:
+                    raise BackupIntegrityError("Duplicate document blob reference.")
+                blobs[identifier] = blob_path(blobs_dir, identifier)
+        verify_backup_blob_set(db, key, blobs)
+        return blobs
+
+    def install_verified_blobs(blobs: dict[str, Path]) -> None:
+        blobs_dir.mkdir(parents=True, exist_ok=True)
+        for identifier, source in blobs.items():
+            destination = blob_path(blobs_dir, identifier)
+            if destination.exists():
+                with source.open("rb") as left, destination.open("rb") as right:
+                    while True:
+                        chunk = left.read(1024 * 1024)
+                        if chunk != right.read(1024 * 1024):
+                            raise BackupIntegrityError("Existing document blob conflicts with backup.")
+                        if not chunk:
+                            break
+                continue
+            descriptor, temporary_name = tempfile.mkstemp(prefix=".restore-", dir=blobs_dir)
+            temporary = Path(temporary_name)
+            try:
+                with os.fdopen(descriptor, "wb") as writer, source.open("rb") as reader:
+                    shutil.copyfileobj(reader, writer, length=1024 * 1024)
+                    writer.flush()
+                    os.fsync(writer.fileno())
+                os.replace(temporary, destination)
+            finally:
+                temporary.unlink(missing_ok=True)
 
     @contextmanager
     def connection(path: str | Path = db_path, key: bytes | None = None):
@@ -1641,6 +1745,10 @@ def create_app(
             )
             for candidate in known_files:
                 candidate.unlink(missing_ok=True)
+            if blobs_dir.is_symlink():
+                blobs_dir.unlink()
+            elif blobs_dir.exists():
+                shutil.rmtree(blobs_dir)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.post(
@@ -2273,7 +2381,7 @@ def create_app(
             content = b64decode(request.content_base64)
         except ValueError as exc:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_base64") from exc
-        if not content or len(content) > MAX_DOCUMENT_BYTES:
+        if not content or len(content) > MAX_BLOB_DOCUMENT_BYTES:
             raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "document_size_out_of_range")
         if request.content_type == "application/pdf" and not content.startswith(b"%PDF-"):
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "document_type_mismatch")
@@ -2305,10 +2413,11 @@ def create_app(
         }
         with transaction(db_path) as connection:
             _authorize(connection, session, "DocumentReference", "write")
+            stored = store_document_blob(resource, session.key)
             _record_resource(
-                connection, session, "DocumentReference", document_id, patient_id, resource
+                connection, session, "DocumentReference", document_id, patient_id, stored
             )
-        return resource
+        return stored
 
     @app.get(
         "/api/v1/patients/{patient_id}/documents",
@@ -2332,6 +2441,23 @@ def create_app(
                 _open_resource(session.key, "document_references", row["resource_id"], row["payload"])
                 for row in rows
             ]
+
+    @app.get("/api/v1/documents/{document_id}", response_model=DocumentReferenceResource, tags=["DocumentReference"])
+    def get_document(document_id: str, session: SessionDependency) -> dict[str, Any]:
+        with transaction(db_path) as connection:
+            _authorize(connection, session, "DocumentReference", "read")
+            row = connection.execute(
+                "SELECT payload FROM document_references WHERE owner_id = ? AND resource_id = ?",
+                (session.owner_id, document_id),
+            ).fetchone()
+            if row is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "document_not_found")
+            resource = _open_resource(session.key, "document_references", document_id, row["payload"])
+            result = load_document_blob(resource, session.key)
+            _audit(connection, session.owner_id, session.key, "FHIR_READ", {
+                "resource_type": "DocumentReference", "resource_id": document_id,
+            })
+            return result
 
     @app.delete(
         "/api/v1/documents/{document_id}",
@@ -2877,6 +3003,8 @@ def create_app(
                 if decision.action == "new":
                     resource_id = str(uuid.uuid4())
                     resource["id"] = resource_id
+                    if resource_type == "DocumentReference":
+                        resource = store_document_blob(resource, session.key)
                     _record_resource(
                         connection, session, resource_type, resource_id, patient_id, resource,
                         {
@@ -2925,6 +3053,8 @@ def create_app(
                         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_payor")
                 elif resource_type in {"MedicationStatement", "DocumentReference"}:
                     resource["subject"] = {"reference": f"Patient/{patient_id}"}
+                if resource_type == "DocumentReference":
+                    resource = store_document_blob(resource, session.key)
                 prior = _open(session.key, table, decision.target_id, row["payload"]).get("provenance")
                 connection.execute(
                     f'UPDATE "{table}" SET patient_id = ?, payload = ? WHERE owner_id = ? AND resource_id = ?',
@@ -2981,6 +3111,8 @@ def create_app(
                     resource = _open_resource(
                         session.key, table, row["resource_id"], row["payload"]
                     )
+                    if resource_type == "DocumentReference":
+                        resource = load_document_blob(resource, session.key)
                     entries.append({
                         "fullUrl": f"urn:uuid:{row['resource_id']}",
                         "resource": resource,
@@ -3082,6 +3214,11 @@ def create_app(
     ) -> dict[str, str]:
         with transaction(db_path) as db:
             _authorize(db, session, "Backup", "create")
+            for row in db.execute("SELECT resource_id, payload FROM document_references"):
+                resource = _open_resource(session.key, "document_references", row["resource_id"], row["payload"])
+                url = resource["content"][0]["attachment"].get("url")
+                if isinstance(url, str) and url.startswith(LOCAL_BLOB_URL_PREFIX):
+                    raise HTTPException(status.HTTP_409_CONFLICT, "streaming_backup_required")
             _audit(db, session.owner_id, session.key, "BACKUP_CREATED", {})
             _outbox(
                 db,
@@ -3145,6 +3282,183 @@ def create_app(
         }
         packed = json.dumps(envelope, separators=(",", ":"), sort_keys=True).encode()
         return {"backup_base64": b64encode(packed), "sha256": hashlib.sha256(packed).hexdigest()}
+
+    @app.post("/api/v1/backup/file", status_code=204, tags=["Backup"])
+    @serialized_database_state
+    def create_file_backup(request: BackupFileRequest, session: SessionDependency) -> Response:
+        destination = Path(request.path)
+        try:
+            with transaction(db_path, session.key) as db:
+                _authorize(db, session, "Backup", "create")
+                blobs = referenced_blobs(db, session.key)
+                _audit(db, session.owner_id, session.key, "BACKUP_CREATED", {})
+                _outbox(db, session.owner_id, session.key, "backup.created.v1", session.owner_id)
+            with tempfile.TemporaryDirectory(prefix="lifeledger-snapshot-", dir=db_path.parent) as work:
+                snapshot = Path(work) / "snapshot.sqlite3"
+                with connection(db_path, session.key) as source:
+                    copy = connect_encrypted(snapshot, session.key, create=True)
+                    try:
+                        source.backup(copy)
+                        copy.commit()
+                        verify_integrity(copy)
+                        verify_backup_blob_set(copy, session.key, blobs)
+                    finally:
+                        copy.close()
+                create_backup_file(destination, request.passphrase, session.key, snapshot, blobs)
+        except (OSError, sqlite.Error, ValueError) as exc:
+            LOGGER.warning("File backup failed: %s", type(exc).__name__)
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "backup_file_failed") from exc
+        return Response(status_code=204)
+
+    @app.post("/api/v1/backup/file/validate", status_code=204, tags=["Backup"])
+    @serialized_database_state
+    def validate_file_backup(request: BackupFileRequest, session: SessionDependency) -> Response:
+        try:
+            with open_verified_backup_file(Path(request.path), request.passphrase) as (source, _, _):
+                with transaction(db_path, session.key) as target:
+                    _authorize(target, session, "Backup", "restore")
+                    check_backup_schema(source, target)
+        except (OSError, sqlite.Error, ValueError) as exc:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid_backup") from exc
+        return Response(status_code=204)
+
+    @app.post("/api/v1/backup/file/restore", status_code=204, tags=["Backup"])
+    @serialized_database_state
+    def restore_file_backup(request: BackupFileRequest, session: SessionDependency) -> Response:
+        try:
+            with open_verified_backup_file(Path(request.path), request.passphrase) as (source, blobs, key):
+                source_owner = _owner_row(source)
+                if not hmac.compare_digest(key, session.key) or source_owner is None or source_owner["owner_id"] != session.owner_id:
+                    raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_backup")
+                with transaction(db_path, session.key) as target:
+                    _authorize(target, session, "Backup", "restore")
+                    check_backup_schema(source, target)
+                    current_owner = _owner_row(target)
+                    if current_owner is None or current_owner["owner_id"] != session.owner_id:
+                        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
+                    install_verified_blobs(blobs)
+                    for table in reversed(BACKUP_TABLES):
+                        if table != "identity_owner":
+                            target.execute(f'DELETE FROM "{table}"')
+                    copy_backup_tables(source, target, include_owner=False)
+                    restored_step = source_owner["last_totp_step"]
+                    if restored_step is not None:
+                        target.execute(
+                            "UPDATE identity_owner SET last_totp_step = ? WHERE owner_id = ?",
+                            (max(current_owner["last_totp_step"] or 0, restored_step), session.owner_id),
+                        )
+                    _audit(target, session.owner_id, session.key, "BACKUP_RESTORED", {})
+        except (OSError, sqlite.Error, ValueError) as exc:
+            LOGGER.warning("File restore failed: %s", type(exc).__name__)
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid_backup") from exc
+        sessions.clear()
+        return Response(status_code=204)
+
+    def stage_file_backup(
+        source: sqlite.Connection, key: bytes, staging: Path,
+        *, current_owner_id: str | None = None, totp_step: int | None = None,
+    ) -> None:
+        staged = initialize_database(staging, key)
+        try:
+            check_backup_schema(source, staged)
+            for table in reversed(BACKUP_TABLES):
+                staged.execute(f'DELETE FROM "{table}"')
+            copy_backup_tables(source, staged)
+            owner = _owner_row(staged)
+            if owner is None or not owner["confirmed"] or len(owner["kdf_salt"]) != 16 or len(owner["wrapped_key"]) != 60:
+                raise BackupIntegrityError("Invalid backup owner credentials.")
+            if owner["owner_id"] == current_owner_id and totp_step is not None:
+                staged.execute(
+                    "UPDATE identity_owner SET last_totp_step = ? WHERE owner_id = ?",
+                    (max(totp_step, owner["last_totp_step"] or 0), current_owner_id),
+                )
+            staged.commit()
+            verify_integrity(staged)
+            write_bootstrap(
+                staging, owner_id=owner["owner_id"], salt=bytes(owner["kdf_salt"]),
+                wrapped_key=bytes(owner["wrapped_key"]), owner_confirmed=True,
+            )
+        finally:
+            staged.close()
+
+    def cleanup_staged_database(staging: Path) -> None:
+        for path in (staging, bootstrap_path(staging), Path(f"{staging}-wal"),
+                     Path(f"{staging}-shm"), Path(f"{staging}-journal")):
+            path.unlink(missing_ok=True)
+
+    @app.post("/api/v1/backup/file/recover", status_code=204, tags=["Backup"])
+    @serialized_database_state
+    def recover_file_backup(request: BackupFileRequest) -> Response:
+        _, _, reset_required = owner_status_state()
+        if reset_required or db_path.exists() or bootstrap_path(db_path).exists():
+            raise HTTPException(status.HTTP_409_CONFLICT, "recovery_database_not_empty")
+        staging = Path(f"{db_path}.recovery")
+        if staging.exists() or bootstrap_path(staging).exists():
+            raise HTTPException(status.HTTP_409_CONFLICT, "synthetic_database_reset_required")
+        marker = Path(f"{db_path}.recovery-in-progress")
+        try:
+            with open_verified_backup_file(Path(request.path), request.passphrase) as (source, blobs, key):
+                stage_file_backup(source, key, staging)
+                install_verified_blobs(blobs)
+                marker.write_text("recover", encoding="ascii")
+                try:
+                    os.replace(staging, db_path)
+                    os.replace(bootstrap_path(staging), bootstrap_path(db_path))
+                    marker.unlink()
+                except Exception:
+                    recover_interrupted_backup_replacement(db_path)
+                    raise
+        except (OSError, sqlite.Error, ValueError) as exc:
+            LOGGER.warning("File recovery failed: %s", type(exc).__name__)
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid_backup") from exc
+        finally:
+            cleanup_staged_database(staging)
+        sessions.clear()
+        return Response(status_code=204)
+
+    @app.post("/api/v1/backup/file/replace", status_code=204, tags=["Backup"])
+    @serialized_database_state
+    def replace_file_backup(request: BackupFileReplace, session: SessionDependency) -> Response:
+        staging = Path(f"{db_path}.replace")
+        previous = Path(f"{db_path}.replace-old")
+        marker = Path(f"{db_path}.replace-in-progress")
+        if any(path.exists() for path in (staging, bootstrap_path(staging), previous, bootstrap_path(previous), marker)):
+            raise HTTPException(status.HTTP_409_CONFLICT, "synthetic_database_reset_required")
+        try:
+            with open_verified_backup_file(Path(request.path), request.passphrase) as (source, blobs, key):
+                with transaction(db_path, session.key) as target:
+                    _authorize(target, session, "Backup", "restore")
+                    check_backup_schema(source, target)
+                    owner = _owner_row(target)
+                    if owner is None or owner["owner_id"] != session.owner_id or not owner["confirmed"]:
+                        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
+                    if _unlock_key(owner, request.password, session.key) is None:
+                        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
+                    secret = decrypt_bytes(session.key, owner["totp_ciphertext"], f"owner-totp:{owner['owner_id']}".encode()).decode()
+                    step = _totp_step(secret, request.code, owner["last_totp_step"])
+                    if step is None:
+                        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code")
+                stage_file_backup(source, key, staging, current_owner_id=session.owner_id, totp_step=step)
+                install_verified_blobs(blobs)
+                marker.write_text("replace", encoding="ascii")
+                try:
+                    os.replace(db_path, previous)
+                    os.replace(bootstrap_path(db_path), bootstrap_path(previous))
+                    os.replace(staging, db_path)
+                    os.replace(bootstrap_path(staging), bootstrap_path(db_path))
+                    marker.unlink()
+                except Exception:
+                    recover_interrupted_backup_replacement(db_path)
+                    raise
+                previous.unlink(missing_ok=True)
+                bootstrap_path(previous).unlink(missing_ok=True)
+        except (OSError, sqlite.Error, ValueError) as exc:
+            LOGGER.warning("File replacement failed: %s", type(exc).__name__)
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid_backup") from exc
+        finally:
+            cleanup_staged_database(staging)
+        sessions.clear()
+        return Response(status_code=204)
 
     @app.post("/api/v1/backup/saved", response_model=BackupHistoryEntry, tags=["Backup"])
     def record_saved_backup(request: BackupSaved, session: SessionDependency) -> dict[str, str]:

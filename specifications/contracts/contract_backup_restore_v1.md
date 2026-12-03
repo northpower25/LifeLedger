@@ -14,10 +14,10 @@ Last Updated: YYYY-MM-DD
 verschlüsselte Blobs gespeichert und durch die Datenbank referenziert werden.
 Ein Backup muss Datenbank und alle zugehörigen Blobs gemeinsam sichern und
 nach Integritäts- und Vollständigkeitsprüfung wiederherstellen. Zielgrößen sind
-100 MiB pro Dokument und 10 GiB pro Backup. Der bisherige JSON-/Base64-Pfad
-ist dafür nicht geeignet; ein dateibasierter, speicherschonender und
-absturzsicherer Backup-/Restore-Pfad ist noch zu implementieren und zu testen.
-Bis dahin gelten die Limits des bestehenden Testclients.
+100 MiB pro Dokument und 10 GiB pro Backup. Der neue dateibasierte
+Backup-v3-Pfad sichert Datenbank und Blobs; der frühere JSON-/Base64-Pfad
+ist für Blob-Dokumente gesperrt. Die vollständige Windows-Abnahme,
+Stromausfalltests und ein tatsächlicher 10-GiB-Test stehen noch aus.
 
 Der First-Slice-Backupumfang oben ist historisch auf drei Ressourcen begrenzt.
 Schema v2 ergänzt `Coverage`; neue v2-Backups müssen diese Ressource,

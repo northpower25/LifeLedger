@@ -106,18 +106,19 @@ SHM/WAL-index, rollback-journal headers and payloads separately. SQLCipher
 documents encrypted database pages in WAL and rollback journals, but that is
 not evidence that SHM/index and all transient files are safe.
 
-Backup v2 creates a SQLCipher-encrypted snapshot, then encrypts that snapshot
-with AES-256-GCM and wraps the database DEK with an Argon2id-derived
-backup-passphrase key. Recovery stages an encrypted SQLCipher database;
-replacement stages a new encrypted database and matching bootstrap record
-before publishing them. The encrypted snapshot is held in process memory,
-which increases peak memory and is not suitable for unbounded multi-gigabyte
-backups. Backup v2 currently rejects SQLCipher snapshots over 64 MiB before
-loading them into memory; a larger database can therefore still be used but
-cannot be backed up with this implementation. This limit must be reconciled
-with the 4-GiB integrity gate. Recovery/replacement markers exist; replacement
-process-kill tests pass on Linux and Windows CI, while power-loss tests and
-Windows durability/ACL validation remain open. Setup publication also needs
+Desktop backup v3 streams a SQLCipher-encrypted snapshot and referenced
+AES-256-GCM document blobs into an authenticated AES-256-GCM container;
+an Argon2id-derived backup-passphrase key wraps the database DEK.
+Recovery and replacement validate the container and its database/blob
+references before publishing encrypted staged files and a matching
+bootstrap record. The container is limited to 10 GiB; that limit has not
+yet been validated with a real 10-GiB backup. Restore requires temporary
+disk space and reads the backup twice for authentication. Unreferenced blobs
+may remain after interruption and are not automatically deleted.
+The older memory-buffered backup v2 remains limited to 64 MiB and cannot
+back up blob references. Linux replacement process-kill tests pass for v3;
+Windows validation of the new version, power-loss tests and Windows
+durability/ACL validation remain open. Setup publication also needs
 interruption testing.
 
 ## 4. Key Bootstrap Gate

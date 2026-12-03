@@ -31,7 +31,7 @@ MIGRATION_002 = (
     Path(__file__).with_name("migrations") / "002_sprint02_migration.sql"
 ).read_text(encoding="utf-8")
 BOOTSTRAP_FORMAT = "lifeledger-database-bootstrap"
-BOOTSTRAP_VERSION = 1
+BOOTSTRAP_VERSION = 2
 SQLITE_HEADER = b"SQLite format 3\x00"
 
 

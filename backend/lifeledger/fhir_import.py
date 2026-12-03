@@ -469,6 +469,8 @@ def normalize_resource(resource: dict[str, Any]) -> tuple[str, dict[str, Any], s
                 "data": base64.b64encode(data).decode(),
             })
         elif isinstance(source_content.get("url"), str) and source_content["url"].strip():
+            if source_content["url"].startswith("urn:lifeledger:blob:"):
+                raise ImportProblem("invalid_attachment", "Local blob references cannot be imported.")
             if "size" in source_content and (
                 not isinstance(source_content["size"], int) or source_content["size"] < 0
             ):

@@ -3,13 +3,49 @@ import { act, fireEvent, render, screen, waitFor, within, cleanup } from "@testi
 import { afterEach, expect, test, vi } from "vitest";
 import App from "../src/App";
 
-const mocks = vi.hoisted(() => ({ api: vi.fn() }));
+const mocks = vi.hoisted(() => ({ api: vi.fn(), open: vi.fn(), save: vi.fn(), tauri: false }));
 vi.mock("../src/api", () => ({ api: mocks.api }));
-vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => false }));
+vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => mocks.tauri }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: mocks.open, save: mocks.save }));
 
 afterEach(() => {
   cleanup();
   mocks.api.mockReset();
+  mocks.open.mockReset();
+  mocks.save.mockReset();
+  mocks.tauri = false;
+});
+
+test("desktop creates a file backup and validates the selected file", async () => {
+  mocks.tauri = true;
+  mocks.save.mockResolvedValue("C:\\synthetic.llbackup");
+  mocks.open.mockResolvedValue("C:\\synthetic.llbackup");
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
+    if (path === "/owner/unlock") return { access_token: "synthetic-token" };
+    if (path === "/backup/history" || path === "/patients") return [];
+    if (path === "/backup/file" || path === "/backup/file/validate") return undefined;
+    if (path === "/backup/saved") return { saved_at: "2026-01-01", path: "C:\\synthetic.llbackup" };
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), { target: { value: "synthetic-password" } });
+  fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
+  const create = (await screen.findByRole("button", { name: "Verschlüsseltes Backup erstellen" })).closest("form")!;
+  fireEvent.change(within(create).getByLabelText("Backup-Passphrase"), { target: { value: "synthetic-backup-passphrase" } });
+  fireEvent.submit(create);
+  await waitFor(() => expect(mocks.api).toHaveBeenCalledWith(
+    "/backup/file", expect.objectContaining({ method: "POST", body: JSON.stringify({ passphrase: "synthetic-backup-passphrase", path: "C:\\synthetic.llbackup" }) }), "synthetic-token",
+  ));
+  fireEvent.click(screen.getByRole("button", { name: "Backup-Datei auswählen" }));
+  await screen.findByText("C:\\synthetic.llbackup");
+  const restore = screen.getByRole("button", { name: "Backup-Datei wiederherstellen" }).closest("form")!;
+  fireEvent.change(within(restore).getByLabelText("Backup-Passphrase"), { target: { value: "synthetic-backup-passphrase" } });
+  fireEvent.submit(restore);
+  await waitFor(() => expect(mocks.api).toHaveBeenCalledWith(
+    "/backup/file/validate", expect.objectContaining({ method: "POST", body: JSON.stringify({ passphrase: "synthetic-backup-passphrase", path: "C:\\synthetic.llbackup" }) }), "synthetic-token",
+  ));
 });
 
 test("owner password validation counts NFC-normalized codepoints", async () => {
@@ -134,10 +170,16 @@ test("a new patient can immediately receive a document and medication even while
         resource: {
           resourceType: "DocumentReference",
           id: "document",
-          content: [{ attachment: { contentType: body.content_type, title: body.title, data: body.content_base64 } }],
+          content: [{ attachment: { contentType: body.content_type, title: body.title, url: "urn:lifeledger:blob:synthetic" } }],
         } as typeof patient,
       });
       return {};
+    }
+    if (path === "/documents/document") {
+      return {
+        resourceType: "DocumentReference", id: "document",
+        content: [{ attachment: { contentType: "text/plain", title: "Testdokument", data: btoa("Synthetic text") } }],
+      };
     }
     if (path === "/patients/new/medication-statements") {
       const body = JSON.parse(String(options.body));
@@ -181,7 +223,7 @@ test("a new patient can immediately receive a document and medication even while
   fireEvent.change(documentInput, { target: { files: [file] } });
   fireEvent.submit(screen.getByRole("button", { name: "Dokument importieren" }).closest("form")!);
   fireEvent.click(await screen.findByRole("button", { name: "Testdokument" }));
-  expect(await within(screen.getByRole("dialog")).findByText("Synthetic text")).toBeTruthy();
+  expect(await within(await screen.findByRole("dialog")).findByText("Synthetic text")).toBeTruthy();
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Schließen" }));
 
   fireEvent.change(screen.getByLabelText("Medikamentenname"), { target: { value: "Testmedikation" } });

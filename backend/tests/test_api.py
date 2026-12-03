@@ -1016,15 +1016,23 @@ def test_interrupted_replacement_preserves_previous_database(tmp_path, crash_aft
     source_dir = tmp_path / "source"
     source_dir.mkdir()
     source, _, _, _ = create_client(source_dir)
-    backup = source.post(
-        "/api/v1/backup", json={"passphrase": BACKUP_PASSWORD}
-    ).json()["backup_base64"]
-    backup_path = tmp_path / "backup.txt"
-    backup_path.write_text(backup, encoding="ascii")
+    source_patient = source.post("/api/v1/patients", json=patient_request()).json()
+    assert source.post(f"/api/v1/patients/{source_patient['id']}/documents", json={
+        "patient_id": source_patient["id"], "title": "Source document",
+        "content_type": "text/plain", "content_base64": b64encode(b"source blob"), "synthetic": True,
+    }).status_code == 201
+    backup_path = tmp_path / "backup.llbackup"
+    assert source.post(
+        "/api/v1/backup/file", json={"passphrase": BACKUP_PASSWORD, "path": str(backup_path)}
+    ).status_code == 204
     current, database, secret, _ = create_client(tmp_path)
     patient = current.post(
         "/api/v1/patients", json=patient_request("Previous synthetic generation")
     ).json()
+    document = current.post(f"/api/v1/patients/{patient['id']}/documents", json={
+        "patient_id": patient["id"], "title": "Previous document",
+        "content_type": "text/plain", "content_base64": b64encode(b"previous blob"), "synthetic": True,
+    }).json()
     original_owner, _ = unlock_database_key(database, PASSWORD)
     script = r"""
 import os
@@ -1037,7 +1045,7 @@ from lifeledger.app import create_app
 from lifeledger.database import bootstrap_path, unlock_database_key
 
 database = Path(sys.argv[1])
-backup = Path(sys.argv[2]).read_text(encoding="ascii")
+backup = sys.argv[2]
 password, passphrase, secret = sys.argv[3:6]
 code = pyotp.TOTP(secret).at((int(time.time() // 30) + 1) * 30)
 crash_after = int(sys.argv[6])
@@ -1066,9 +1074,9 @@ def crash_replace(source, destination):
 
 os.replace = crash_replace
 response = client.post(
-    "/api/v1/backup/replace",
+    "/api/v1/backup/file/replace",
     headers={"Authorization": f"Bearer {token}"},
-    json={"passphrase": passphrase, "backup_base64": backup, "password": password, "code": code},
+    json={"passphrase": passphrase, "path": backup, "password": password, "code": code},
 )
 raise SystemExit(f"Replacement did not stop at publication point: {response.status_code}")
 """
@@ -1085,6 +1093,8 @@ raise SystemExit(f"Replacement did not stop at publication point: {response.stat
     )
     assert result.returncode == 77
     assert [item["id"] for item in current.get("/api/v1/patients").json()] == [patient["id"]]
+    restored_document = current.get(f"/api/v1/documents/{document['id']}")
+    assert b64decode(restored_document.json()["content"][0]["attachment"]["data"]) == b"previous blob"
     restarted = TestClient(create_app(database, dev_api=True))
     assert restarted.get("/api/v1/owner/status").json()["reset_required"] is False
     assert unlock_database_key(database, PASSWORD)[0] == original_owner
@@ -1191,12 +1201,12 @@ def test_offline_health_record_journey_and_encrypted_backup_restore(tmp_path):
         "MedicationStatement",
     }
 
+    backup_path = tmp_path / "snapshot.llbackup"
     backup_response = client.post(
-        "/api/v1/backup", json={"passphrase": BACKUP_PASSWORD}
+        "/api/v1/backup/file", json={"passphrase": BACKUP_PASSWORD, "path": str(backup_path)}
     )
-    assert backup_response.status_code == 200
-    backup = backup_response.json()["backup_base64"]
-    assert b"Synthetic Patient Marker" not in base64.b64decode(backup)
+    assert backup_response.status_code == 204, backup_response.text
+    assert b"Synthetic Patient Marker" not in backup_path.read_bytes()
 
     later_patient = client.post(
         "/api/v1/patients",
@@ -1204,15 +1214,15 @@ def test_offline_health_record_journey_and_encrypted_backup_restore(tmp_path):
     )
     assert later_patient.status_code == 201
     wrong_passphrase = client.post(
-        "/api/v1/backup/restore",
-        json={"passphrase": "wrong-backup-passphrase", "backup_base64": backup},
+        "/api/v1/backup/file/restore",
+        json={"passphrase": "wrong-backup-passphrase", "path": str(backup_path)},
     )
     assert wrong_passphrase.status_code == 400
     assert len(client.get("/api/v1/patients").json()) == 2
 
     restore = client.post(
-        "/api/v1/backup/restore",
-        json={"passphrase": BACKUP_PASSWORD, "backup_base64": backup},
+        "/api/v1/backup/file/restore",
+        json={"passphrase": BACKUP_PASSWORD, "path": str(backup_path)},
     )
     assert restore.status_code == 204, restore.text
     assert client.get("/api/v1/patients").status_code == 401
@@ -1231,6 +1241,7 @@ def test_offline_health_record_journey_and_encrypted_backup_restore(tmp_path):
     assert client.get(
         f"/api/v1/patients/{patient_id}/documents"
     ).json()[0]["id"] == document["id"]
+    assert b64decode(client.get(f"/api/v1/documents/{document['id']}").json()["content"][0]["attachment"]["data"]) == pdf
     assert client.get(
         f"/api/v1/patients/{patient_id}/medication-statements"
     ).json()[0]["id"] == medication["id"]
@@ -1241,6 +1252,73 @@ def test_offline_health_record_journey_and_encrypted_backup_restore(tmp_path):
         assert connection.execute("SELECT COUNT(*) FROM audit").fetchone()[0] >= 5
     assert client.post("/api/v1/owner/lock").status_code == 204
     assert client.get("/api/v1/patients").status_code == 401
+
+
+def test_file_backup_recover_and_replace_with_separate_blobs(tmp_path):
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    source, source_db, source_secret, _ = create_client(source_dir)
+    patient = source.post("/api/v1/patients", json=patient_request()).json()
+    content = b"synthetic recovery attachment"
+    document = source.post(f"/api/v1/patients/{patient['id']}/documents", json={
+        "patient_id": patient["id"], "title": "Synthetic document",
+        "content_type": "text/plain", "content_base64": b64encode(content), "synthetic": True,
+    }).json()
+    blob_dir = Path(f"{source_db}.blobs")
+    blobs = list(blob_dir.glob("*.blob"))
+    assert len(blobs) == 1 and content not in blobs[0].read_bytes()
+    with open_encrypted_database(source_db) as db:
+        row = db.execute("SELECT payload FROM document_references").fetchone()
+        stored = app_module._open_resource(database_key(source_db), "document_references", document["id"], row["payload"])
+        attachment = stored["content"][0]["attachment"]
+        assert "data" not in attachment and attachment["url"].startswith("urn:lifeledger:blob:")
+    backup = tmp_path / "backup.llbackup"
+    assert source.post("/api/v1/backup/file", json={"passphrase": BACKUP_PASSWORD, "path": str(backup)}).status_code == 204
+    recovered = TestClient(create_app(tmp_path / "recovered.sqlite3", dev_api=True))
+    assert recovered.post("/api/v1/backup/file/recover", json={"passphrase": BACKUP_PASSWORD, "path": str(backup)}).status_code == 204
+    login = recovered.post("/api/v1/owner/unlock", json={
+        "password": PASSWORD,
+        "code": pyotp.TOTP(source_secret).at((int(time.time() // 30) + 1) * 30),
+    })
+    assert login.status_code == 200
+    recovered.headers["Authorization"] = f"Bearer {login.json()['access_token']}"
+    assert b64decode(recovered.get(f"/api/v1/documents/{document['id']}").json()["content"][0]["attachment"]["data"]) == content
+    target_dir = tmp_path / "target"
+    target_dir.mkdir()
+    target, _, target_secret, _ = create_client(target_dir)
+    target.post("/api/v1/patients", json=patient_request("Replaced owner"))
+    assert target.post("/api/v1/backup/file/validate", json={"passphrase": BACKUP_PASSWORD, "path": str(backup)}).status_code == 204
+    replaced = target.post("/api/v1/backup/file/replace", json={
+        "passphrase": BACKUP_PASSWORD, "path": str(backup), "password": PASSWORD,
+        "code": pyotp.TOTP(target_secret).at((int(time.time() // 30) + 1) * 30),
+    })
+    assert replaced.status_code == 204, replaced.text
+    assert target.get("/api/v1/patients").status_code == 401
+    login = target.post("/api/v1/owner/unlock", json={
+        "password": PASSWORD,
+        "code": pyotp.TOTP(source_secret).at((int(time.time() // 30) + 1) * 30),
+    })
+    assert login.status_code == 200
+    target.headers["Authorization"] = f"Bearer {login.json()['access_token']}"
+    assert b64decode(target.get(f"/api/v1/documents/{document['id']}").json()["content"][0]["attachment"]["data"]) == content
+
+
+def test_blob_damage_fails_backup_and_open_without_changing_database(tmp_path):
+    client, database, _, _ = create_client(tmp_path)
+    patient = client.post("/api/v1/patients", json=patient_request()).json()
+    document = client.post(f"/api/v1/patients/{patient['id']}/documents", json={
+        "patient_id": patient["id"], "title": "Synthetic",
+        "content_type": "text/plain", "content_base64": b64encode(b"synthetic"), "synthetic": True,
+    }).json()
+    blob = next(Path(f"{database}.blobs").glob("*.blob"))
+    data = bytearray(blob.read_bytes())
+    data[-1] ^= 1
+    blob.write_bytes(data)
+    assert client.get(f"/api/v1/documents/{document['id']}").status_code == 409
+    backup = tmp_path / "must-not-exist.llbackup"
+    assert client.post("/api/v1/backup/file", json={"passphrase": BACKUP_PASSWORD, "path": str(backup)}).status_code == 400
+    assert not backup.exists()
+    assert client.get("/api/v1/patients").status_code == 200
 
 
 def test_recover_backup_into_empty_database_without_owner(tmp_path):
@@ -1730,11 +1808,12 @@ def test_sidecar_uses_pinned_tls_before_accepting_http(tmp_path, packaged):
             "content_base64": b64encode(document_content),
             "synthetic": True,
         }, token)
-        backup = call_api("/backup", {"passphrase": BACKUP_PASSWORD}, token)
+        backup_path = tmp_path / "sidecar.llbackup"
+        call_api("/backup/file", {"passphrase": BACKUP_PASSWORD, "path": str(backup_path)}, token)
         call_api("/patients", patient_request("After backup"), token)
-        call_api("/backup/restore", {
+        call_api("/backup/file/restore", {
             "passphrase": BACKUP_PASSWORD,
-            "backup_base64": backup["backup_base64"],
+            "path": str(backup_path),
         }, token)
         unlocked = call_api("/owner/unlock", {
             "password": PASSWORD,
@@ -1745,12 +1824,13 @@ def test_sidecar_uses_pinned_tls_before_accepting_http(tmp_path, packaged):
         assert [item["id"] for item in patients] == [patient["id"]]
         documents = call_api(f"/patients/{patient['id']}/documents", token=token)
         assert documents[0]["id"] == document["id"]
-        assert b64decode(documents[0]["content"][0]["attachment"]["data"]) == document_content
+        restored_document = call_api(f"/documents/{document['id']}", token=token)
+        assert b64decode(restored_document["content"][0]["attachment"]["data"]) == document_content
         database_bytes = Path(environment["LIFELEDGER_DATABASE"]).read_bytes()
         assert not database_bytes.startswith(b"SQLite format 3\x00")
         assert b"Synthetic Cipher Marker" not in database_bytes
         assert document_content not in database_bytes
-        assert document_content not in b64decode(backup["backup_base64"])
+        assert document_content not in backup_path.read_bytes()
     finally:
         process.terminate()
         process.wait(timeout=5)

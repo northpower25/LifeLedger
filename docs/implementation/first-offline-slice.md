@@ -66,24 +66,29 @@ architecture:
 | Recovery | A backup can be recovered from the start screen only into an empty local database, using the separate backup passphrase. The restored Owner password and TOTP are still required to unlock; no password or TOTP reset/recovery is implemented. A populated database is never overwritten by this recovery path. |
 | Password KDF | Argon2id, time cost 3, memory 65,536 KiB, parallelism 1, 32-byte derived key, random 16-byte salt. |
 | Data encryption | AES-256-GCM; random 96-bit nonce per encrypted value; table and opaque row ID are authenticated associated data. A random 256-bit data key is wrapped by the Argon2id-derived password key. |
-| Storage encryption boundary | Every FHIR resource, document body, consent, capability grant, audit payload and outbox payload is encrypted. SQLite schema, opaque IDs, row relationships, timestamps, status, event names, Argon2 password verifier and KDF salt remain visible as operational metadata. The test slice does not claim whole-file/SQLCipher encryption or protection against a process running as the same Windows user. |
+| Storage encryption boundary | SQLCipher encrypts the database, including schema and operational metadata. FHIR resources, consent, capability grants, audit and outbox payloads are additionally encrypted at the application layer; document bodies are separate authenticated AES-256-GCM blobs. The external bootstrap contains an Argon2id password wrapper. Protection against a process running as the same Windows user is not claimed. |
 | Session | Random bearer token held in process memory for 30 minutes. Lock, process exit, restore, or expiry invalidates it. |
 | Consent and capabilities | Owner setup grants active, self-owned `health_record` consent for read/write on exactly the three allowed resource types, plus create/restore of backups. Explicit capabilities cover those operations. Both are checked at VitaFabric on each operation. Consent revoke is synchronous and fail-closed. |
 | FHIR | FHIR R4 JSON with structural checks for these three resource types and local required-field/reference checks. The current slice does not claim full HL7 validator/profile conformance. |
-| Documents | PDF, UTF-8 plain text, or PNG only; 10 MiB maximum. MIME signatures/encoding are checked. Document bytes are stored inside the encrypted DocumentReference payload. Timeline attachments open locally in a viewer: PDFs use the WebView's built-in viewer, PNGs render as images, and text is decoded as UTF-8 plain text. |
+| Documents | Direct import accepts PDF, UTF-8 plain text, or PNG up to 100 MiB, with MIME signature/encoding checks. Bytes are stored in separate encrypted blobs; encrypted DocumentReference metadata holds opaque blob references. FHIR imports retain their own 20 MiB file and 10 MiB embedded-document limits. Timeline attachments open locally in a viewer. The original file is not modified. |
 | Synthetic data | Create/import requests require `synthetic: true`; this is an explicit caller assertion, not an automated detector. Never use real records or upload user documents during development/testing. |
 | Timeline | Descending local record-creation timestamp; timestamps are stored as UTC ISO-8601 metadata. Medication effective time remains inside its encrypted FHIR resource. |
-| Backup | User supplies a separate passphrase (minimum 14 characters). The SQLite online-backup API snapshots a consistent database image up to 64 MiB; the full image is wrapped in an Argon2id-derived AES-256-GCM envelope. The desktop validates the backup, warns about data loss and requires the current Owner password and fresh TOTP before replacing the local database, including with another Owner's backup. A separate current-Owner backup can be saved first to a new file without overwriting existing files. Start-screen recovery requires an empty database and does not create an authenticated session. Restored Owner credentials are required to unlock. The legacy same-Owner restore endpoint remains supported. |
+| Backup | Desktop backup v3 streams a SQLCipher snapshot and referenced encrypted blobs into an AES-256-GCM container of at most 10 GiB with an Argon2id-protected DEK wrapper. The backup passphrase has at least 14 characters. Restore validates the archive and referenced blobs before publication; replacing a populated database requires the current Owner password and fresh TOTP. Start-screen recovery requires an empty database and restored Owner credentials to unlock. Old test installations and backups are not migrated. |
 | Retention | No automatic purge/retention job in the test slice. User can remove the local test database only after closing the application. Do not rely on this prototype for records requiring retention or deletion guarantees. |
 | Network | Packaged API binds to a random loopback port and uses per-launch TLS. The Tauri host generates an ephemeral self-signed certificate, pins it for every HTTPS request, and pipes the certificate, private key and IPC secret to the child over stdin. The API secret and request data are sent only inside the pinned TLS channel. Direct browser API access is allowed only with the explicit `LIFELEDGER_DEV_MODE=1` development flag. Basic Windows startup and shutdown were reported successful; W12, loopback verification and same-user-process isolation remain unverified. |
 
-These assumptions keep the implementation bounded but have consequences:
-the SQLite file leaks timing and access-pattern metadata; a same-user process
+these assumptions keep the implementation bounded but have consequences:
+a same-user process
 may interfere with loopback service startup; the session token is a bearer
 secret; TOTP depends on a reasonably correct local clock; and restore
-overwrites the current local state. A 10 MiB document is Base64 encoded and
-copied through the WebView, Tauri IPC, FastAPI request and encrypted SQLite
-payload; this increases peak memory and import latency. These limitations
+overwrites the current local state. A document up to 100 MiB is Base64 encoded and
+copied through the WebView, Tauri IPC and FastAPI request before blob
+encryption; this increases peak memory and import latency. Backup/restore require
+free disk space for encrypted staging, and long operations hold a database
+state lock; concurrent clients may time out. Aborted operations can leave
+unreferenced encrypted blobs which are not automatically removed. The 10-GiB
+limit and power-loss durability have not been proven by a full-size test.
+These limitations
 must remain visible in the test UI and must not be represented as production
 security clearance. Opening a document creates a temporary WebView preview
 URL (and decodes text into a UI string); the URL is revoked when the viewer
