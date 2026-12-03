@@ -3492,6 +3492,18 @@
           "expires_in": {
             "type": "integer",
             "title": "Expires In"
+          },
+          "security_warning": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "authentication_audit_unavailable"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Security Warning"
           }
         },
         "type": "object",

@@ -862,6 +862,7 @@ class SessionResponse(BaseModel):
     access_token: str
     token_type: Literal["bearer"]
     expires_in: int
+    security_warning: Literal["authentication_audit_unavailable"] | None = None
 
 
 class FhirHumanName(BaseModel):
@@ -1035,6 +1036,28 @@ def _audit(
         "VALUES (?, ?, ?, ?, ?)",
         (event_id, owner_id, event_type, occurred_at, payload),
     )
+
+
+def _authentication_audit(
+    connection: sqlite.Connection, owner_id: str, key: bytes, event_type: str
+) -> bool:
+    connection.execute("SAVEPOINT authentication_audit")
+    try:
+        _audit(connection, owner_id, key, event_type, {})
+    except sqlite.DatabaseError:
+        connection.execute("ROLLBACK TO authentication_audit")
+        connection.execute("RELEASE authentication_audit")
+        return False
+    connection.execute("RELEASE authentication_audit")
+    return True
+
+
+def _report_authentication_audit_failure(event_type: str) -> None:
+    try:
+        LOGGER.error("SECURITY_EVENT authentication_audit_unavailable event=%s", event_type)
+    except OSError:
+        # The response still exposes the failure when the fallback sink is unavailable.
+        pass
 
 
 def _outbox(
@@ -1958,7 +1981,9 @@ def create_app(
                 "WHERE owner_id = ?",
                 (step, owner["owner_id"]),
             )
-            _audit(connection, owner["owner_id"], data_key, "OWNER_MFA_CONFIRMED", {})
+            audit_recorded = _authentication_audit(
+                connection, owner["owner_id"], data_key, "OWNER_MFA_CONFIRMED"
+            )
             owner_salt = bytes(owner["kdf_salt"])
             owner_wrapped_key = bytes(owner["wrapped_key"])
         write_bootstrap(
@@ -1968,10 +1993,13 @@ def create_app(
             wrapped_key=owner_wrapped_key,
             owner_confirmed=True,
         )
+        if not audit_recorded:
+            _report_authentication_audit_failure("OWNER_MFA_CONFIRMED")
         return SessionResponse(
             access_token=sessions.issue(owner["owner_id"], data_key),
             token_type="bearer",
             expires_in=int(SESSION_LIFETIME.total_seconds()),
+            security_warning=None if audit_recorded else "authentication_audit_unavailable",
         )
 
     @app.post("/api/v1/owner/unlock", response_model=SessionResponse, tags=["Owner"])
@@ -2009,11 +2037,16 @@ def create_app(
                 "UPDATE identity_owner SET last_totp_step = ? WHERE owner_id = ?",
                 (step, owner["owner_id"]),
             )
-            _audit(connection, owner["owner_id"], data_key, "OWNER_UNLOCKED", {})
+            audit_recorded = _authentication_audit(
+                connection, owner["owner_id"], data_key, "OWNER_UNLOCKED"
+            )
+        if not audit_recorded:
+            _report_authentication_audit_failure("OWNER_UNLOCKED")
         return SessionResponse(
             access_token=sessions.issue(owner["owner_id"], data_key),
             token_type="bearer",
             expires_in=int(SESSION_LIFETIME.total_seconds()),
+            security_warning=None if audit_recorded else "authentication_audit_unavailable",
         )
 
     @app.post("/api/v1/owner/lock", status_code=status.HTTP_204_NO_CONTENT, tags=["Owner"])

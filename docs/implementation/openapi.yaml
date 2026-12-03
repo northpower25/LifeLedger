@@ -51,6 +51,27 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OwnerStatusResponse'
+  /api/v1/system/reset-synthetic-database:
+    post:
+      tags:
+      - System
+      summary: Reset Synthetic Database
+      operationId: reset_synthetic_database_api_v1_system_reset_synthetic_database_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetSyntheticDatabase'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '400': &id001
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
   /api/v1/owner/setup:
     post:
       tags:
@@ -70,12 +91,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OwnerSetupResponse'
-        '400': &id001
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ApiError'
+        '400': *id001
   /api/v1/owner/setup/resume:
     post:
       tags:
@@ -95,7 +111,9 @@ paths:
             application/json:
               schema:
                 additionalProperties:
-                  type: string
+                  anyOf:
+                  - type: string
+                  - type: boolean
                 type: object
                 title: Response Resume Owner Setup Api V1 Owner Setup Resume Post
         '400': *id001
@@ -459,6 +477,28 @@ paths:
                   Get
         '400': *id001
   /api/v1/documents/{document_id}:
+    get:
+      tags:
+      - DocumentReference
+      summary: Get Document
+      operationId: get_document_api_v1_documents__document_id__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentReferenceResource'
+        '400': *id001
     delete:
       tags:
       - DocumentReference
@@ -652,6 +692,94 @@ paths:
         '400': *id001
       security:
       - HTTPBearer: []
+  /api/v1/backup/file:
+    post:
+      tags:
+      - Backup
+      summary: Create File Backup
+      operationId: create_file_backup_api_v1_backup_file_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackupFileRequest'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/backup/file/validate:
+    post:
+      tags:
+      - Backup
+      summary: Validate File Backup
+      operationId: validate_file_backup_api_v1_backup_file_validate_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackupFileRequest'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/backup/file/restore:
+    post:
+      tags:
+      - Backup
+      summary: Restore File Backup
+      operationId: restore_file_backup_api_v1_backup_file_restore_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackupFileRequest'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/backup/file/recover:
+    post:
+      tags:
+      - Backup
+      summary: Recover File Backup
+      operationId: recover_file_backup_api_v1_backup_file_recover_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackupFileRequest'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '400': *id001
+  /api/v1/backup/file/replace:
+    post:
+      tags:
+      - Backup
+      summary: Replace File Backup
+      operationId: replace_file_backup_api_v1_backup_file_replace_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackupFileReplace'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '400': *id001
+      security:
+      - HTTPBearer: []
   /api/v1/backup/saved:
     post:
       tags:
@@ -778,6 +906,53 @@ components:
       required:
       - passphrase
       title: BackupCreate
+    BackupFileReplace:
+      properties:
+        passphrase:
+          type: string
+          maxLength: 256
+          minLength: 14
+          title: Passphrase
+        path:
+          type: string
+          maxLength: 4096
+          minLength: 1
+          title: Path
+        password:
+          type: string
+          maxLength: 256
+          minLength: 14
+          title: Password
+        code:
+          type: string
+          pattern: ^\d{6}$
+          title: Code
+      additionalProperties: false
+      type: object
+      required:
+      - passphrase
+      - path
+      - password
+      - code
+      title: BackupFileReplace
+    BackupFileRequest:
+      properties:
+        passphrase:
+          type: string
+          maxLength: 256
+          minLength: 14
+          title: Passphrase
+        path:
+          type: string
+          maxLength: 4096
+          minLength: 1
+          title: Path
+      additionalProperties: false
+      type: object
+      required:
+      - passphrase
+      - path
+      title: BackupFileRequest
     BackupHistoryEntry:
       properties:
         saved_at:
@@ -801,7 +976,7 @@ components:
           title: Passphrase
         backup_base64:
           type: string
-          maxLength: 100000000
+          maxLength: 128000000
           minLength: 64
           title: Backup Base64
         password:
@@ -843,7 +1018,7 @@ components:
           title: Passphrase
         backup_base64:
           type: string
-          maxLength: 100000000
+          maxLength: 128000000
           minLength: 64
           title: Backup Base64
       additionalProperties: false
@@ -961,7 +1136,7 @@ components:
           title: Content Type
         content_base64:
           type: string
-          maxLength: 14000000
+          maxLength: 139810136
           minLength: 4
           title: Content Base64
         synthetic:
@@ -1611,6 +1786,10 @@ components:
         owner_confirmed:
           type: boolean
           title: Owner Confirmed
+        reset_required:
+          type: boolean
+          title: Reset Required
+          default: false
       type: object
       required:
       - owner_exists
@@ -1883,6 +2062,17 @@ components:
       - birthDate
       - gender
       title: PatientResource
+    ResetSyntheticDatabase:
+      properties:
+        confirmation:
+          type: string
+          const: DISCARD_SYNTHETIC_DATA
+          title: Confirmation
+      additionalProperties: false
+      type: object
+      required:
+      - confirmation
+      title: ResetSyntheticDatabase
     SessionResponse:
       properties:
         access_token:
@@ -1895,6 +2085,12 @@ components:
         expires_in:
           type: integer
           title: Expires In
+        security_warning:
+          anyOf:
+          - type: string
+            const: authentication_audit_unavailable
+          - type: 'null'
+          title: Security Warning
       type: object
       required:
       - access_token

@@ -220,6 +220,7 @@ export default function App() {
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
   const [selectedDocument, setSelectedDocument] = useState<DocumentAttachment>();
   const [error, setError] = useState("");
+  const [authenticationAuditWarning, setAuthenticationAuditWarning] = useState(false);
   const [backupStatus, setBackupStatus] = useState("");
   const [backupError, setBackupError] = useState("");
   const [savingBackup, setSavingBackup] = useState(false);
@@ -382,11 +383,12 @@ export default function App() {
 
   async function confirmSetup(event: FormEvent) {
     await submit(event, async () => {
-      const session = await api<{ access_token: string }>("/owner/setup/confirm", {
+      const session = await api<{ access_token: string; security_warning?: string | null }>("/owner/setup/confirm", {
         method: "POST",
         body: JSON.stringify({ password, code: totp }),
       });
       setToken(session.access_token);
+      setAuthenticationAuditWarning(session.security_warning === "authentication_audit_unavailable");
       setTotpSecret("");
       setTotpUri("");
       setOwnerStatus({ owner_exists: true, owner_confirmed: true, reset_required: false });
@@ -411,11 +413,12 @@ export default function App() {
 
   async function unlock(event: FormEvent) {
     await submit(event, async () => {
-      const session = await api<{ access_token: string }>("/owner/unlock", {
+      const session = await api<{ access_token: string; security_warning?: string | null }>("/owner/unlock", {
         method: "POST",
         body: JSON.stringify({ password, code: totp }),
       });
       setToken(session.access_token);
+      setAuthenticationAuditWarning(session.security_warning === "authentication_audit_unavailable");
       await refreshPatients(session.access_token);
     });
   }
@@ -842,6 +845,7 @@ export default function App() {
         }),
       }, token);
       setToken("");
+      setAuthenticationAuditWarning(false);
       ++patientVersion.current;
       ++timelineVersion.current;
       ++coverageVersion.current;
@@ -985,6 +989,7 @@ export default function App() {
 
       <p className="warning" role="note">{text("syntheticWarning")}</p>
       {error && <p className="error" role="alert">{error}</p>}
+      {token && authenticationAuditWarning && <p className="warning" role="alert">{text("authenticationAuditWarning")}</p>}
       {recoveryStatus && <p role="status">{recoveryStatus}</p>}
       {token && historyError && <p className="error" role="alert">{text("backupHistoryFailed")}</p>}
       {token && backupHistory && !historyError && (

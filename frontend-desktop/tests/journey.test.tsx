@@ -48,6 +48,25 @@ test("desktop creates a file backup and validates the selected file", async () =
   ));
 });
 
+test("an audit failure during login is visible in both languages", async () => {
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
+    if (path === "/owner/unlock") return {
+      access_token: "synthetic-token",
+      security_warning: "authentication_audit_unavailable",
+    };
+    if (path === "/backup/history" || path === "/patients") return [];
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), { target: { value: "synthetic-password" } });
+  fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Anmeldung konnte nicht im Audit-Protokoll gespeichert werden");
+  fireEvent.change(screen.getByLabelText("Language"), { target: { value: "en" } });
+  expect(screen.getByRole("alert").textContent).toContain("login could not be recorded in the audit log");
+});
+
 test("owner password validation counts NFC-normalized codepoints", async () => {
   mocks.api.mockResolvedValue({ owner_exists: false, owner_confirmed: false });
   render(<App />);

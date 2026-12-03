@@ -153,6 +153,87 @@ def create_client(tmp_path):
     return client, database, secret, confirmation_code
 
 
+def test_unlock_survives_isolated_audit_failure_without_allowing_totp_replay(
+    tmp_path, monkeypatch, caplog
+):
+    client, database, secret, _ = create_client(tmp_path)
+    original_audit = app_module._audit
+
+    def failing_audit(connection, owner_id, key, event_type, details):
+        if event_type == "OWNER_UNLOCKED":
+            original_audit(connection, owner_id, key, event_type, details)
+            raise app_module.sqlite.OperationalError("synthetic audit failure")
+        return original_audit(connection, owner_id, key, event_type, details)
+
+    monkeypatch.setattr(app_module, "_audit", failing_audit)
+    code = pyotp.TOTP(secret).at((int(time.time() // 30) + 1) * 30)
+    response = client.post("/api/v1/owner/unlock", json={"password": PASSWORD, "code": code})
+    assert response.status_code == 200
+    assert response.json()["security_warning"] == "authentication_audit_unavailable"
+    assert "SECURITY_EVENT authentication_audit_unavailable event=OWNER_UNLOCKED" in caplog.text
+    assert code not in caplog.text and PASSWORD not in caplog.text
+    assert client.post("/api/v1/owner/unlock", json={"password": PASSWORD, "code": code}).status_code == 401
+    assert client.post("/api/v1/owner/unlock", json={"password": "wrong-password-123", "code": code}).status_code == 401
+    with open_encrypted_database(database) as db:
+        assert db.execute("SELECT COUNT(*) FROM audit WHERE event_type = 'OWNER_UNLOCKED'").fetchone()[0] == 0
+
+
+def test_unlock_reports_audit_failure_even_if_fallback_log_sink_fails(tmp_path, monkeypatch):
+    client, _, secret, _ = create_client(tmp_path)
+
+    def fail_audit(*args):
+        raise app_module.sqlite.OperationalError("synthetic audit failure")
+
+    def fail_log(*args):
+        raise OSError("synthetic log failure")
+
+    monkeypatch.setattr(app_module, "_audit", fail_audit)
+    monkeypatch.setattr(app_module.LOGGER, "error", fail_log)
+    code = pyotp.TOTP(secret).at((int(time.time() // 30) + 1) * 30)
+    response = client.post("/api/v1/owner/unlock", json={"password": PASSWORD, "code": code})
+    assert response.status_code == 200
+    assert response.json()["security_warning"] == "authentication_audit_unavailable"
+    assert client.post("/api/v1/owner/unlock", json={"password": PASSWORD, "code": code}).status_code == 401
+
+
+def test_setup_confirmation_reports_audit_failure_and_persists_replay_state(tmp_path, monkeypatch):
+    database = tmp_path / "lifeledger.sqlite3"
+    client = TestClient(create_app(database, dev_api=True))
+    setup = client.post(
+        "/api/v1/owner/setup",
+        json={"display_name": "Synthetic Owner", "password": PASSWORD},
+    )
+    assert setup.status_code == 201
+    code = pyotp.TOTP(setup.json()["totp_secret"]).now()
+
+    def fail_audit(*args):
+        raise app_module.sqlite.OperationalError("synthetic audit failure")
+
+    monkeypatch.setattr(app_module, "_audit", fail_audit)
+    response = client.post("/api/v1/owner/setup/confirm", json={"password": PASSWORD, "code": code})
+    assert response.status_code == 200
+    assert response.json()["security_warning"] == "authentication_audit_unavailable"
+    assert client.post("/api/v1/owner/unlock", json={"password": PASSWORD, "code": code}).status_code == 401
+
+
+def test_unlock_fails_when_totp_replay_state_cannot_be_persisted(tmp_path):
+    _, database, secret, _ = create_client(tmp_path)
+    with open_encrypted_database(database) as db:
+        db.execute(
+            "CREATE TRIGGER reject_totp_update BEFORE UPDATE OF last_totp_step ON identity_owner "
+            "BEGIN SELECT RAISE(FAIL, 'synthetic write failure'); END"
+        )
+        db.commit()
+    client = TestClient(create_app(database, dev_api=True), raise_server_exceptions=False)
+    code = pyotp.TOTP(secret).at((int(time.time() // 30) + 1) * 30)
+    failed = client.post("/api/v1/owner/unlock", json={"password": PASSWORD, "code": code})
+    assert failed.status_code == 500
+    with open_encrypted_database(database) as db:
+        db.execute("DROP TRIGGER reject_totp_update")
+        db.commit()
+    assert client.post("/api/v1/owner/unlock", json={"password": PASSWORD, "code": code}).status_code == 200
+
+
 def test_patient_dto_validation_crud_and_soft_delete(tmp_path):
     client, database, _, _ = create_client(tmp_path)
     request = patient_request("Max Mustermann")

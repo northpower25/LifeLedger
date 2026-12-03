@@ -219,6 +219,15 @@ The technical design must specify event delivery, persistence and visibility,
 including what happens when the fallback also fails; a failed event sink must
 never be reported as a successfully recorded security event.
 
+The current password/TOTP login and setup-confirmation paths isolate the audit
+insert with a savepoint. If that insert fails but replay-state commit succeeds,
+the session response includes `security_warning` and the desktop displays a
+warning. A secret-free security event is attempted through the application
+logger; it is not guaranteed to be durably stored, including when that sink
+also fails. If replay-state persistence or the enclosing transaction fails,
+no session is issued. This does not yet implement or cover Windows Hello,
+authentication recovery, or authentication-method changes.
+
 ## 7. Acceptance scenarios
 
 Use synthetic accounts and records only. At minimum verify:

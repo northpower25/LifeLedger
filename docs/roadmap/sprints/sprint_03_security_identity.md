@@ -197,10 +197,16 @@ den Test als erfolgreich, ohne Einzelresultate und Hardwaredaten zu
   Dokument-Blobs und Backup v3 verwenden AES-256-GCM. Der vollständige
   Nachweis aller persistenten und OS-Artefakte sowie das Recovery-/Hello-
   Schlüsselmodell bleiben offen.
-- **Nicht umgesetzt:** Authentifizierung bei isoliertem Audit-Speicherfehler
-  mit unabhängig sichtbarem Security Event. Fällt auch dieser Meldeweg aus,
-  kann keine erfolgreiche Ereignisspeicherung garantiert werden; Faktor-
-  und Replay-Schutz bleiben verpflichtend.
+- **Teilweise umgesetzt:** Bei einem isolierten Datenbankfehler beim Auditieren
+  von TOTP-Erstbestätigung oder Passwort-/TOTP-Anmeldung wird nur der
+  Audit-Eintrag zurückgerollt. Ein Login ist nur nach erfolgreichem Commit
+  des Replay-Schutzes möglich. Die API liefert eine Sicherheitswarnung, der
+  Desktop zeigt sie an und die Anwendung versucht ein geheimnisfreies
+  Security Event über das Anwendungsprotokoll auszugeben. Die dauerhafte
+  Speicherung dieses alternativen Meldewegs ist nicht garantiert; bei dessen
+  Ausfall behauptet die GUI keine Speicherung. Windows-Hello-, Recovery- und
+  Methodenwechselpfade existieren noch nicht und können hierdurch nicht als
+  abgedeckt gelten.
 - **Noch offen:** Versionsmarker für Identity, Crypto und Backupformat;
   detailliertes Windows-Testprotokoll und Hardwaredaten; Performance-Messungen
   und Maintainer-Security-Review.
