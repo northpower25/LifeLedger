@@ -17,8 +17,14 @@ if (!(Test-Path $desktop) -or !(Test-Path $sidecar)) {
 }
 
 $env:LIFELEDGER_DATABASE = Join-Path $env:RUNNER_TEMP "lifeledger-smoke-$([guid]::NewGuid()).sqlite3"
+if ($env:LIFELEDGER_SQLCIPHER_CRYPTO_DLL) {
+    $buildRuntimeDirectory = Split-Path -Parent $env:LIFELEDGER_SQLCIPHER_CRYPTO_DLL
+    $env:PATH = (($env:PATH -split ';' | Where-Object { $_ -ne $buildRuntimeDirectory }) -join ';')
+}
 Remove-Item Env:LIFELEDGER_API_BIN -ErrorAction SilentlyContinue
 Remove-Item Env:LIFELEDGER_DEV_MODE -ErrorAction SilentlyContinue
+Remove-Item Env:LIFELEDGER_SQLCIPHER_CLI -ErrorAction SilentlyContinue
+Remove-Item Env:LIFELEDGER_SQLCIPHER_CRYPTO_DLL -ErrorAction SilentlyContinue
 $errorLog = Join-Path $env:RUNNER_TEMP "lifeledger-smoke-stderr.log"
 $app = Start-Process $desktop -RedirectStandardError $errorLog -PassThru
 $apiProcessId = $null

@@ -1645,6 +1645,15 @@ def test_sidecar_uses_pinned_tls_before_accepting_http(tmp_path, packaged):
     environment = os.environ.copy()
     environment["PYTHONPATH"] = str(repository / "backend")
     environment["LIFELEDGER_DATABASE"] = str(tmp_path / "sidecar.sqlite3")
+    if packaged:
+        runtime = environment.pop("LIFELEDGER_SQLCIPHER_CRYPTO_DLL", None)
+        environment.pop("LIFELEDGER_SQLCIPHER_CLI", None)
+        if runtime:
+            runtime_directory = os.path.normcase(os.path.abspath(os.path.dirname(runtime)))
+            environment["PATH"] = os.pathsep.join(
+                item for item in environment.get("PATH", "").split(os.pathsep)
+                if os.path.normcase(os.path.abspath(item)) != runtime_directory
+            )
     command = [executable] if packaged else [sys.executable, "-m", "lifeledger.app"]
     process = subprocess.Popen(
         [*command, "--port", str(port), "--ipc-stdin"],
