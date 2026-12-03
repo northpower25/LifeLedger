@@ -19,7 +19,9 @@ continue to own FHIR semantics and conflict contracts.
 
 - SQLite remains the local reference database.
 - SQLite SEE is not approved for purchase.
-- Open-source SQLite engines remain under evaluation.
+- SQLCipher 4.12.0 Community Edition is selected for SQLite page encryption;
+  its Windows build, wrapper, artifact handling, and performance gates remain
+  unverified.
 - Health-data and backup objects use AES-256-GCM with versioned envelopes.
 - The SQLite page cipher may use an established integrity-protected method;
   AES-256-GCM is not required for SQLite pages.
@@ -33,7 +35,7 @@ continue to own FHIR semantics and conflict contracts.
 
 ## Consequences
 
-The database engine choice is not complete until Windows packaging,
+The implementation is not releasable until Windows packaging,
 integrity/fail-closed behavior, WAL/SHM/journal/temp/crash handling,
-performance and key bootstrap are proved. SQLCipher is a candidate, not a
-selection. The selected engine must not weaken object- or backup-level GCM.
+performance and key bootstrap are proved. The selected engine must not weaken
+object- or backup-level GCM.

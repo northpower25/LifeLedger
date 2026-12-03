@@ -192,8 +192,9 @@ vollständigen Offline-Journey oder der nachstehenden Anforderungen.
   entwerfen und unter Unterbrechung zu testen.
 - **Nicht umgesetzt:** vollständige Verschlüsselung der Datenbank samt
   WAL/SHM/Journalen und temporären Dateien sowie das Backup-Keymodell.
-  Sprint 02.5 muss einen Open-Source-Provider auswählen oder die Blockade
-  belegen und den Umgang mit allen persistenten Artefakten spezifizieren.
+  Sprint 02.5 hat SQLCipher 4.12.0 Community Edition als Engine ausgewählt;
+  Build, Windows-Paketierung und der Nachweis für alle persistenten Artefakte
+  bleiben offen und blockieren datenbankabhängige Sprint-03-Implementierungen.
   AES-256-GCM bleibt für Daten- und Backupobjekte Pflicht; der aktuelle Slice
   verschlüsselt Payloads und Backups, aber nicht die gesamte SQLite-Datei.
 - **Nicht umgesetzt:** Authentifizierung bei isoliertem Audit-Speicherfehler
@@ -214,18 +215,18 @@ Stand 03.12.2026. Die frühere Sprint-03-Annahme, AES-256-GCM sei auch für
 SQLite-Seiten zwingend, ist durch die neue Owner-Entscheidung ersetzt. Für
 Daten- und Backupobjekte bleibt AES-256-GCM verbindlich. SQLite darf mit einem
 etablierten Verschlüsselungsverfahren mit Integritätsschutz geschützt werden.
-Die folgende Kandidatenbewertung ist eine Recherche, keine Auswahl oder
-Integration.
+Der Projekteigentümer hat am 03.12.2026 SQLCipher 4.12.0 Community Edition
+ausgewählt. Die Auswahl ist weder Integration noch technische Abnahme.
 
 | Kandidat | Eigenschaften | Bewertung für Sprint 03 |
 | --- | --- | --- |
-| [SQLCipher](https://www.zetetic.net/sqlcipher/design/) | Hersteller dokumentiert für die beschriebene Implementierung AES-256-CBC mit HMAC-SHA512 pro Seite. Open-Source-Community-Edition verfügbar. | **Kandidat unter der aktualisierten Datenbankregel**, weil Verschlüsselung und Integritätsprüfung getrennt von AES-GCM für Datenobjekte betrachtet werden dürfen. Build-/Lizenzbedingungen, Algorithmusparameter, Schlüsselbereitstellung und Schutz von WAL/SHM/Temp müssen im gewählten Release überprüft werden. Nicht ausgewählt. |
-| [SQLite3 Multiple Ciphers](https://github.com/utelle/SQLite3MultipleCiphers) | MIT-lizenziert; die frühere Recherche fand im Release v2.7.1 keine gewöhnliche AES-GCM-Cipher-Implementierung. Die aktuelle [GCM-Schemadokumentation](https://utelle.github.io/SQLite3MultipleCiphers/docs/ciphers/cipher_aes256gcm/) nennt AES-256-GCM-SIV und XAES-256-GCM. | Kann als Open-Source-Datenbankoption geprüft werden; die konkrete Cipher, Integritätseigenschaften, Release-Verfügbarkeit, Header-/SHM-/Temp-Behandlung und Windows-Bindung sind zu verifizieren. |
+| [SQLCipher 4.12.0](https://github.com/sqlcipher/sqlcipher/releases/tag/v4.12.0) | Community-Edition, BSD-style; AES-256-CBC mit HMAC-SHA512 pro Seite. | **Ausgewählt am 03.12.2026.** Nächstliegende Integration zur bestehenden SQLite-DB-API; Windows-Build, Wrapper/Packaging, WAL/SHM/Temp, Key-Bootstrap und Performance bleiben Gates. Community-Lizenzhinweise müssen ausgeliefert werden. |
+| [SQLite3 Multiple Ciphers](https://github.com/utelle/SQLite3MultipleCiphers) | MIT-lizenziert; unterstützt AES-256-GCM-SIV und XAES-256-GCM. | Nicht ausgewählt. GCM-SIV ist attraktiv, aber APSW-Bindung erfordert größere Änderungen, weist geringere Ökosystemverbreitung auf und exponiert standardmäßig Headerbytes 16–23; bleibt mögliche Alternative, falls SQLCipher-Gates scheitern. |
 | [SQLite Encryption Extension (SEE)](https://sqlite.org/see/doc/release/www/readme.wiki) | Dokumentiert eine AES-256-GCM-Variante unter Windows; proprietäre, kostenpflichtige Erweiterung. | **Nicht beschaffen.** Die neue Regel nimmt den Kaufdruck weg; SEE kann erst bei einer späteren ausdrücklichen Kaufentscheidung wieder betrachtet werden. |
 
-**Nächster Schritt:** Sprint 02.5 vergleicht praktikable Open-Source-Engines
-und testet Integrität, Schlüssel-Bootstrap, Nebenartefakte und Windows-
-Packaging. SQLite WAL nutzt eine SHM-Datei als WAL-Index; dasselbe gilt nicht
+**Nächster Schritt:** Sprint 02.5 integriert den ausgewählten SQLCipher-
+Release reproduzierbar und testet Integrität, Schlüssel-Bootstrap,
+Nebenartefakte und Windows-Packaging. SQLite WAL nutzt eine SHM-Datei als WAL-Index; dasselbe gilt nicht
 als Beleg für Inhaltsverschlüsselung. TEMP-Verhalten, Crash-/Restore-Pfade
 und alle persistenten Artefakte sind separat zu untersuchen. Ohne erfolgreiche
 Engine- und Integrationsnachweise beginnt die datenbankabhängige Umsetzung in

@@ -2,7 +2,8 @@
 
 Version: 1.0
 
-Status: Blocked; no engine or SEE purchase is approved.
+Status: SQLCipher 4.12.0 Community Edition selected on 2026-12-03; release
+gate remains open pending implementation and Windows evidence.
 
 Owner: Platform Security
 
@@ -23,23 +24,42 @@ must provide:
 - backup, restore and repeatable upgrade support;
 - performance acceptable on the Windows reference system.
 
-SQLCipher is an evaluated candidate, not selected. SQLite3 Multiple Ciphers
-is also a candidate. Proprietary SQLite SEE remains excluded and unpurchased.
+The selected engine is SQLCipher 4.12.0 Community Edition, built from pinned
+upstream source. Do not rely on an unverified third-party binary wheel for
+release packaging. SQLite3 Multiple Ciphers 2.7.1 remains a documented
+alternative, not a second implementation target. Proprietary SQLite SEE
+remains excluded and unpurchased.
+
+The selected page construction is AES-256-CBC with per-page HMAC-SHA512.
+This is permitted by the security contract: AES-256-GCM remains mandatory
+for data and backup objects, not for SQLite pages. The application supplies
+the random 256-bit DEK as key material; password/recovery/TPM credential
+wrappers and authentication remain separate Sprint 03 responsibilities.
+
+The selection is based on the closest fit to the existing CPython SQLite
+DB-API code and a mature, documented page-encryption model. It is not a claim
+that Windows packaging, sidecar behavior or release readiness have already
+passed.
 
 ## 2. Candidate Evidence Matrix
 
-| Criterion | SQLCipher community | SQLite3 Multiple Ciphers | Other open-source engine |
-|---|---|---|---|
-| Documented page cipher and integrity | Required evidence for exact release | Required evidence for exact release | Required evidence |
-| License review | Required | MIT release terms plus transitive dependencies | Required |
-| Windows build/package reproducibility | Required | Required | Required |
-| WAL/SHM/Journals/Temp coverage | Required | Required | Required |
-| Wrong-key/tamper fail-closed test | Required | Required | Required |
-| Performance on reference system | Required | Required | Required |
-| Backup/restore/upgrade test | Required | Required | Required |
+| Criterion | SQLCipher 4.12.0 (selected) | SQLite3 Multiple Ciphers 2.7.1 (alternative) |
+|---|---|---|
+| Page encryption/integrity | AES-256-CBC + HMAC-SHA512 per page; documented tamper detection | AES-256-GCM-SIV or XAES-256-GCM modes; 28/40 reserved bytes per page |
+| License | Community Edition BSD-style notice and attribution requirements | MIT, with transitive dependency review |
+| Python integration | DB-API wrapper close to current `sqlite3` interface; build and PyInstaller bundle still to prove | `apsw-sqlite3mc` is self-contained and configures secure-delete/in-memory temp, but APSW requires adapting current DB-API call sites |
+| Windows | Upstream MSVC build instructions exist; this project must produce and test its own pinned artifact | Windows build/support exists; exact wheel, cipher and app packaging combination still requires verification |
+| WAL/journal/temp | WAL and rollback-journal page content encrypted; temp files must be kept in memory; SHM/index and header metadata require local proof | WAL and journals handled through VFS; temp storage must be in memory; first-page header bytes 16–23 are plaintext by default |
+| Wrong-key/tamper | Per-page HMAC and `cipher_status` are available; test required | Key failure is detected on populated database access; test required |
+| Operational confidence | Selected for the smaller migration from current Python API; Windows and performance gates remain | Viable fallback if SQLCipher packaging or licensing fails; greater API/maintenance uncertainty |
 
-A table entry that is unsupported or not locally proved is a blocker, not a
-passing result.
+Selection references: [SQLCipher design](https://www.zetetic.net/sqlcipher/design/),
+[SQLCipher 4.12.0 release](https://github.com/sqlcipher/sqlcipher/releases/tag/v4.12.0),
+[Windows build instructions](https://github.com/sqlcipher/sqlcipher/blob/master/doc/compile-for-windows.md),
+[Community Edition license](https://www.zetetic.net/sqlcipher/community/),
+[SQLite3 Multiple Ciphers GCM page scheme](https://utelle.github.io/SQLite3MultipleCiphers/docs/ciphers/cipher_aes256gcm/),
+[SQLite3 Multiple Ciphers VFS notes](https://utelle.github.io/SQLite3MultipleCiphers/docs/architecture/arch_vfs/),
+and [APSW bundled with SQLite3 Multiple Ciphers](https://github.com/utelle/apsw-sqlite3mc).
 
 ## 3. Persistent Artifact Treatment
 
@@ -60,27 +80,52 @@ Every artifact must be (a) encrypted/authenticated, (b) kept only in
 memory, or (c) proved to contain no sensitive plaintext. Proving only that
 the main database file is encrypted is insufficient.
 
+For SQLCipher, the build must set `SQLITE_TEMP_STORE=2` or `3` and the
+application must set `PRAGMA temp_store=MEMORY` on every connection. Startup
+must verify the effective compile/runtime settings; a missing or unexpected
+setting fails closed. Inspect the WAL frame payloads, WAL frame headers,
+SHM/WAL-index, rollback-journal headers and payloads separately. SQLCipher
+documents encrypted database pages in WAL and rollback journals, but that is
+not evidence that SHM/index and all transient files are safe.
+
+The current backup path serializes a database snapshot in memory, wraps it
+with AES-256-GCM, then restores by writing the decrypted snapshot to disk.
+When SQLCipher is introduced, restore must instead produce a correctly keyed
+SQLCipher database before the active database is replaced. Keep the
+backup-object AES-256-GCM envelope unchanged. Prove interruption-safe restore
+and inspect temporary/replacement files. Any plaintext snapshot that exists
+in process memory is subject to the project's declared Windows pagefile,
+hibernation and crash-dump threat boundary.
+
 ## 4. Key Bootstrap Gate
 
 The DB key is supplied after a local bootstrap decision. A database key or
 DEK unwrap must not be sent to storage or used as login evidence.
 
-Before final authentication, the engine may use an in-process ephemeral
-bootstrap key solely to open and validate the encrypted database shell. If
-the key is unavailable or the integrity check fails, the client fails closed
-and no health-data migration or API read occurs.
+The current `identity_owner.wrapped_key` is stored inside SQLite and therefore
+cannot bootstrap that same encrypted database. A reviewed Sprint 03 design
+must place the credential-protected DEK wrapper in a separate, minimal local
+bootstrap record (or an equivalent mechanism that is readable before opening
+SQLite). That record must be authenticated, atomically updated with the
+database, excluded from remote storage, and must not itself grant a session.
+The exact format and wrapper policy remain a Sprint 03 design gate.
+
+If the key is unavailable or integrity validation fails, the client fails
+closed and no health-data migration or API read occurs.
 
 The following signals are separate:
 
 ```text
-DB open + integrity validation
+read bootstrap wrapper
 DEK unwrap
+DB open + integrity validation
 authentication factor validation
 authorized session
 ```
 
 DEK unwrap does not authenticate a user. A successful unwrap creates no
-session and grants no consent/capability.
+session and grants no consent/capability. The wrapper must be designed so its
+availability is not interpreted as successful factor verification.
 
 For Sprint 03, the DEK may derive from credential wrappers, but there must be
 no remote key escrow. Exact password, recovery and TPM/Hello wrapper formats
@@ -96,12 +141,11 @@ operations with synthetic data. Encryption and integrity protection are not
 to be weakened to meet latency. A result is recorded with engine version,
 release checksum, build flags, OS build and hardware.
 
-## 6. Release Result
+## 6. Release Gate
 
-The gate may close with one of:
-
-1. a selected open-source engine with evidence for every section above;
-2. a precise blocker because no option satisfies the gate.
-
-Neither a SQLCipher assumption nor a SEE license purchase is an accepted
-release result.
+The engine decision is made. The implementation and acceptance gate closes
+only after all evidence in this document is collected for the pinned
+SQLCipher source, build, wrapper and Windows application. If a required
+property cannot be met, stop the Sprint 03 database-dependent path and reopen
+the engine decision; do not silently substitute SQLite3 Multiple Ciphers or
+SQLite SEE.
