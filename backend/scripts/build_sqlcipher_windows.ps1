@@ -66,8 +66,9 @@ PRAGMA cipher_version;
 "@
         $probe | & (Join-Path $sqlcipherSource "sqlite3.exe") -batch -bail ":memory:" | Out-File -Encoding ascii (Join-Path $work "probe.txt")
         if ($LASTEXITCODE -ne 0) { throw "The SQLCipher CLI smoke test failed ($LASTEXITCODE)." }
-        $probeOutput = Get-Content -LiteralPath (Join-Path $work "probe.txt") -Raw
-        if ($probeOutput -notmatch "(?m)^1$" -or $probeOutput -notmatch "(?m)^TEMP_STORE=2$" -or $probeOutput -notmatch "(?m)^4\.17\.0 community$") {
+        $probeLines = @(Get-Content -LiteralPath (Join-Path $work "probe.txt") | ForEach-Object { $_.Trim() })
+        Write-Host ("SQLCipher probe output: " + ($probeLines -join " | "))
+        if (($probeLines -notcontains "1") -or ($probeLines -notcontains "TEMP_STORE=2") -or ($probeLines -notcontains "4.17.0 community")) {
             throw "The Windows CLI did not report the expected SQLCipher version and secure build options."
         }
     }
