@@ -2,6 +2,7 @@ import io
 import os
 
 import pytest
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from lifeledger.document_blobs import blob_path, read_blob, write_blob
 from lifeledger.streaming_backup import (
@@ -91,3 +92,13 @@ def test_backup_size_limit_includes_container_overhead(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="size"):
         create_backup_file(destination, PASSPHRASE, os.urandom(32), database, {})
     assert not destination.exists()
+
+
+def test_ten_gib_limit_accounts_for_authentication_tag():
+    encryptor = Cipher(algorithms.AES(os.urandom(32)), modes.GCM(os.urandom(12))).encryptor()
+    writer = backup_module._EncryptWriter(
+        io.BytesIO(), encryptor, backup_module.MAX_BACKUP_BYTES - 17
+    )
+    assert writer.write(b"x") == 1
+    with pytest.raises(ValueError, match="size"):
+        writer.write(b"x")
