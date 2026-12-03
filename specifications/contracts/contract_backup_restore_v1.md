@@ -10,6 +10,15 @@ Last Updated: YYYY-MM-DD
 
 ## Sprint 02 Erweiterung
 
+**Ergänzende Owner-Entscheidung:** Importierte Dokumente sollen als separate,
+verschlüsselte Blobs gespeichert und durch die Datenbank referenziert werden.
+Ein Backup muss Datenbank und alle zugehörigen Blobs gemeinsam sichern und
+nach Integritäts- und Vollständigkeitsprüfung wiederherstellen. Zielgrößen sind
+100 MiB pro Dokument und 10 GiB pro Backup. Der bisherige JSON-/Base64-Pfad
+ist dafür nicht geeignet; ein dateibasierter, speicherschonender und
+absturzsicherer Backup-/Restore-Pfad ist noch zu implementieren und zu testen.
+Bis dahin gelten die Limits des bestehenden Testclients.
+
 Der First-Slice-Backupumfang oben ist historisch auf drei Ressourcen begrenzt.
 Schema v2 ergänzt `Coverage`; neue v2-Backups müssen diese Ressource,
 Consent/Capability-Zustand, Audit und Outbox einschließen. Alte synthetische

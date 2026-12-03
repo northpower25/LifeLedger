@@ -131,6 +131,13 @@ Bestätigung neu initialisieren.
 
 ## Aktueller Implementierungsstand
 
+- Der Owner hat separate verschlüsselte Dokument-Blobs und ein gemeinsames
+  Backup von Datenbank und Blobs freigegeben, mit einem Ziel von 100 MiB pro
+  Dokument und 10 GiB pro Backup. Der Blob-Baustein ist isoliert vorhanden,
+  aber **noch nicht** an Dokumentimport, FHIR oder Backup/Restore angebunden.
+  Der Windows-Client 0.1.1 speichert Dokumente weiterhin inline; seine Limits
+  von 10 MiB pro Dokument und 64 MiB pro Datenbank-Snapshot gelten unverändert.
+  Ein neuer testbarer Client setzt die vollständige Integration und Tests voraus.
 - Produktive Backend-DB-Verbindungen verwenden das gebaute `sqlcipher3`
   DB-API-Modul, SQLCipher 4.17.0, 256-Bit-DEK, `temp_store=MEMORY` sowie
   SQLCipher-/SQLite-Integritätsprüfungen. Linux und der Windows-CI-Lauf
