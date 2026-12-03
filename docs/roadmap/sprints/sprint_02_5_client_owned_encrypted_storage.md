@@ -1,6 +1,7 @@
 # Sprint 02.5 - Client-Owned Encrypted Storage
 
-**Status: Architekturentscheidungen eingearbeitet; Sprint nicht begonnen.**
+**Status: Verträge und Engineering-Gates dokumentiert; konkrete Engine,
+Windows-Nachweise und formelle Abnahme stehen aus. Sprint nicht abgeschlossen.**
 Dieser vorgeschaltete Sprint schließt die Storage-, Kryptografie- und
 Migrationsverträge, die durch die Architekturentscheidung vom 03.12.2026
 geändert wurden. Er enthält keine Implementierungsfreigabe. Sprint 03 bleibt

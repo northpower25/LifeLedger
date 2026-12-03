@@ -390,6 +390,14 @@ Data-object and backup-object envelopes continue to use AES-256-GCM even if
 the database engine uses a different integrity-protected page-encryption
 scheme. Database encryption must not weaken those object-level requirements.
 
+Sprint 02.5 closes the database choice and object format through the
+[SQLite Database Encryption Gate](../storage/sqlite_database_encryption_gate_v1.md)
+and
+[Client-Owned Encrypted Storage Contract](../storage/client_owned_encrypted_storage_v1.md).
+The gate remains blocked until Windows artifact, WAL/SHM/journal/temp/crash,
+bootstrap and performance evidence is complete. No SQLite SEE purchase is
+authorized.
+
 ---
 
 # Key Management

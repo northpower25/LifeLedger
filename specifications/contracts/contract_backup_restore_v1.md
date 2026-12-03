@@ -601,6 +601,12 @@ migration rules do not imply a Sprint-03 legacy-data migration; incompatible
 synthetic test installations may still be explicitly discarded under the
 Sprint-03 rule.
 
+The versioned backup envelope and client migration rollback requirements are
+normative in
+[`client_owned_encrypted_storage_v1.md`](../storage/client_owned_encrypted_storage_v1.md)
+and
+[`client_migration_contract_v1.md`](../storage/client_migration_contract_v1.md).
+
 ---
 
 # Zero Knowledge Preparation
