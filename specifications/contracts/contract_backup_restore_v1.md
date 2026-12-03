@@ -64,6 +64,16 @@ Integritätsbindung, Rotation, Limits und crash-sichere Erneuerung sind
 technische Sprint-02.5-/Sprint-03-Arbeit und vor dem Einsatz zu spezifizieren
 und zu testen.
 
+**Ergänzende Owner-Entscheidung:** Das Backup Recovery Secret ist dauerhaft
+pro Profil statt pro Backup. Es muss getrennt von den Backups sicher
+aufbewahrt werden: Wer ein Backup und das zugehörige Secret besitzt, kann
+dessen Daten entschlüsseln. Bei Verlust des Secrets bleibt die Wiederherstellung
+mit der jeweiligen Backup-Passphrase möglich. Bei einer späteren Rotation
+können bereits erstellte Backups nicht nachträglich geschützt werden; deren
+alte Secrets bleiben für deren Recovery erforderlich. Erzeugung, Anzeige,
+Rotation und Recovery mit neuer Credential- und TOTP-Registrierung sind noch
+nicht implementiert oder abgenommen.
+
 Sprint 03 verlangt vollständige Verschlüsselung lokaler Datenbestände im
 Ruhezustand, einschließlich Datenbank, WAL, SHM, temporärer Dateien, Backups
 und Dokumentenspeicher. Der First Offline Slice verschlüsselt Payloads, lässt

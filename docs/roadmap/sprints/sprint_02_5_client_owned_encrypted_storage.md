@@ -142,7 +142,9 @@ Bestätigung neu initialisieren.
 - Backup v2 verpackt einen SQLCipher-verschlüsselten Snapshot zusätzlich mit
   AES-256-GCM und einem Argon2id-geschützten DEK-Wrapper. Wiederherstellung
   und Austausch der lokalen DB sind umgesetzt; der Recovery-Secret-Wrapper
-  fehlt.
+  fehlt. Der Owner hat ein dauerhaftes Secret pro Profil gewählt, nicht
+  separate Secrets pro Backup. Erzeugung, sichere Anzeige, Rotation und
+  Recovery mit neuer Passwort- und TOTP-Registrierung bleiben offen.
 - Veraltete Klartextdatenbanken und inkonsistente Bootstrap-Zustände werden
   nicht automatisch migriert oder überschrieben. Die Desktop-App bietet
   einen ausdrücklich bestätigten Reset für entbehrliche synthetische
