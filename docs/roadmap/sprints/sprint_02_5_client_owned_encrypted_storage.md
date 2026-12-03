@@ -133,9 +133,8 @@ Bestätigung neu initialisieren.
 
 - Produktive Backend-DB-Verbindungen verwenden das gebaute `sqlcipher3`
   DB-API-Modul, SQLCipher 4.17.0, 256-Bit-DEK, `temp_store=MEMORY` sowie
-  SQLCipher-/SQLite-Integritätsprüfungen. Der Linux-Build wurde lokal
-  ausgeführt; die Windows-Binding- und Sidecar-Paketierung ist noch nicht
-  durch CI validiert.
+  SQLCipher-/SQLite-Integritätsprüfungen. Linux und der Windows-CI-Lauf
+  47180115808 haben Backendtests und die Windows-Sidecar-Paketierung bestanden.
 - Ein separates lokales Bootstrap-JSON enthält einen
   Argon2id/AES-256-GCM-DEK-Wrapper. Es öffnet die DB, erzeugt aber keine
   Sitzung. Passwort, TOTP und Replay-Schutz werden unabhängig geprüft.
@@ -150,10 +149,17 @@ Bestätigung neu initialisieren.
   einen ausdrücklich bestätigten Reset für entbehrliche synthetische
   Testdaten.
 - Backup-/Restore-/Replace- und Frontendpfade sind durch Backend-/Frontend-
-  Tests abgedeckt. Unter Linux wurden DB/WAL/SHM/Journal auf synthetische
-  Klartextmarker geprüft und Prozessabbrüche an allen vier Replace-
-  Publikationsschritten getestet. Windows-Ausführung, Stromausfall,
-  >4-GiB-Integrität und Referenzhardware-Performance sind noch nachzuweisen.
+  Tests abgedeckt. Unter Linux und in Windows-CI wurden DB/WAL/SHM/Journal
+  auf synthetische Klartextmarker geprüft und Prozessabbrüche an allen vier
+  Replace-Publikationsschritten getestet. Dies beweist weder Stromausfall-
+  noch vollständige OS-Artefakt-Sicherheit.
+- Windows-CI 47180115808 erzeugte und startete den MSI-Installer und testete
+  den gepackten Sidecar mit Setup, Dokument, Backup und Restore. Die
+  synthetische 4.392.632.320-Byte-Datenbank bestand den Integritätscheck;
+  eine manipulierte Seite wurde abgelehnt. Der Check benötigte 68,73 Sekunden
+  auf dem CI-Runner, nicht auf der Referenzhardware. Da der Login vollständige
+  Integritätsprüfungen ausführt, können große Datenbanken entsprechend lange
+  Anmeldezeiten verursachen.
 - Der aktuelle Testclient ist als Version 0.1.1 gekennzeichnet, damit er von
   der vorherigen isolierten SQLCipher-Diagnoseversion unterscheidbar ist.
   Backups sind derzeit auf einen Datenbank-Snapshot von 64 MiB begrenzt.
@@ -166,16 +172,16 @@ Bestätigung neu initialisieren.
 
 ## Noch zu klärende Engineering-Gates
 
-- Windows-DB-API-Build, OpenSSL-DLL-Auflösung, Sidecar-/Installer-Bundle,
-  Lizenzhinweise, Key-Handoff und Fail-Closed-Verhalten in Actions verifizieren.
+- Windows-Offline-Test des gebauten Bundles auf der Referenzhardware und
+  vollständige Lizenz-, ACL- und Fail-Closed-Prüfung abschließen.
 - Recovery-Secret-Wrapper und Backup-Envelope ergänzen; Bootstrap-,
   Setup-, Recovery- und Replace-Publikation mit Prozessabbrüchen und
   Stromausfall testen. Ein DEK-Unwrap erzeugt keine Sitzung.
 - DB, WAL, SHM, Rollback-Journal, temporäre Dateien, Snapshots und relevante
   Crash-/OS-Artefakte unter Windows untersuchen; nicht geschützte sensitive
   Persistenz ausschließen.
-- Den Integritätscheck mit dem tatsächlich gepinnten SQLCipher-Build an einer
-  Datenbank über 4 GiB testen.
+- Den bestandenen >4-GiB-CI-Integritätstest bei Änderungen am Engine-Build
+  erneut ausführen und die Performance auf Referenzhardware beurteilen.
 - Fachliche Metadaten verschlüsseln und alle unvermeidbaren Transport- und
   Versionsfelder samt Zweck, Sichtbarkeit und Datenminimierung festhalten.
 - Restore und Verhalten bei Prozessabbruch/Stromausfall mit synthetischen

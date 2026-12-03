@@ -4,10 +4,11 @@ Version: 1.0
 
 Status: SQLCipher 4.17.0 Community Edition is the approved Sprint-02.5
 reference engine. Product DB-API integration, an external password-wrapped
-bootstrap record, and backup v2 are implemented in the current worktree.
-Linux backend/frontend tests pass; the updated Windows build and installer
-have not yet been run. Windows artifact, storage, performance, 4-GiB, security
-review and owner acceptance gates remain open.
+bootstrap record, and backup v2 are implemented. Linux tests and Windows CI
+run 47180115808 passed, including the packaged sidecar, MSI smoke test and
+an integrity check beyond 4 GiB. Complete Windows artifact inspection,
+reference-hardware performance, security review and owner acceptance remain
+open.
 
 Owner: Platform Security
 
@@ -42,9 +43,8 @@ the random 256-bit DEK as key material; password/recovery/TPM credential
 wrappers and authentication remain separate Sprint 03 responsibilities.
 
 The selection is based on the closest fit to the existing CPython SQLite
-DB-API code and a mature, documented page-encryption model. It is not a claim
-that Windows packaging, sidecar behavior or release readiness have already
-passed.
+DB-API code and a mature, documented page-encryption model. Passing Windows
+CI packaging and sidecar tests does not establish release readiness.
 
 ## 2. Candidate Evidence Matrix
 
@@ -52,10 +52,10 @@ passed.
 |---|---|---|
 | Page encryption/integrity | AES-256-CBC + HMAC-SHA512 per page; documented tamper detection | Version 2.7.1 does not contain the newer `aes256gcm` cipher; its exact supported cipher must be evaluated if the alternative is reconsidered |
 | License | Community Edition BSD-style notice and attribution requirements | MIT, with transitive dependency review |
-| Python integration | DB-API wrapper close to current `sqlite3` interface; build and PyInstaller bundle still to prove | `apsw-sqlite3mc` is self-contained and configures secure-delete/in-memory temp, but APSW requires adapting current DB-API call sites |
+| Python integration | DB-API wrapper close to current `sqlite3` interface; Windows build and PyInstaller bundle passed CI | `apsw-sqlite3mc` is self-contained and configures secure-delete/in-memory temp, but APSW requires adapting current DB-API call sites |
 | Windows | Upstream MSVC build instructions exist; this project must produce and test its own pinned artifact | Windows build/support exists; exact wheel, cipher and app packaging combination still requires verification |
 | WAL/journal/temp | WAL and rollback-journal page content encrypted; temp files must be kept in memory; SHM/index and header metadata require local proof | WAL and journals handled through VFS; temp storage must be in memory; first-page header bytes 16–23 are plaintext by default |
-| Wrong-key/tamper | Per-page HMAC and `cipher_status` are available; test required | Key failure is detected on populated database access; test required |
+| Wrong-key/tamper | Per-page HMAC and `cipher_status` are available; negative tests passed in Windows CI | Key failure is detected on populated database access; test required |
 | Operational confidence | Selected for the smaller migration from current Python API; Windows and performance gates remain | Viable fallback if SQLCipher packaging or licensing fails; greater API/maintenance uncertainty |
 
 Selection references: [SQLCipher design](https://www.zetetic.net/sqlcipher/design/),
@@ -73,10 +73,11 @@ reports false `cipher_integrity_check` failures beyond 4 GiB. The reported
 32-bit offset expression is present in
 [SQLCipher 4.12.0](https://github.com/sqlcipher/sqlcipher/blob/v4.12.0/src/sqlcipher.c).
 Upstream reported the reproduction working on 4.17.0; the source for that
-release casts the multiplication to 64 bits. LifeLedger has not reproduced or
-verified either version. The owner selected 4.17.0 instead of 4.12.0. Verify
-the fix on the actual pinned Windows build with a database beyond 4 GiB; do
-not silently disable the check or misidentify user data as corrupt.
+release casts the multiplication to 64 bits. The owner selected 4.17.0 instead
+of 4.12.0. Windows CI run 47180115808 verified the pinned build on a
+4,392,632,320-byte synthetic database and rejected a modified page. It did not
+reproduce the old version's failure. Do not silently disable the check or
+misidentify user data as corrupt.
 
 ## 3. Persistent Artifact Treatment
 
@@ -114,9 +115,10 @@ which increases peak memory and is not suitable for unbounded multi-gigabyte
 backups. Backup v2 currently rejects SQLCipher snapshots over 64 MiB before
 loading them into memory; a larger database can therefore still be used but
 cannot be backed up with this implementation. This limit must be reconciled
-with the 4-GiB integrity gate. Recovery/replacement markers exist, but explicit
-process-kill/power-loss tests and Windows durability/ACL validation remain
-open. Setup publication also needs interruption testing.
+with the 4-GiB integrity gate. Recovery/replacement markers exist; replacement
+process-kill tests pass on Linux and Windows CI, while power-loss tests and
+Windows durability/ACL validation remain open. Setup publication also needs
+interruption testing.
 
 ## 4. Key Bootstrap Gate
 
@@ -164,9 +166,10 @@ remain blocked/owned by the dependent Sprint 03 design.
   password, TOTP secret or recovery secret is exported.
 - Backup-passphrase recovery into an empty database and fresh-factor
   replacement of an existing database are implemented. They use encrypted
-  staging files and bootstrap records. Recovery/replacement markers exist,
-  but interruption behavior must be failure-injection tested. Recovery Secret
-  wrapping is not implemented and remains required for full policy compliance.
+  staging files and bootstrap records. Replacement interruption tests pass on
+  Linux and Windows CI; recovery and power-loss behavior require further tests.
+  Recovery Secret wrapping is not implemented and remains required for full
+  policy compliance.
 - Legacy/plaintext database files and inconsistent bootstrap pairs are never
   opened as new databases. The desktop client offers a separately confirmed
   reset for disposable synthetic data; do not use it on data that needs to be
@@ -174,8 +177,9 @@ remain blocked/owned by the dependent Sprint 03 design.
 
 The Python DB-API binding is built from pinned `sqlcipher3` source against
 the pinned SQLCipher amalgamation and OpenSSL. The Linux build and smoke test
-passed locally; the changed Windows wheel, DLL loading, PyInstaller bundle,
-installer and owner-run test remain unverified.
+passed locally; Windows CI built the wheel and PyInstaller bundle, exercised
+the packaged sidecar without the build DLL path, and smoke-tested the MSI.
+The owner's offline test remains outstanding.
 
 The database, rollback journal, WAL, SHM and in-memory temporary-table marker
 tests run in the backend test suite. A process-shared lock now serializes
@@ -186,9 +190,8 @@ from removing an in-progress replacement. Power-loss durability, Windows crash
 dumps and operating-system artifacts still require additional evidence.
 On Linux, process-termination tests cover all four database/bootstrap rename
 steps during replacement and verify recovery by an already running second
-instance. These tests are also included in the Windows backend suite; until a
-Windows run passes, they are not Windows evidence. Process termination does
-not prove power-loss durability.
+instance. These tests also passed in the Windows backend suite in run
+47180115808. Process termination does not prove power-loss durability.
 
 The Windows workflow supports an opt-in `extended_storage` dispatch input.
 After uploading the installers, it creates a synthetic encrypted database
@@ -197,6 +200,11 @@ is rejected. Its log records the engine, file size and elapsed times; this
 does not replace measurements on the owner's reference hardware. The test
 requires more than 5 GiB of free temporary disk space. A small version of the
 harness runs in every Windows build.
+
+Run 47180115808 measured 68.73 seconds for the integrity check of a
+4,392,632,320-byte database on the hosted Windows runner. Full integrity
+checks are also performed at login, so large databases may noticeably delay
+login. This is not a reference-hardware performance measurement.
 
 The design must also define nonce allocation and per-key usage limits, key
 separation across database/object/backup/wrapper purposes, error handling,
