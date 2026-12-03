@@ -1584,7 +1584,7 @@
           },
           "backup_base64": {
             "type": "string",
-            "maxLength": 100000000,
+            "maxLength": 128000000,
             "minLength": 64,
             "title": "Backup Base64"
           },
@@ -1638,7 +1638,7 @@
           },
           "backup_base64": {
             "type": "string",
-            "maxLength": 100000000,
+            "maxLength": 128000000,
             "minLength": 64,
             "title": "Backup Base64"
           }

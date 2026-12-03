@@ -52,6 +52,7 @@ try {
     $cryptoRuntime = Get-ChildItem -LiteralPath (Join-Path $opensslInstall "bin") -Filter "libcrypto-3-x64.dll" -Recurse | Select-Object -First 1
     if (-not $cryptoLibrary -or -not $cryptoRuntime) { throw "OpenSSL crypto library or runtime DLL was not produced." }
     $env:PATH = "$($cryptoRuntime.DirectoryName);$env:PATH"
+    $env:LIFELEDGER_SQLCIPHER_CRYPTO_DLL = $cryptoRuntime.FullName
 
     $options = "-DSQLITE_HAS_CODEC -DSQLITE_EXTRA_INIT=sqlcipher_extra_init -DSQLITE_EXTRA_SHUTDOWN=sqlcipher_extra_shutdown -DSQLITE_TEMP_STORE=2 -DSQLCIPHER_CRYPTO_OPENSSL -I`"$($opensslInstall)\include`""
     Push-Location $sqlcipherSource

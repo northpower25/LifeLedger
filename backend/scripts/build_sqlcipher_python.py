@@ -110,6 +110,9 @@ def main() -> None:
         )
 
     smoke = r"""
+import os
+if os.name == "nt":
+    dll_directory = os.add_dll_directory(os.path.dirname(os.environ["LIFELEDGER_SQLCIPHER_CRYPTO_DLL"]))
 from sqlcipher3 import dbapi2 as sqlite
 connection = sqlite.connect(":memory:")
 connection.execute("PRAGMA key = \"x'1111111111111111111111111111111111111111111111111111111111111111'\"")

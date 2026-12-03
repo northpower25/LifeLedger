@@ -14,8 +14,9 @@ import unicodedata
 import uuid
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
+from functools import wraps
 from pathlib import Path
-from typing import Annotated, Any, Iterator, Literal
+from typing import Annotated, Any, Callable, Iterator, Literal, ParamSpec, TypeVar
 
 import pyotp
 from cryptography.exceptions import InvalidTag
@@ -27,6 +28,7 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
+from starlette.concurrency import run_in_threadpool
 
 from .crypto import (
     ARGON2_MEMORY_KIB,
@@ -61,6 +63,7 @@ from .database import (
     verify_integrity,
     write_bootstrap,
 )
+from .database_lock import DatabaseStateLock
 from .fhir_import import (
     ImportProblem,
     import_source_hash,
@@ -576,7 +579,7 @@ class BackupSaved(BaseModel):
 class BackupRestore(BaseModel):
     model_config = ConfigDict(extra="forbid")
     passphrase: BACKUP_PASSPHRASE
-    backup_base64: Annotated[str, StringConstraints(min_length=64, max_length=100_000_000)]
+    backup_base64: Annotated[str, StringConstraints(min_length=64, max_length=128_000_000)]
 
 
 class BackupReplace(BackupRestore):
@@ -790,8 +793,6 @@ def recover_interrupted_backup_replacement(database_path: Path) -> None:
     for candidate in (
         staged_database,
         staged_bootstrap,
-        previous_database,
-        previous_bootstrap,
         Path(f"{staged_database}-wal"),
         Path(f"{staged_database}-shm"),
         Path(f"{staged_database}-journal"),
@@ -1424,9 +1425,9 @@ def create_app(
         str(default_database_path()),
     )
     db_path = Path(configured_path)
-    recover_interrupted_backup_replacement(db_path)
+    database_state_lock = DatabaseStateLock(db_path)
+    database_initialized = False
     sessions = SessionStore()
-    database_state_lock = threading.RLock()
     import_previews: dict[str, dict[str, Any]] = {}
     import_previews_lock = threading.Lock()
     app = FastAPI(
@@ -1449,17 +1450,32 @@ def create_app(
         )
     )
 
+    P = ParamSpec("P")
+    R = TypeVar("R")
+
+    def serialized_database_state(function: Callable[P, R]) -> Callable[P, R]:
+        @wraps(function)
+        def guarded(*args: P.args, **kwargs: P.kwargs) -> R:
+            with database_state_lock:
+                return function(*args, **kwargs)
+
+        return guarded
+
+    @contextmanager
     def connection(path: str | Path = db_path, key: bytes | None = None):
         selected_key = key or sessions.active_key()
         if selected_key is None:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "database_locked")
-        return encrypted_connection(path, selected_key)
+        with database_state_lock, encrypted_connection(path, selected_key) as opened:
+            yield opened
 
+    @contextmanager
     def transaction(path: str | Path = db_path, key: bytes | None = None):
         selected_key = key or sessions.active_key()
         if selected_key is None:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "database_locked")
-        return encrypted_transaction(path, selected_key)
+        with database_state_lock, encrypted_transaction(path, selected_key) as opened:
+            yield opened
 
     @app.exception_handler(HTTPException)
     async def api_http_error(request: Request, exc: HTTPException) -> JSONResponse:
@@ -1504,6 +1520,14 @@ def create_app(
         allow_headers=["Authorization", "Content-Type"],
     )
 
+    def initialize_database_state() -> None:
+        nonlocal database_initialized
+        if not database_initialized:
+            with database_state_lock:
+                if not database_initialized:
+                    recover_interrupted_backup_replacement(db_path)
+                    database_initialized = True
+
     @app.middleware("http")
     async def require_tauri_ipc(request: Request, call_next):
         if app.state.ipc_secret is not None:
@@ -1513,6 +1537,7 @@ def create_app(
                 return Response(status_code=status.HTTP_403_FORBIDDEN)
         elif not app.state.dev_api:
             return Response(status_code=status.HTTP_503_SERVICE_UNAVAILABLE)
+        await run_in_threadpool(initialize_database_state)
         return await call_next(request)
 
     bearer = HTTPBearer(auto_error=False)
@@ -1568,6 +1593,7 @@ def create_app(
         response_model=OwnerStatusResponse,
         tags=["Owner"],
     )
+    @serialized_database_state
     def owner_status() -> OwnerStatusResponse:
         owner_exists, owner_confirmed, reset_required = owner_status_state()
         return OwnerStatusResponse(
@@ -1730,6 +1756,7 @@ def create_app(
         )
 
     @app.post("/api/v1/owner/setup/resume", tags=["Owner"])
+    @serialized_database_state
     def resume_owner_setup(request: SetupResume) -> dict[str, str | bool]:
         try:
             unlocked = unlock_database_key(db_path, request.password)
@@ -1783,6 +1810,7 @@ def create_app(
         response_model=SessionResponse,
         tags=["Owner"],
     )
+    @serialized_database_state
     def confirm_owner(request: TotpConfirmation) -> SessionResponse:
         try:
             unlocked = unlock_database_key(db_path, request.password)
@@ -1833,6 +1861,7 @@ def create_app(
         )
 
     @app.post("/api/v1/owner/unlock", response_model=SessionResponse, tags=["Owner"])
+    @serialized_database_state
     def unlock_owner(request: UnlockRequest) -> SessionResponse:
         try:
             unlocked = unlock_database_key(db_path, request.password)
@@ -3071,16 +3100,16 @@ def create_app(
                     verify_integrity(destination)
                 finally:
                     destination.close()
+            if temporary_path.stat().st_size > MAX_BACKUP_DATABASE_BYTES:
+                raise HTTPException(
+                    status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "backup_size_out_of_range"
+                )
             encrypted_database = temporary_path.read_bytes()
         finally:
             temporary_path.unlink(missing_ok=True)
             Path(f"{temporary_path}-wal").unlink(missing_ok=True)
             Path(f"{temporary_path}-shm").unlink(missing_ok=True)
             Path(f"{temporary_path}-journal").unlink(missing_ok=True)
-        if len(encrypted_database) > MAX_BACKUP_DATABASE_BYTES:
-            raise HTTPException(
-                status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "backup_size_out_of_range"
-            )
         backup_id = str(uuid.uuid4())
         salt = new_salt()
         wrapped_dek = encrypt_bytes(

@@ -392,10 +392,14 @@ export default function App() {
 
   async function resumeSetup(event: FormEvent) {
     await submit(event, async () => {
-      const result = await api<{ totp_secret: string; totp_uri: string }>("/owner/setup/resume", {
+      const result = await api<{ totp_secret: string; totp_uri: string; owner_confirmed: boolean }>("/owner/setup/resume", {
         method: "POST",
         body: JSON.stringify({ password }),
       });
+      if (result.owner_confirmed) {
+        setOwnerStatus({ owner_exists: true, owner_confirmed: true, reset_required: false });
+        return;
+      }
       setTotpSecret(result.totp_secret);
       setTotpUri(result.totp_uri);
     });

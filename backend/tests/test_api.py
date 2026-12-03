@@ -8,6 +8,7 @@ import ssl
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
@@ -41,6 +42,7 @@ from lifeledger.database import (
     transaction,
     unlock_database_key,
 )
+from lifeledger.database_lock import DatabaseStateLock
 import lifeledger.app as app_module
 
 
@@ -253,6 +255,22 @@ def test_backup_passphrase_requires_fourteen_characters(tmp_path):
     assert client.post("/api/v1/backup", json={"passphrase": "a" * 13}).status_code == 400
     backup = client.post("/api/v1/backup", json={"passphrase": "a" * 14})
     assert backup.status_code == 200, backup.text
+
+
+def test_backup_rejects_oversized_snapshot_before_reading_it(tmp_path, monkeypatch):
+    client, _, _, _ = create_client(tmp_path)
+    monkeypatch.setattr(app_module, "MAX_BACKUP_DATABASE_BYTES", 1)
+    original_read_bytes = Path.read_bytes
+
+    def reject_snapshot_read(path):
+        if path.name.startswith("lifeledger-backup-"):
+            pytest.fail("Oversized encrypted snapshot was read into memory")
+        return original_read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", reject_snapshot_read)
+    response = client.post("/api/v1/backup", json={"passphrase": BACKUP_PASSWORD})
+    assert response.status_code == 413
+    assert not list(tmp_path.glob("lifeledger-backup-*"))
 
 
 def test_coverage_crud_export_and_soft_delete(tmp_path):
@@ -935,6 +953,63 @@ def test_interrupted_replacement_restores_the_previous_database_pair(tmp_path):
     assert not staged_bootstrap.exists()
 
 
+def test_second_process_waits_for_replacement_before_startup_recovery(tmp_path):
+    database = tmp_path / "lifeledger.sqlite3"
+    bootstrap = bootstrap_path(database)
+    staged_database = Path(f"{database}.replace")
+    staged_bootstrap = bootstrap_path(staged_database)
+    previous_database = Path(f"{database}.replace-old")
+    previous_bootstrap = bootstrap_path(previous_database)
+    marker = Path(f"{database}.replace-in-progress")
+    ready = tmp_path / "child-ready"
+    database.write_bytes(b"old-database")
+    bootstrap.write_bytes(b"old-bootstrap")
+    staged_database.write_bytes(b"new-database")
+    staged_bootstrap.write_bytes(b"new-bootstrap")
+    script = (
+        "import sys; from pathlib import Path; "
+        "from fastapi.testclient import TestClient; "
+        "from lifeledger.app import create_app; "
+        "Path(sys.argv[2]).write_text('ready'); "
+        "TestClient(create_app(Path(sys.argv[1]), dev_api=True)).get('/api/v1/owner/status')"
+    )
+    child_env = os.environ.copy()
+    child_env["LIFELEDGER_DATABASE"] = str(tmp_path / "child-default.sqlite3")
+    process = None
+    try:
+        with DatabaseStateLock(database):
+            marker.write_text("replace", encoding="ascii")
+            process = subprocess.Popen(
+                [sys.executable, "-c", script, str(database), str(ready)],
+                env=child_env,
+            )
+            deadline = time.monotonic() + 15
+            while not ready.exists() and time.monotonic() < deadline:
+                assert process.poll() is None
+                time.sleep(0.05)
+            assert ready.exists()
+            time.sleep(0.3)
+            assert process.poll() is None
+            assert marker.exists()
+            assert staged_database.exists()
+            assert staged_bootstrap.exists()
+
+            os.replace(database, previous_database)
+            os.replace(bootstrap, previous_bootstrap)
+            os.replace(staged_database, database)
+            os.replace(staged_bootstrap, bootstrap)
+            marker.unlink()
+            previous_database.unlink()
+            previous_bootstrap.unlink()
+        assert process.wait(timeout=15) == 0
+        assert database.read_bytes() == b"new-database"
+        assert bootstrap.read_bytes() == b"new-bootstrap"
+    finally:
+        if process is not None and process.poll() is None:
+            process.terminate()
+            process.wait(timeout=5)
+
+
 def test_sprint02_methods_are_allowed_by_desktop_cors_preflight(tmp_path):
     client, _, _, _ = create_client(tmp_path)
     for method in ("PUT", "DELETE"):
@@ -1253,6 +1328,55 @@ def test_concurrent_replacements_cannot_both_use_the_same_session(tmp_path):
         ))
     assert sorted(responses) == [204, 401]
 
+
+def test_resume_setup_cannot_overwrite_replaced_owner_bootstrap(tmp_path, monkeypatch):
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    source, _, source_secret, _ = create_client(source_dir)
+    backup = source.post(
+        "/api/v1/backup", json={"passphrase": BACKUP_PASSWORD}
+    ).json()["backup_base64"]
+    current, database, current_secret, _ = create_client(tmp_path)
+    original_write = app_module.write_bootstrap
+    before_write = threading.Event()
+    continue_write = threading.Event()
+
+    def blocked_write(path, **kwargs):
+        if Path(path) == database and kwargs["owner_confirmed"]:
+            before_write.set()
+            if not continue_write.wait(15):
+                raise TimeoutError("The test did not release bootstrap publication")
+        return original_write(path, **kwargs)
+
+    monkeypatch.setattr(app_module, "write_bootstrap", blocked_write)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            resume = executor.submit(
+                current.post, "/api/v1/owner/setup/resume", json={"password": PASSWORD}
+            )
+            assert before_write.wait(15)
+            replace = executor.submit(current.post, "/api/v1/backup/replace", json={
+                "passphrase": BACKUP_PASSWORD,
+                "backup_base64": backup,
+                "password": PASSWORD,
+                "code": pyotp.TOTP(current_secret).at((int(time.time() // 30) + 1) * 30),
+            })
+            try:
+                time.sleep(0.3)
+                assert not replace.done()
+            finally:
+                continue_write.set()
+            assert resume.result().status_code == 200
+            assert replace.result().status_code == 204
+        unlock = current.post("/api/v1/owner/unlock", json={
+            "password": PASSWORD,
+            "code": pyotp.TOTP(source_secret).at((int(time.time() // 30) + 1) * 30),
+        })
+        assert unlock.status_code == 200, unlock.text
+    finally:
+        continue_write.set()
+
+
 def test_recovery_rejects_authenticated_invalid_schema_without_partial_data(tmp_path):
     source_dir = tmp_path / "source"
     source_dir.mkdir()
@@ -1532,6 +1656,7 @@ def test_sidecar_uses_pinned_tls_before_accepting_http(tmp_path, packaged):
         assert [item["id"] for item in patients] == [patient["id"]]
         documents = call_api(f"/patients/{patient['id']}/documents", token=token)
         assert documents[0]["id"] == document["id"]
+        assert b64decode(documents[0]["content"][0]["attachment"]["data"]) == document_content
         database_bytes = Path(environment["LIFELEDGER_DATABASE"]).read_bytes()
         assert not database_bytes.startswith(b"SQLite format 3\x00")
         assert b"Synthetic Cipher Marker" not in database_bytes

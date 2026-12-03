@@ -5,6 +5,12 @@ on:
     branches: [implementation/first-offline-vertical-slice]
   pull_request:
   workflow_dispatch:
+    inputs:
+      extended_storage:
+        description: "Run the synthetic SQLCipher >4 GiB integrity test after uploading installers"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -30,6 +36,10 @@ jobs:
         run: python -m pip install -e "./backend[test]"
       - name: Run backend tests on Windows
         run: python -m pytest backend/tests -q
+      - name: Smoke test the large-database integrity harness
+        run: |
+          $env:PYTHONPATH = "$PWD/backend"
+          python backend/scripts/test_sqlcipher_large_database.py --size-mib 8
       - name: Build Windows API sidecar
         run: ./backend/scripts/build_windows_sidecar.ps1
       - name: Test packaged sidecar TLS and process identity
@@ -55,3 +65,9 @@ jobs:
           path: |
             frontend-desktop/src-tauri/target/release/bundle/**/*.msi
             frontend-desktop/src-tauri/target/release/bundle/**/*.exe
+      - name: Check SQLCipher integrity beyond 4 GiB
+        if: github.event_name == 'workflow_dispatch' && inputs.extended_storage
+        timeout-minutes: 90
+        run: |
+          $env:PYTHONPATH = "$PWD/backend"
+          python backend/scripts/test_sqlcipher_large_database.py

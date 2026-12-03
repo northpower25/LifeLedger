@@ -111,8 +111,10 @@ backup-passphrase key. Recovery stages an encrypted SQLCipher database;
 replacement stages a new encrypted database and matching bootstrap record
 before publishing them. The encrypted snapshot is held in process memory,
 which increases peak memory and is not suitable for unbounded multi-gigabyte
-backups. The configured backup size limit must be measured and reconciled with
-the 4-GiB integrity gate. Recovery/replacement markers exist, but explicit
+backups. Backup v2 currently rejects SQLCipher snapshots over 64 MiB before
+loading them into memory; a larger database can therefore still be used but
+cannot be backed up with this implementation. This limit must be reconciled
+with the 4-GiB integrity gate. Recovery/replacement markers exist, but explicit
 process-kill/power-loss tests and Windows durability/ACL validation remain
 open. Setup publication also needs interruption testing.
 
@@ -174,6 +176,22 @@ The Python DB-API binding is built from pinned `sqlcipher3` source against
 the pinned SQLCipher amalgamation and OpenSSL. The Linux build and smoke test
 passed locally; the changed Windows wheel, DLL loading, PyInstaller bundle,
 installer and owner-run test remain unverified.
+
+The database, rollback journal, WAL, SHM and in-memory temporary-table marker
+tests run in the backend test suite. A process-shared lock now serializes
+database access and generation changes, including startup recovery; it does
+not coordinate with older LifeLedger versions or other programs that do not
+take that lock. Separate processes are tested to prevent startup recovery
+from removing an in-progress replacement. Power-loss durability, Windows crash
+dumps and operating-system artifacts still require additional evidence.
+
+The Windows workflow supports an opt-in `extended_storage` dispatch input.
+After uploading the installers, it creates a synthetic encrypted database
+larger than 4 GiB, times the integrity check and verifies that a modified page
+is rejected. Its log records the engine, file size and elapsed times; this
+does not replace measurements on the owner's reference hardware. The test
+requires more than 5 GiB of free temporary disk space. A small version of the
+harness runs in every Windows build.
 
 The design must also define nonce allocation and per-key usage limits, key
 separation across database/object/backup/wrapper purposes, error handling,
