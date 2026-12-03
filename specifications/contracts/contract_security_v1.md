@@ -347,10 +347,9 @@ AES-256-GCM
 Required For
 
 ```text
-Database
-Backups
-Files
-Documents
+Health-data objects
+Backup objects
+Files and documents
 Exports
 ```
 
@@ -363,10 +362,33 @@ that sensitive plaintext is not persisted, must be specified and verified.
 Do not assume main-database encryption automatically covers WAL, SHM or
 temporary files.
 
-An established SQLite encryption solution such as SQLCipher may be evaluated
-and used. Its actual encryption/integrity algorithms and treatment of each
-artifact must be verified against this contract; adoption alone does not prove
-AES-256-GCM compliance or protection of WAL, SHM, and temporary files.
+Health-data objects and backup objects MUST use AES-256-GCM with authenticated
+integrity. This requirement applies to their encrypted object envelopes, not
+to the underlying SQLite page cipher.
+
+### Database encryption
+
+The local reference database remains SQLite. Database at-rest encryption may
+use an established method with cryptographic integrity protection; AES-256-GCM
+is not mandatory for the SQLite page cipher. The selected engine and its
+cryptographic design must be reviewed and verified, including correct
+authentication of stored pages and failure on tampering or wrong keys.
+
+SQLite SEE is not approved for purchase. Before any purchase decision,
+evaluate open-source solutions, including SQLCipher, against confidentiality,
+integrity, key handling, licensing, Windows packaging, performance and
+recovery requirements. SQLCipher is a candidate, not an already selected or
+verified implementation.
+
+The implementation must account for the database, WAL, rollback journals,
+SHM, temporary files, snapshots, crash recovery and OS-created artifacts.
+Each artifact must either be encrypted/authenticated, kept in memory, or
+demonstrably contain no sensitive content. Merely encrypting the main database
+file is insufficient.
+
+Data-object and backup-object envelopes continue to use AES-256-GCM even if
+the database engine uses a different integrity-protected page-encryption
+scheme. Database encryption must not weaken those object-level requirements.
 
 ---
 

@@ -66,11 +66,20 @@ Provenienz, Datenklassifikation, Consent-/Capability-Prüfung am Datenzugriff
 sowie die Storage-Abstraktion. Alle Importe, Exporte, Synchronisationen und
 abgeleiteten AI-Daten müssen diese Verträge durchlaufen.
 
+Alle autorisierten, entschlüsselungsfähigen LifeLedger-Clients sind
+gleichberechtigte Datenautoren; ein einzelnes Primärgerät wird nicht
+bestimmt. VitaFabric bleibt Eigentümer der Gesundheitsdatenlogik und
+verantwortet die Konfliktbehandlung. Storage ist weder Quelle der Wahrheit
+noch Health-Data-Owner.
+
 Ein Storage-Backend kann als Erweiterung implementiert werden, erhält jedoch
-nur die von VitaFabric vorbereiteten verschlüsselten Daten und niemals
-Schlüssel, Consent-Entscheidungsgewalt oder direkte FHIR-/Datenbank-
-Schreibrechte. Ein Plugin kann weder VitaFabric noch dessen Pflichtprüfungen
-ersetzen.
+nur verschlüsselte Datenobjekte und minimierte Sync-/Versionsmetadaten und
+niemals Schlüssel, Klartext-Gesundheitsdaten, Consent-Entscheidungsgewalt oder
+direkte FHIR-/Datenbank-Schreibrechte. Cloud-Administratoren erhalten keinen
+Entschlüsselungspfad. Datenmigrationen erfolgen ausschließlich clientseitig
+nach erfolgreicher Entschlüsselung; Storage-/Server-Upgrades migrieren keine
+Inhalte implizit. Ein Plugin kann weder VitaFabric noch dessen
+Pflichtprüfungen ersetzen.
 
 ### LifeWeaver — optionale AI-Funktion
 

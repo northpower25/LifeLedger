@@ -575,7 +575,9 @@ S3
 must only ever receive:
 
 ```text
-encrypted backup payload
+encrypted data objects
+encrypted backup objects
+minimum synchronization/version metadata
 ```
 
 Adapters must never receive:
@@ -585,7 +587,19 @@ plaintext health data
 decryption keys
 ```
 
-Storage encryption remains VitaFabric responsibility. 
+Data and backup objects use AES-256-GCM. VitaFabric encrypts objects before
+handing them to a storage adapter. Storage is not the source of truth;
+authorized, decrypt-capable clients are equal data authors and own the
+intelligible data. Cloud administrators must not be able to decrypt stored
+content. Timestamps and object sizes may be exposed only where required for
+synchronization or versioning; device identifiers remain opaque and
+pseudonymous.
+
+Storage or server upgrades never migrate user data. A compatible client may
+migrate data only after it has successfully decrypted that data. Such
+migration rules do not imply a Sprint-03 legacy-data migration; incompatible
+synthetic test installations may still be explicitly discarded under the
+Sprint-03 rule.
 
 ---
 
@@ -594,8 +608,9 @@ Storage encryption remains VitaFabric responsibility.
 Future sync support must assume:
 
 ```text
-provider has encrypted data
+provider has encrypted data objects and minimized sync/version metadata
 provider has no keys
+provider cannot decrypt data
 ```
 
 Not required for V1.

@@ -45,6 +45,24 @@ Zero-Knowledge-Sync ist eine optionale Erweiterung.
 
 Der lokale Betrieb bleibt vollständig funktionsfähig und benötigt keinen Cloud-Dienst. Dies folgt den Plattformprinzipien der Roadmaps und Deployment-Szenarien.
 
+### Ergänzende Owner-Entscheidung (2026-12-03)
+
+Storage ist nicht die Quelle der Wahrheit. Alle autorisierten,
+entschlüsselungsfähigen LifeLedger-Clients sind gleichberechtigte Datenautoren;
+ein einzelnes Primärgerät gibt es nicht. VitaFabric bleibt Eigentümer der
+Gesundheitsdatenlogik, FHIR-Verträge und Konfliktbehandlung. Sync-/Cloud-
+Storage speichert ausschließlich verschlüsselte Datenobjekte und minimale
+Metadaten für Synchronisierung und Versionierung. Zeitstempel und Objektgrößen
+sind nur zulässig, wenn sie für diese Zwecke erforderlich sind. Weder
+Backends noch Cloud-Administratoren erhalten
+Entschlüsselungsschlüssel oder einen Entschlüsselungspfad. Server- und
+Storage-Upgrades migrieren keine Inhalte; Datenmigration erfolgt
+ausschließlich clientseitig nach erfolgreicher Entschlüsselung.
+
+FHIR-Konflikte werden durch den versionierten VitaFabric-Konfliktvertrag
+behandelt; Last Writer Wins bleibt auf Settings, UI-Daten und Preferences
+beschränkt. Das Plattformmodell bestimmt kein einzelnes Gerät zum Master.
+
 ---
 
 ## 2. Ziele
@@ -171,25 +189,14 @@ Betriebssystemschlüssel
 
 ## 6. Schlüsselhierarchie
 
-### Root Key
-
-Höchste Vertrauensebene.
-
----
-
-Abgeleitet aus:
-
-```text
-User Password
-
-+
-
-Recovery Secret
-```
-
----
-
 ### Data Encryption Key
+
+Ein einzelner zufällig erzeugter DEK verschlüsselt alle geschützten
+Gesundheitsdaten. Der DEK wird über unabhängige Credential-Wrapper geschützt.
+Ein Passwort oder Recovery-Credential darf nicht an den Sync-Dienst gegeben
+werden. Ein erfolgreicher DEK-Unwrap ist kein Login-Nachweis. Die konkreten
+Wrapper, Metadatenformate, Rotation und Gerätebindung sind clientseitig zu
+spezifizieren.
 
 ```text
 DEK
@@ -225,11 +232,14 @@ Datenverschlüsselung:
 AES-256-GCM
 ```
 
-oder
+ist verpflichtend für Gesundheitsdatenobjekte und Backupobjekte.
 
-```text
-XChaCha20-Poly1305
-```
+Die lokale Referenzdatenbank bleibt SQLite. Ihre at-rest Verschlüsselung darf
+ein etabliertes Verfahren mit kryptografischem Integritätsschutz verwenden;
+konkrete Engine, Schlüsselbereitstellung und Schutz von WAL/SHM/Journalen/
+Temp-Dateien sind vor Implementierung nachzuweisen. SQLite SEE wird nicht
+beschafft; Open-Source-Optionen, insbesondere SQLCipher, sind vor einer
+Kaufentscheidung zu prüfen.
 
 ---
 
@@ -332,6 +342,15 @@ Ciphertext
 
 Hash
 ```
+
+Metadaten dürfen keine Klartext-Gesundheitsdaten, Dokumententitel,
+Dateinamen, Patienten- oder Medikationsnamen oder Entschlüsselungsschlüssel
+enthalten. Objektgröße und Zeitstempel dürfen nur offengelegt werden, wenn
+sie für Synchronisierung oder Versionierung erforderlich sind; die konkrete
+Notwendigkeit ist je Feld zu begründen. Gerätekennungen sind opake,
+pseudonyme IDs. Integritätshashes beziehen sich auf Ciphertext, nicht auf
+Klartextobjekte. Das genaue Feldschema ist vor Sync-Implementierung
+festzulegen.
 
 ---
 
@@ -478,6 +497,11 @@ Metadaten
 Versionen
 ```
 
+Backupobjekte müssen AES-256-GCM verwenden. Ein Backup enthält keine
+Entschlüsselungsschlüssel im Klartext; die dafür vorgesehenen Credentials
+bleiben ausschließlich beim Benutzer bzw. dessen entschlüsselungsfähigem
+Client.
+
 ---
 
 ## 17. Recovery Modell
@@ -575,13 +599,13 @@ Keine Metadaten
 Mögliche Metadaten:
 
 ```text
-Objektgröße
+Opake Objekt-ID und Version
 
-Versionsnummer
+Kausale Referenz / monotone Sequenz
 
-Zeitpunkt
+Ciphertext-Größe und Zeitstempel, falls für Sync/Versionierung erforderlich
 
-Geräte-ID
+Opake Geräte-ID, falls für Konfliktauflösung erforderlich
 ```
 
 ---
@@ -595,7 +619,9 @@ Keine FHIR Inhalte
 
 Keine Dokumententitel
 
-Keine Medikationsnamen
+Keine Patienten- oder Medikationsnamen
+
+Keine Dateinamen oder Klartext-Hashes
 ```
 
 ---
@@ -815,3 +841,18 @@ Dieses RFC legt fest:
 ✅ Device Trust Modell
 
 ✅ Kein Betreiberzugriff auf Inhalte
+
+### Ergänzende Storage- und Migrationsentscheidungen (2026-12-03)
+
+- VitaFabric bleibt Eigentümer aller Gesundheitsdatenlogik; Storage-Backends
+  sind austauschbare Ciphertext-Persistenz und Synchronisierung.
+- Datenobjekte und Backupobjekte verwenden AES-256-GCM. Die SQLite-
+  Referenzdatenbank darf ein etabliertes Verschlüsselungsverfahren mit
+  Integritätsschutz verwenden; Auswahl und Artefaktschutz sind ein
+  vorgeschaltetes Engineering-Gate.
+- Synchronisierungs- und Versionsmetadaten bleiben minimiert und enthalten
+  keine Gesundheitsinhalte oder Schlüssel.
+- Ausschließlich entschlüsselungsfähige Clients migrieren Daten. Server- und
+  Storage-Upgrades führen niemals implizite Inhaltsmigrationen aus.
+- Binäre Gesundheitsdokumente werden als verschlüsselte Objekte gespeichert
+  und über FHIR `DocumentReference` referenziert.

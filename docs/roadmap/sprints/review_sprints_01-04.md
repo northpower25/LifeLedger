@@ -71,4 +71,11 @@ diese Prüfung bewertet daher Dokumente und keine Geräte-/Laufzeitbeobachtung.
 4. Erst danach Erweiterungen, optionale Integrationen und LifeWeaver separat
    anhand ihrer Roadmap-Gates prüfen.
 
-Die [Sprintübersicht](README.md) verknüpft diese Bewertung mit den Folgeplänen.
+**Aktualisierung 03.12.2026:** Die neue Entscheidung zu clientseitiger
+Datenautorität, verschlüsselten Storage-Objekten, Datenbank-Integritätsschutz
+und clientseitigen Migrationen erfordert den vorgeschalteten
+[Sprint 02.5](sprint_02_5_client_owned_encrypted_storage.md). Die frühere
+Empfehlung, die Folgeplanung direkt über Sprint 06/07 fortzuführen, ist für
+die Abhängigkeiten von Sprint 03 überholt. Sprint 02.5 ist zuerst abzunehmen;
+Sprint 03 bleibt bis dahin pausiert. Die [Sprintübersicht](README.md)
+verknüpft die aktualisierte Reihenfolge.

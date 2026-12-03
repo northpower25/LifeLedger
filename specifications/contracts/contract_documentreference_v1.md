@@ -266,6 +266,16 @@ DocumentReference
 Encrypted Blob Storage
 ```
 
+For platform storage and synchronization, the binary is an encrypted object
+and `DocumentReference` refers to that object. The resource and sensitive
+metadata (including title, original filename, provenance, patient linkage and
+content hash) must themselves remain inside client-protected data; they must
+not be exposed as plaintext storage metadata. Backends receive only
+AES-256-GCM-encrypted objects and the minimum opaque metadata needed for
+object retrieval, synchronization and versioning. The local first-slice
+representation is governed by its slice contract and does not establish that
+remote object storage is implemented.
+
 ---
 
 # File Size Limits
@@ -346,6 +356,11 @@ decrypt keys
 ```
 
 This applies to all future storage adapters. 
+
+Encrypted file objects use AES-256-GCM. Storage adapters and cloud
+administrators never receive object keys or plaintext. FHIR `DocumentReference`
+is the logical reference, not permission to expose the resource or its
+sensitive metadata to a storage backend.
 
 ---
 

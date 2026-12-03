@@ -187,15 +187,17 @@ Document these exclusions and assess OS swap, crash dumps, installer and
 platform-created artifacts against them. Any uncovered in-scope persistent
 artifact is a gap, not a completed encryption claim.
 
-Required algorithms include Argon2id and AES-256-GCM. This does not by itself
-define a complete key hierarchy or establish that a database implementation
-uses authenticated encryption correctly.
-An established SQLite encryption solution, such as SQLCipher, may be
-evaluated and used if the chosen design satisfies the contract. Its page
-encryption algorithm and integrity properties, license, Windows packaging,
-offline operation, and handling of WAL, SHM, temporary files and crash paths
-must be verified; selecting SQLCipher alone does not establish AES-256-GCM
-for database pages or full artifact coverage.
+Argon2id is required for password-based key derivation. AES-256-GCM is
+required for health-data objects and backup objects. SQLite remains the local
+reference database; its at-rest encryption may use an established method with
+cryptographic integrity protection and is not required to use AES-256-GCM for
+database pages. SQLite SEE is not approved for purchase. Open-source options,
+including SQLCipher, must be evaluated before any purchase decision. The
+selected database engine's algorithm, integrity properties, license,
+Windows packaging, offline operation, key bootstrap, and treatment of DB,
+WAL, SHM, temporary files and crash paths must be verified in Sprint 02.5.
+Selecting an engine alone does not establish protection of every persistent
+artifact.
 
 ## 6. Audit, sessions, and local operation
 
@@ -239,8 +241,10 @@ Use synthetic accounts and records only. At minimum verify:
   independently, followed by new credential/TOTP enrollment and normal login;
 - 13-character backup passphrases are rejected and those meeting the
   14-character minimum follow the applicable remaining rules;
-- encrypted local database, WAL, SHM, temporary files, backups and document
-  storage at rest, including crash/interruption scenarios;
+- encrypted and integrity-protected local database and sensitive side
+  artifacts using the engine approved in Sprint 02.5; AES-256-GCM-encrypted
+  data objects, backups and document objects, including crash/interruption
+  scenarios;
 - offline use and system/application restart;
 - audit coverage, session invalidation, and no secret leakage in logs;
 - a valid authentication succeeds when only audit storage fails and the
@@ -267,10 +271,11 @@ encryption to meet them.
 
 ## 8. Remaining technical design and evidence
 
-The product decisions above are sufficient to begin Sprint 03A/03B
-implementation planning. They do not waive technical design, contract updates,
-platform verification, or security review. The following are engineering
-deliverables, not unresolved product choices; an actual conflict with the
+The authentication and recovery product decisions are settled. Sprint 03
+implementation remains blocked until Sprint 02.5 has aligned the
+client-owned-storage architecture and produced the database, object-envelope,
+key-bootstrap and migration contracts. The remaining items below are
+engineering deliverables after that prerequisite; a conflict with the
 requirements must be escalated rather than silently decided.
 
 1. **Identity/API design:** Bind the existing single Owner to the stable
@@ -285,10 +290,10 @@ requirements must be escalated rather than silently decided.
    password, Backup Recovery Secret, Backup Passphrase, and TPM/Hello,
    including entropy/KDF parameters, key rotation, revocation, zeroization,
    backup representation, and what each successful operation proves.
-4. **Database-at-rest design:** Implement the decided full-encryption target
-   without silently narrowing it; identify and verify DB, WAL, SHM, journal,
-   temp files, snapshots, metadata, crash recovery and relevant OS artifacts.
-   The in-scope artifacts and explicit threat exclusions are defined above.
+4. **Database-at-rest design:** Use only the database engine and artifact
+   handling approved in Sprint 02.5. Verify DB, WAL, SHM, journal, temp files,
+   snapshots, metadata, crash recovery and relevant OS artifacts. Protect
+   sensitive contents; any uncovered in-scope persistent artifact is a gap.
 5. **Recovery implementation:** Specify recovery-code format, entropy, hash
    construction, one-time consumption, rotation, ownership proof and
    audit. Specify Backup Recovery Secret entropy, generation, offline

@@ -448,16 +448,27 @@ Datenbank
 Storage Adapter erhalten:
 
 ```text
-verschlüsselte Daten
+verschlüsselte Datenobjekte
+minimale Sync-/Versionsmetadaten
 ```
 
 Storage Adapter erhalten niemals:
 
 ```text
-Klartextdaten
-Schlüssel
+Klartext-Gesundheitsdaten
+Entschlüsselungsschlüssel
 FHIR Ownership Kontrolle
 ```
+
+Storage ist nicht die Quelle der Wahrheit. Alle autorisierten,
+entschlüsselungsfähigen LifeLedger-Clients sind gleichberechtigte Datenautoren;
+es gibt kein einzelnes maßgebliches Primärgerät. VitaFabric bleibt Eigentümer
+der Gesundheitsdatenlogik und löst Konflikte nach versionierten Verträgen.
+Storage-Backends dienen ausschließlich Persistenz, Transport,
+Synchronisierung und Versionierung. Zeitstempel und Objektgrößen dürfen
+sichtbar sein, wenn sie hierfür tatsächlich erforderlich sind. Cloud-
+Administratoren dürfen keinen Schlüsselzugriff oder sonstigen
+Entschlüsselungspfad besitzen.
 
 ---
 
@@ -653,16 +664,21 @@ Local + Zero Knowledge Sync
 Cloud speichert:
 
 ```text
-verschlüsselte Daten
+verschlüsselte Datenobjekte
+minimale Sync-/Versionsmetadaten
 ```
 
 Cloud erhält niemals:
 
 ```text
-Schlüssel
+Entschlüsselungsschlüssel
 Passwörter
-Klartext
+Klartext-Gesundheitsdaten
 ```
+
+Entschlüsselung und Datenmigration erfolgen ausschließlich clientseitig,
+nachdem der Client die Daten erfolgreich entschlüsselt hat. Ein Upgrade des
+Sync-Dienstes oder Storage-Backends löst keine Inhaltsmigration aus.
 
 ---
 
@@ -670,9 +686,25 @@ Klartext
 
 Managed Cloud
 
-Optional.
+Optional und nur unter denselben Zero-Knowledge-Speichergrenzen: Der
+Managed-Cloud-Betrieb erhält weder Entschlüsselungsschlüssel noch Klartext-
+Gesundheitsdaten; Betreiberadministratoren können Inhalte nicht entschlüsseln.
+Eine weitergehende serverseitige Gesundheitsdatenverarbeitung ist damit nicht
+freigegeben.
 
 Separates Datenschutz- und Sicherheitsreview erforderlich.
+
+### Gemeinsame Storage- und Kryptografieregeln
+
+- SQLite bleibt die Referenzdatenbank des lokalen Slices.
+- Gesundheitsdatenobjekte und Backupobjekte verwenden AES-256-GCM.
+- Für Datenbankdateien ist ein etabliertes Verschlüsselungsverfahren mit
+  kryptografischem Integritätsschutz zulässig; die Wahl ist nachzuweisen.
+- SQLite SEE ist nicht zur Beschaffung freigegeben. Vor einer Kaufentscheidung
+  sind Open-Source-Lösungen, insbesondere SQLCipher, anhand der Datenbank-
+  Sicherheitsziele und ihrer Nebenartefakte zu bewerten.
+- Dokumente, PDFs, Bilder und spätere DICOM-Dateien werden als verschlüsselte
+  Objekte gespeichert und über FHIR `DocumentReference` referenziert.
 
 ---
 

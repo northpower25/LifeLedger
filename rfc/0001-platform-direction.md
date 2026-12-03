@@ -32,6 +32,38 @@ integration, FHIR mapping, provenance and storage abstraction; LifeWeaver owns
 AI, agents and MCP. All health data passes through VitaFabric and all access
 respects consent. The platform framing does not transfer these responsibilities.
 
+### Owner architecture decisions (2026-12-03)
+
+The following decisions supersede conflicting proposals in this draft and
+must be carried into reviewed, normative contracts:
+
+- Authorized decrypt-capable LifeLedger clients are equal peers and jointly
+  constitute the authority for intelligible health data; no single primary
+  device is authoritative. VitaFabric resolves conflicts under its
+  versioned data contracts. Storage, including a cloud backend, is persistence
+  and synchronization infrastructure, not the source of truth.
+- VitaFabric remains the owner of all health-data logic, including FHIR
+  mapping, validation, provenance, authorization at data boundaries and
+  storage contracts.
+- Storage backends receive only encrypted data objects and the minimum
+  metadata required for synchronization and versioning. Timestamps and object
+  sizes may be exposed only where necessary for those purposes; device IDs
+  must be opaque and pseudonymous. No health content, titles, filenames or
+  keys may be exposed. Cloud administrators must not be able to decrypt
+  health data.
+- Data-object and backup-object encryption remains AES-256-GCM. Database
+  encryption may use an established method with cryptographic integrity
+  protection. SQLite remains the local reference database; SQLite SEE is not
+  approved for purchase. Open-source options, including SQLCipher, must be
+  evaluated before any purchase decision.
+- Data migrations run on a client only after successful decryption. Server
+  and storage upgrades never implicitly migrate user data.
+- Documents and other binary files are encrypted objects referenced through
+  FHIR `DocumentReference`.
+
+These are platform constraints, not evidence that synchronization, encrypted
+object storage, or the database-encryption implementation already exists.
+
 ## Approved First Vertical Slice
 
 The project owner's [backlog](../docs/review/LifeLedger%20RFC%20Backlog.md)
@@ -89,9 +121,11 @@ local installation may require a central service.
 Evaluate local-only operation first. Optional local-plus-relay and
 local-plus-zero-knowledge-sync scenarios must not make cloud mandatory. Relay
 must not hold plaintext health data; zero-knowledge sync must not receive
-decryption keys. Managed cloud processing is a separate, optional proposal,
-not an approved exception to local operation, consent or encryption. See the
-[roadmap](../docs/roadmap/project.md) for scenario-specific gates.
+decryption keys or provide administrators a decryption path. Managed cloud
+processing is a separate, optional proposal, not an approved exception to
+local operation, consent or encryption. Every deployment mode stores only
+encrypted health-data objects and synchronization/versioning metadata. See
+the [roadmap](../docs/roadmap/project.md) for scenario-specific gates.
 
 ## Alternatives
 

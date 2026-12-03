@@ -3,8 +3,12 @@
 **Historische Einordnung:** Die Sprint-03-Entscheidung vom 02.12.2026
 vereinheitlicht die Mindestlänge der Backup-Passphrase auf 14 Zeichen und
 verlangt für inkompatible synthetische Altbestände keine Migration. Die
-nachstehende Empfehlung für 12 Zeichen und Legacy-Migration ist überholt.
-Der aktuelle Sprint-03-Arbeitsstand setzt 14 Zeichen um. Maßgeblich sind der aktuelle
+nachstehende Bewertung von 12 Zeichen und die damalige Empfehlung für
+Legacy-Migration sind überholt. Die Architekturentscheidung vom 03.12.2026
+bestätigt AES-256-GCM für Backupobjekte, erlaubt für die lokale Datenbank aber
+etablierte Verfahren mit Integritätsschutz; die Evaluation ist vorgeschaltet
+in Sprint 02.5. Der aktuelle Sprint-03-Arbeitsstand setzt 14 Zeichen um.
+Maßgeblich sind der aktuelle
 [Backup-Vertrag](../../specifications/contracts/contract_backup_restore_v1.md)
 und die [Sprint-03-Spezifikation](../../specifications/security/identity-authentication-sprint03.md).
 
@@ -19,7 +23,7 @@ und die [Sprint-03-Spezifikation](../../specifications/security/identity-authent
 
 | Area | Contract | Slice/Implementation | Bewertung |
 |---|---|---|---|
-| Passphrase | 14 Zeichen | 12 Zeichen Minimum | CONFLICT |
+| Passphrase | 14 Zeichen | 14 Zeichen Minimum | MATCH |
 | Encryption | AES-256-GCM | AES-256-GCM | MATCH |
 | KDF | Argon2id | Argon2id, feste Parameter | MATCH |
 | Package | metadata/checksums/manifest | verschlüsseltes SQLite-Image in Envelope | CONFLICT |
@@ -32,10 +36,10 @@ und die [Sprint-03-Spezifikation](../../specifications/security/identity-authent
 
 ## Passphrase
 
-Für V1 gilt 12 Zeichen in der Implementierung und Slice-Spezifikation.
-Der 14-Zeichen-Wert ist ein nicht implementierter Alt-Contract. Der neue
-Slice-Contract soll 12 als Release-Mindestwert festhalten. Eine spätere
-Verschärfung benötigt Migration, UX-Warnung und Kompatibilitätsentscheidung.
+Für die aktuelle Implementierung und Slice-Spezifikation gelten mindestens
+14 Zeichen. Ältere Testpassphrasen können inkompatibel sein; es gibt keine
+Legacy-Migration. Inkompatible synthetische Daten dürfen ausschließlich nach
+ausdrücklicher Bestätigung verworfen und neu initialisiert werden.
 
 ## Manifest
 
@@ -43,7 +47,9 @@ Das derzeitige Format enthält keine sichtbaren `backup_version`,
 `resource_count`, `contract_version` oder SHA-256 Manifestfelder. Stattdessen
 werden verschlüsseltes Ciphertext und JSON-KDF-/Cipher-Parameter geführt.
 Das ist für V1 ein bewusstes Lagerformat. Ein Plattformformat benötigt eine
-kompatible, versionierte Migration.
+kompatible, versionierte Migration. Falls eine spätere Datenmigration
+erforderlich wird, erfolgt sie ausschließlich clientseitig nach erfolgreicher
+Entschlüsselung; Storage- oder Server-Upgrades lösen sie nicht aus.
 
 ## Encryption
 

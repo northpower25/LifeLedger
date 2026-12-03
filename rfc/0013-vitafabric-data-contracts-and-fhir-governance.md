@@ -70,8 +70,13 @@ Provider-spezifische Rohdaten
 
 ### Single Source of Truth
 
-Alle Gesundheitsdaten leben logisch
-in VitaFabric.
+VitaFabric ist der einzige Eigentümer der Gesundheitsdatenlogik und der
+kanonischen FHIR-Verträge. Alle autorisierten, entschlüsselungsfähigen
+LifeLedger-Clients sind gleichberechtigte Datenautoren und gemeinsam die
+Autorität für verständliche Gesundheitsdaten; ein einzelnes Primärgerät wird
+nicht bestimmt. VitaFabric verantwortet Semantik, Validierung, Provenienz und
+Konfliktbehandlung. Ein Storage-Backend ist ausschließlich verschlüsselte
+Persistenz und kein fachlicher Owner oder Quelle der Wahrheit.
 
 ---
 
@@ -378,7 +383,8 @@ erhält keine Schlüssel.
 Storage Adapter erhalten:
 
 ```text
-verschlüsselte Daten
+verschlüsselte Datenobjekte
+minimale Sync-/Versionsmetadaten
 ```
 
 ---
@@ -391,7 +397,19 @@ FHIR Ownership
 Consent
 
 Klartextprofile
+
+Entschlüsselungsschlüssel
 ```
+
+Storage-Backends sind nicht die Quelle der Wahrheit und dürfen keine
+Entschlüsselungsmöglichkeit erhalten. Cloud-Administratoren dürfen ebenfalls
+keine Gesundheitsdaten entschlüsseln können. Inhalte werden ausschließlich
+clientseitig nach erfolgreicher Entschlüsselung migriert; Backend-Upgrades
+lösen keine Datenmigration aus. Die konkrete Sync-Metadatenliste muss
+minimiert sein und darf keine Klartext-Gesundheitsdaten enthalten.
+Zeitstempel und Objektgrößen sind nur dann zulässig, wenn sie für
+Synchronisierung oder Versionierung erforderlich sind; Gerätekennungen
+bleiben opak und pseudonym.
 
 ---
 
@@ -462,6 +480,13 @@ Versionen
 Konfliktinformationen
 ```
 
+Sync- und Storage-Systeme speichern verschlüsselte Datenobjekte und die
+minimierten Metadaten für Synchronisierung und Versionierung. Dokumente,
+PDFs, Bilder und spätere DICOM-Dateien werden als verschlüsselte Objekte
+gespeichert; FHIR `DocumentReference` referenziert diese Objekte. Auch die
+DocumentReference-Ressource und sensible Provenienz-/Dateimetadaten müssen
+gegen Klartextzugriff auf Storage-Backends geschützt werden.
+
 ---
 
 ## 20. Export
@@ -493,6 +518,12 @@ Consent Enforcement
 
 Capability Enforcement
 ```
+
+Für Daten- und Backupobjekte ist AES-256-GCM verpflichtend. Die lokale
+SQLite-Referenzdatenbank darf mit einem etablierten Verfahren mit
+kryptografischem Integritätsschutz verschlüsselt werden. Die SQLite-
+Implementierung, Nebenartefakte und clientseitige Schlüsselbereitstellung
+werden vor Umsetzung in Sprint 02.5 spezifiziert und geprüft.
 
 ---
 
