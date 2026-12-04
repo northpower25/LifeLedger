@@ -189,6 +189,16 @@ erfordert mindestens:
 Diese Planungsfreigabe ist weder eine Produktionsfreigabe noch eine Freigabe
 für echte Gesundheitsdaten.
 
+## Eingrenzung der Testclient-Abnahme
+
+Für den nächsten Windows-Testclient genügt die End-to-End-Journey:
+Windows Hello registrieren, Hello und TOTP prüfen, den Windows-Wrapper und
+anschließend denselben DEK öffnen, eine Session erzeugen, bestehende
+geschützte Daten verwenden und sich wieder abmelden. Vollständige Recovery-
+Workflows, Multi-Device, Zero-Knowledge-Sync, NOSTR, erweiterte
+Geräteverwaltung und vollständige Credential-Migration bleiben spätere
+Arbeitspakete; diese Eingrenzung ist keine vollständige Sprint-Abnahme.
+
 ## Aktueller Teststand und offene Punkte
 
 Windows-Testclient 0.1.2 verpackt die vorhandene lokale Owner-/Passwort-/
@@ -243,6 +253,14 @@ den Test als erfolgreich, ohne Einzelresultate und Hardwaredaten zu
   keine native Registrierung, keine Windows-API-Anbindung und keinen
   Login-Endpunkt. Welches Signaturformat der tatsächliche Hello-Provider auf
   den unterstützten Windows-Versionen liefert, muss dort geprüft werden.
+- **Interner Login-Ablauf vorbereitet:** Hello-Challenge, lokaler Wrapper,
+  TOTP-Prüfung und DEK-Öffnung sind miteinander verbunden. Ein automatisierter
+  Test verwendet einen simulierten Hello-Schlüssel und lokalen Schutz, öffnet
+  damit die echte SQLCipher-Datenbank, erstellt eine Session, liest dieselben
+  synthetischen Daten und meldet sich ab. Das ist kein Windows-Hello-
+  Hardwaretest und noch keine über GUI oder API nutzbare Funktion. Native
+  Registrierung, lokales Windows-Konto, Session-Integration und Abstimmung
+  mit dem vorhandenen TOTP-Replay-Zustand fehlen weiterhin.
 - **Nicht umgesetzt:** einzelner vollständig geschützter DEK mit
   Passwort-/Recovery-/Hello-Wrappern sowie das atomare Hinzufügen beider
   Methoden; native Registrierung, Rollback, Wrapper-Verwaltung und

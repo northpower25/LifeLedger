@@ -10,6 +10,7 @@ import tempfile
 import uuid
 from pathlib import Path
 
+from .crypto import b64decode, b64encode
 from .database_lock import DatabaseStateLock
 from .totp import totp_step
 from .windows_key_wrapper import _transform
@@ -75,7 +76,10 @@ class IdentityStore:
             raise IdentityStoreError("Invalid identity state.") from exc
         if (
             not isinstance(record, dict)
-            or set(record) != {"version", "owner_id", "totp_secret", "last_totp_step"}
+            or set(record) not in (
+                {"version", "owner_id", "totp_secret", "last_totp_step"},
+                {"version", "owner_id", "totp_secret", "last_totp_step", "windows"},
+            )
             or type(record["version"]) is not int
             or record["version"] != 1
             or record["owner_id"] != self.owner_id
@@ -85,9 +89,32 @@ class IdentityStore:
                 (type(record["last_totp_step"]) is not int or record["last_totp_step"] < 0))
         ):
             raise IdentityStoreError("Invalid or unsupported identity state.")
+        if "windows" in record:
+            windows = record["windows"]
+            if not isinstance(windows, dict) or set(windows) != {
+                "credential_id", "public_key", "algorithm", "protected_key", "wrapped_dek"
+            }:
+                raise IdentityStoreError("Invalid Windows credential state.")
+            try:
+                uuid.UUID(windows["credential_id"])
+                public_key = b64decode(windows["public_key"])
+                protected_key = b64decode(windows["protected_key"])
+                wrapped_dek = b64decode(windows["wrapped_dek"])
+            except (TypeError, ValueError, AttributeError) as exc:
+                raise IdentityStoreError("Invalid Windows credential state.") from exc
+            if (
+                windows["algorithm"] not in ("rsa-pkcs1-sha256", "rsa-pss-sha256")
+                or not 1 <= len(public_key) <= 1024
+                or not 1 <= len(protected_key) <= 4096
+                or len(wrapped_dek) != 60
+            ):
+                raise IdentityStoreError("Invalid Windows credential state.")
         return record
 
-    def create(self, totp_secret: str, *, last_totp_step: int | None = None) -> None:
+    def create(
+        self, totp_secret: str, *, last_totp_step: int | None = None,
+        windows: dict | None = None,
+    ) -> None:
         if not isinstance(totp_secret, str) or not _TOTP_SECRET.fullmatch(totp_secret):
             raise ValueError("Invalid TOTP secret.")
         if last_totp_step is not None and (
@@ -97,12 +124,15 @@ class IdentityStore:
         with self._lock:
             if self.path.exists():
                 raise FileExistsError("Identity state already exists.")
-            self._write({
+            record = {
                 "version": 1,
                 "owner_id": self.owner_id,
                 "totp_secret": totp_secret,
                 "last_totp_step": last_totp_step,
-            })
+            }
+            if windows is not None:
+                record["windows"] = self._encode_windows_binding(**windows)
+            self._write(record)
 
     def verify_and_consume(self, code: str, *, now: float | None = None) -> bool:
         if not isinstance(code, str) or not _TOTP_CODE.fullmatch(code):
@@ -115,3 +145,55 @@ class IdentityStore:
             record["last_totp_step"] = step
             self._write(record)
             return True
+
+    @staticmethod
+    def _encode_windows_binding(
+        credential_id: str, public_key: bytes, algorithm: str,
+        protected_key: bytes, wrapped_dek: bytes,
+    ) -> dict:
+        try:
+            credential = str(uuid.UUID(credential_id))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise ValueError("Invalid Windows credential ID.") from exc
+        if (
+            algorithm not in ("rsa-pkcs1-sha256", "rsa-pss-sha256")
+            or not isinstance(public_key, bytes) or not 1 <= len(public_key) <= 1024
+            or not isinstance(protected_key, bytes) or not 1 <= len(protected_key) <= 4096
+            or not isinstance(wrapped_dek, bytes) or len(wrapped_dek) != 60
+        ):
+            raise ValueError("Invalid Windows credential state.")
+        return {
+            "credential_id": credential,
+            "public_key": b64encode(public_key),
+            "algorithm": algorithm,
+            "protected_key": b64encode(protected_key),
+            "wrapped_dek": b64encode(wrapped_dek),
+        }
+
+    def install_windows_binding(
+        self, credential_id: str, public_key: bytes, algorithm: str,
+        protected_key: bytes, wrapped_dek: bytes,
+    ) -> None:
+        windows = self._encode_windows_binding(
+            credential_id, public_key, algorithm, protected_key, wrapped_dek
+        )
+        with self._lock:
+            record = self._read()
+            if "windows" in record:
+                raise FileExistsError("Windows credential already registered.")
+            record["windows"] = windows
+            self._write(record)
+
+    def windows_binding(self) -> dict:
+        with self._lock:
+            record = self._read()
+            if "windows" not in record:
+                raise IdentityStoreError("Windows credential is not registered.")
+            windows = record["windows"]
+            return {
+                "credential_id": windows["credential_id"],
+                "public_key": b64decode(windows["public_key"]),
+                "algorithm": windows["algorithm"],
+                "protected_key": b64decode(windows["protected_key"]),
+                "wrapped_dek": b64decode(windows["wrapped_dek"]),
+            }
