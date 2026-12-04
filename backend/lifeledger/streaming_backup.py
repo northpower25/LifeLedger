@@ -343,10 +343,12 @@ def open_backup_file(
 
 @contextmanager
 def open_verified_backup_file(
-    path: Path, passphrase: str
+    path: Path, passphrase: str | None = None, *, recovery_secret: bytes | None = None
 ) -> Iterator[tuple[sqlite.Connection, dict[str, Path], bytes]]:
     """Verify the database and every referenced blob before exposing a backup."""
-    with open_backup_file(path, passphrase) as (database_path, blobs, data_key):
+    with open_backup_file(path, passphrase, recovery_secret=recovery_secret) as (
+        database_path, blobs, data_key
+    ):
         database = None
         try:
             database = connect(database_path, data_key)

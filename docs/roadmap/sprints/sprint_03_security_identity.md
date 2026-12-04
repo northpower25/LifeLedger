@@ -212,7 +212,10 @@ den Test als erfolgreich, ohne Einzelresultate und Hardwaredaten zu
   Secret-Erzeugung, Anzeige, Rotation, API-/GUI-Anbindung und Recovery mit
   Registrierung neuer Zugangsdaten. Das Format ist deshalb noch keine
   vollständige Recovery-Funktion; vor Freigabe müssen Format, Schlüssel-
-  Rotation und Crash-Verhalten sicherheitsgeprüft werden.
+  Rotation und Crash-Verhalten sicherheitsgeprüft werden. Der geprüfte
+  interne Backup-Lesepfad akzeptiert nun auch das Recovery Secret und prüft
+  dabei ebenso Datenbankintegrität und Dokumentvollständigkeit; der
+  Recovery-Endpunkt und die GUI nutzen dies noch nicht.
 - **Windows-Wrapper als interner Baustein vorbereitet:** Die Backend-Funktionen
   `protect_windows_key` und `open_windows_key` schützen einen vorhandenen
   256-Bit-DEK mit benutzerbezogener Windows-DPAPI. Die IDs des Owners und des
