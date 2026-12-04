@@ -193,16 +193,20 @@ Plugins may never own identity.
 # Authentication Requirements
 
 The First Offline Slice currently implements local Owner credentials. The
-Sprint 03 product-owner decision dated 2026-12-02 adds two required local
+latest Sprint 03 owner clarification defines two local
 authentication methods for the same LifeLedger User ID:
 
 ```text
 LifeLedger username + password + TOTP
-Current Windows user + Windows Hello + TOTP
+Current local Windows user + Windows Hello + optional TOTP
 ```
 
-TOTP is mandatory for both methods. Neither Windows login nor Windows Hello
-alone is sufficient. Authentication and method changes work offline. Cloud
+TOTP remains mandatory for the LifeLedger password method. Windows Hello with
+the bound local Windows user is allowed with or without an additional TOTP
+factor; Windows login alone is insufficient. If TOTP is enabled it cannot be
+bypassed. Omitting it removes the independently held authenticator factor.
+The owner chooses an initial method and may add other simultaneously active
+methods to the same ID. Authentication and registration work offline. Cloud
 components, Microsoft Accounts, Google Accounts, and external identity
 providers are outside Sprint 03 scope. Windows Hello is a local-device factor;
 recovery must not depend exclusively on one device or TPM.
@@ -283,8 +287,9 @@ Plaintext
 
 # Multi Factor Authentication
 
-MFA is mandatory in the Sprint 03 authentication workflows, not merely an
-architectural capability. TOTP is required for both normal login methods. A
+The LifeLedger password method requires TOTP. The Windows method requires a
+bound local Windows account and Windows Hello; an independent TOTP is optional.
+Enrolled factors must never be silently bypassed. A
 reviewed Authentication Recovery flow may replace a lost TOTP factor only
 after its specified ownership proof; it must not disable every factor or
 recover/decrypt health data. Ten single-use recovery codes are stored as
@@ -488,8 +493,9 @@ The Sprint 03 Data Recovery flow adds a Backup Recovery Secret for recovery
 after device loss or reinstallation. The existing Backup Passphrase remains
 supported; both can decrypt backups. The Backup Recovery Secret is not an
 Authentication Recovery code and must never establish an authenticated
-session. After data decryption, new authentication credentials and TOTP are
-registered, followed by a normal login. Envelope and DEK-wrapper details
+session. After data decryption, new authentication credentials are registered,
+including TOTP where required by the chosen method, followed by a normal
+login. Envelope and DEK-wrapper details
 remain implementation design work.
 
 ---

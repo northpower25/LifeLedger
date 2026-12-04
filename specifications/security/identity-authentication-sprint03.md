@@ -1,11 +1,11 @@
 # Sprint 03 Identity & Authentication Requirements
 
-Version: 0.4
+Version: 0.5
 
 Status: Product and architecture decisions consolidated; implementation
 designs, contract updates, and verification remain as engineering work.
 
-Decision date: 2026-12-02
+The latest owner clarification supersedes earlier conflicting decisions.
 
 Scope: First Offline Slice identity and authentication extensions for Sprint
 03A/03B. This specification records approved product and architecture
@@ -27,6 +27,10 @@ APIs; those must be selected and verified against these requirements.
 - A user has exactly one stable internal LifeLedger User ID independent of
   authentication method. Registering or switching a method must not create a
   profile, database, health-data set, or new internal User ID.
+- The owner chooses an initial method and may subsequently add other methods.
+  Multiple methods can remain active on the same identity; the new owner
+  decision supersedes the earlier requirement to revoke the old method when
+  adding a new one.
 - Switching authentication method is an authentication migration only; it
   does not migrate health data, database formats, or product versions.
 - No migration or legacy compatibility path is developed for synthetic
@@ -46,7 +50,7 @@ Both methods are supported for the same internal user:
 | Method | Required authentication |
 | --- | --- |
 | LifeLedger user | LifeLedger username, password, and TOTP authenticator |
-| Windows user | Current Windows user, Windows Hello (PIN, biometrics, or supported passkey), and TOTP authenticator |
+| Windows user | Current local Windows user and Windows Hello (PIN, biometrics, or supported passkey); TOTP is optional |
 
 Target platforms are Windows 11 and Windows 10 version 22H2 or newer, using
 local Windows accounts only. Microsoft Accounts, Entra ID, Active Directory,
@@ -62,9 +66,13 @@ local-account requirements.
 The Identity Service owns the internal user identity; a Windows user is an
 alternative authenticator, not another LifeLedger identity.
 
-Neither a Windows login alone nor Windows Hello alone is sufficient.
-Password-only access is prohibited. TOTP remains mandatory in both methods.
-Core authentication must work offline.
+Windows login alone is insufficient. Windows login plus Hello is an authorized
+method; TOTP may be enabled as an additional independent factor. If enabled,
+TOTP must be verified and replay-protected for that login. Password-only
+LifeLedger access remains prohibited. Core authentication must work offline.
+Omitting TOTP removes the protection of a separate authenticator: a person
+who can use the registered Windows account and satisfy its Hello challenge
+can authenticate. Do not equate that choice with Windows Hello plus TOTP.
 
 The LifeLedger password must contain at least 14 Unicode code points after
 Unicode NFC normalization. Do not trim it. Client and API must apply the same
@@ -90,25 +98,26 @@ must not make the health data unrecoverable after loss or replacement of that
 device. Windows Hello is only a local authenticator for the existing
 LifeLedger User ID, never an independent identity.
 
-## 3. Authentication-method change
+## 3. Adding authentication methods
 
 Supported directions:
 
 - LifeLedger user to Windows user
 - Windows user to LifeLedger user
 
-The user initiates a change from Settings → Authentication. The current method
-must be re-authenticated. The new method is registered and tested against the
-same LifeLedger User ID before activation. On successful registration and
-verification, the new method is atomically saved and the old method revoked.
-The current session is ended, the user is logged out, and the next login
-accepts only the newly selected method. There is no health-data migration.
-The ordered lifecycle is Register → Verify → Commit → Revoke → Logout.
+The user chooses the initial method during setup. After login, Settings →
+Authentication allows adding a method to the same LifeLedger User ID. The
+current method must be re-authenticated. Register and test the new method
+before its atomic activation; the previously active method remains active.
+Each method that can be used to log in must provide a protected way to open
+the same DEK, without treating DEK unwrapping alone as authentication.
+There is no health-data migration.
 
-If registration, new-method verification, or storage fails, the old method
-remains active. Failure and interruption handling must not leave an unintended
-combination of methods. The technical design must specify crash-safe commit,
-native-registration cleanup, wrapper revocation, and session invalidation.
+If registration, new-method verification, or storage fails, the existing
+methods remain active and no unverified method may become usable. The
+technical design must specify crash-safe commit, native-registration cleanup,
+wrapper management, re-authentication and session invalidation. Do not revoke
+an existing method merely because another one was added.
 
 ## 4. Recovery domains
 
@@ -136,9 +145,10 @@ native-registration cleanup, wrapper revocation, and session invalidation.
 - The Backup Recovery Secret is never a login method and must never directly
   create a session, authenticate an identity, or grant application access.
 - Recovery imports the backup, uses a Data Recovery credential to decrypt it,
-  then requires new authentication credentials and TOTP enrollment bound to
-  the recovered internal LifeLedger User ID; Windows Hello may be enrolled
-  afterward. Only a subsequent normal login creates a session.
+  then requires new authentication credentials bound to the recovered
+  internal LifeLedger User ID. TOTP enrollment is required for the LifeLedger
+  method and optional for Windows. Only a subsequent normal login creates a
+  session.
 - Device-loss recovery depends on an intact, accessible backup and the
   corresponding recovery secret. Changes made after the last backup cannot
   be recovered from that backup; recovery from missing or corrupt backups is
@@ -171,10 +181,10 @@ the native Windows Hello authenticator protects the wrapper: a signing
 challenge alone does not establish a key-unwrapping primitive.
 
 The Sprint 03 target is full at-rest encryption for all local data stores:
-database, WAL, SHM, temporary files, backups and document storage. The existing
-slice encrypts resource payloads but exposes SQLite schema and operational
-metadata, and therefore does not meet that target. The chosen design must
-cover these artifacts, journals, snapshots and interrupted writes, and
+database, WAL, SHM, temporary files, backups and document storage. The current
+slice uses SQLCipher for the database and encrypts resource payloads; the
+complete Windows-side artifact coverage has not yet been demonstrated. The
+design must cover these artifacts, journals, snapshots and interrupted writes, and
 demonstrate that no sensitive plaintext is persisted, including by components
 outside the application's direct file writes. In particular, verify how the
 chosen SQLite encryption implementation handles SHM and temporary files;
@@ -201,10 +211,10 @@ artifact.
 
 ## 6. Audit, sessions, and local operation
 
-Required controls include MFA, TOTP, audit logging, session management,
-re-authentication for security-setting changes, encrypted backups, Argon2id,
-and AES-256-GCM. The local flow must work offline and through application and
-system restarts. Security-sensitive authentication, method-change, recovery,
+Required controls include the factors specified for each login method, audit
+logging, session management, re-authentication for security-setting changes,
+encrypted backups, Argon2id, and AES-256-GCM. The local flow must work offline
+and through application and system restarts. Security-sensitive authentication, method-change, recovery,
 and key-management outcomes must be auditable without recording passwords,
 TOTP values, recovery codes/secrets, DEKs, bearer tokens, or health content.
 
@@ -241,13 +251,16 @@ Use synthetic accounts and records only. At minimum verify:
 - recovery code after TOTP-device loss, including reuse/revocation behavior;
 - ten generated recovery codes are hash-stored and single-use; rotation and
   revocation invalidate the intended codes without exposing them in logs;
-- Windows current-user + Hello + TOTP success and negative cases; Windows
-  login or Hello without TOTP is denied;
-- both authentication-method changes, current-method re-authentication, same
-  User ID/data preservation, old-method rejection, and interrupted change;
+- Windows current-user + Hello with and without configured TOTP, including
+  negative cases; Windows login without Hello is denied and configured TOTP
+  cannot be bypassed;
+- both initial setup choices and both directions of adding a method, current-
+  method re-authentication, same User ID/data preservation, successful login
+  using each registered method, and interrupted registration;
 - data recovery after reinstall and onto a replacement device without the
   original TPM/Hello device, using each supported Data Recovery credential
-  independently, followed by new credential/TOTP enrollment and normal login;
+  independently, followed by new credential enrollment, TOTP where required,
+  and normal login;
 - 13-character backup passphrases are rejected and those meeting the
   14-character minimum follow the applicable remaining rules;
 - encrypted and integrity-protected local database and sensitive side
@@ -280,11 +293,10 @@ encryption to meet them.
 
 ## 8. Remaining technical design and evidence
 
-The authentication and recovery product decisions are settled. Sprint 03
-implementation remains blocked until Sprint 02.5 has aligned the
-client-owned-storage architecture and produced the database, object-envelope,
-key-bootstrap and migration contracts. The remaining items below are
-engineering deliverables after that prerequisite; a conflict with the
+Sprint 02.5 was conditionally closed; its outstanding engineering and
+security gates still apply. The latest owner decision changes the
+previous exclusivity and Windows-TOTP requirements. Technical designs,
+implementation and evidence remain outstanding; a conflict with the
 requirements must be escalated rather than silently decided.
 
 1. **Identity/API design:** Bind the existing single Owner to the stable
@@ -308,10 +320,10 @@ requirements must be escalated rather than silently decided.
    audit. Specify Backup Recovery Secret entropy, generation, offline
    presentation, rotation/revocation and backup envelope support. Enforce the
    recovery sequence without creating a session during DEK unwrap.
-6. **Method-change transaction:** Implement re-authentication, new-method
-   registration and test, atomic activation, old-method revocation, session
-   invalidation, crash-safe rollback, native-registration cleanup, wrapper
-   updates, and behavior when a newly selected method becomes unavailable.
+6. **Method registration transaction:** Implement re-authentication,
+   registration and test, atomic activation without revoking previously
+   active methods, session handling, crash-safe rollback, native-registration
+   cleanup, wrapper updates, and behavior when a method becomes unavailable.
 7. **Version markers and reset:** Add `schema_version`, `identity_version`,
    `crypto_version`, and `backup_format_version`; do not implement
    production-data migrations. Incompatible synthetic installations may be

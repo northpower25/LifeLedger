@@ -252,13 +252,13 @@ is not yet the versioned Sprint 03 API schema. Before implementing either
 method, update and version the API schemas, routes, errors, audit behavior,
 and session invalidation rules against
 [`identity-authentication-sprint03.md`](../security/identity-authentication-sprint03.md).
-The decided method-change flow requires re-authentication, registration and
-testing of the new method, atomic activation, revocation of the previous
-method, and session termination. Failed registration, testing or storage
-leaves the previous method active. After a successful commit only the new
-method may be used. API request/response shapes, crash-safe rollback and
-native-provider cleanup are implementation design tasks, not pending product
-decisions.
+The owner selects an initial method and may add other methods to the same
+identity. Adding requires re-authentication, registration, testing and atomic
+activation. Existing methods remain active on success or failure; no
+unverified method becomes active. Windows Hello with the bound local Windows
+user may use optional TOTP, while the LifeLedger password method still
+requires TOTP. API request/response shapes, crash-safe rollback and
+native-provider cleanup are implementation design tasks.
 
 Sprint 03 supports only local Windows accounts on Windows 10 22H2+ and
 Windows 11; Microsoft Accounts, Entra ID, Active Directory, domain and hybrid
@@ -280,8 +280,9 @@ recovery flow and do not directly grant health-data access or unwrap the DEK.
 The Backup Passphrase and
 Backup Recovery Secret are separate Data Recovery credentials that can decrypt
 backups. The Backup Recovery Secret must not create an authenticated session;
-restore requires new credentials and TOTP enrollment bound to the recovered
-internal User ID, followed by a normal login.
+restore requires new credentials and TOTP enrollment when required by the
+chosen method, bound to the recovered internal User ID, followed by a normal
+login.
 
 ---
 
