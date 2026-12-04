@@ -236,6 +236,13 @@ den Test als erfolgreich, ohne Einzelresultate und Hardwaredaten zu
   dürfen Backup-Wiederherstellung oder Dateiaustausch keine verbrauchten
   Codes wieder aktivieren. Der Schutz von DPAPI gegen Änderungen ist kein
   allgemeiner kryptografischer Rollback-Schutz.
+- **Hello-Challenge-Prüfung vorbereitet, nicht integriert:** Ein interner
+  Baustein bindet einmalige, zeitlich begrenzte Challenges an User-ID,
+  Credential, Zweck, öffentlichen RSA-Schlüssel und Signaturalgorithmus.
+  Auch ein ungültiger Prüfversuch verbraucht die Challenge. Es gibt noch
+  keine native Registrierung, keine Windows-API-Anbindung und keinen
+  Login-Endpunkt. Welches Signaturformat der tatsächliche Hello-Provider auf
+  den unterstützten Windows-Versionen liefert, muss dort geprüft werden.
 - **Nicht umgesetzt:** einzelner vollständig geschützter DEK mit
   Passwort-/Recovery-/Hello-Wrappern sowie das atomare Hinzufügen beider
   Methoden; native Registrierung, Rollback, Wrapper-Verwaltung und
