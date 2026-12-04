@@ -213,8 +213,9 @@ def test_internal_windows_login_can_access_same_owner_data_and_logout(
         assert client.get("/api/v1/patients", headers=headers).status_code == 401
 
 
+@pytest.mark.parametrize("windows_first", [False, True])
 def test_windows_api_registration_login_and_logout_end_to_end(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, windows_first
 ):
     protection_key = AESGCM.generate_key(bit_length=256)
 
@@ -237,9 +238,16 @@ def test_windows_api_registration_login_and_logout_end_to_end(
     password = "synthetic-owner-password-1"
     app = create_app(database, dev_api=True)
     with TestClient(app) as client:
-        setup = client.post("/api/v1/owner/setup", json={
-            "display_name": "Synthetic Owner", "password": password,
-        }).json()
+        setup_response = client.post(
+            "/api/v1/owner/setup/windows" if windows_first else "/api/v1/owner/setup",
+            json={"display_name": "Synthetic Owner"} if windows_first else {
+                "display_name": "Synthetic Owner", "password": password,
+            },
+        )
+        assert setup_response.status_code == 201
+        setup = setup_response.json()
+        if windows_first:
+            password = setup["recovery_secret"]
         secret = setup["totp_secret"]
         session = client.post("/api/v1/owner/setup/confirm", json={
             "password": password,
@@ -282,6 +290,7 @@ def test_windows_api_registration_login_and_logout_end_to_end(
         assert registered.json()["security_warning"] is None
         assert client.get("/api/v1/owner/status").json()["windows_registered"] is True
         assert client.post("/api/v1/owner/lock", headers=headers).status_code == 204
+        assert client.get("/api/v1/owner/status").json()["windows_registered"] is True
 
         replayed_password_login = client.post("/api/v1/owner/unlock", json={
             "password": password,
