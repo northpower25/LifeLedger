@@ -108,7 +108,12 @@ its rollback or restoration may silently re-enable a consumed TOTP code.
 The LifeLedger password must contain at least 14 Unicode code points after
 Unicode NFC normalization. Do not trim it. Client and API must apply the same
 normalization and length semantics. This does not change backup passphrase
-rules. Sprint 03 does not develop compatibility or migration for synthetic
+rules. Beim Neuanlegen (Owner-Setup, Backup-Erstellung) gilt zusätzlich eine
+Komplexitätsregel für Passwort und Backup-Passphrase: mindestens drei von vier
+Zeichenklassen (Klein-, Großbuchstaben, Ziffern, Sonderzeichen), mindestens
+sechs verschiedene Zeichen, keine Folgen von sechs aufeinanderfolgenden Ziffern/Buchstaben
+(z. B. `123456`, `abcdef`). Anmeldung und Restore prüfen nur die Länge, damit
+bestehende Geheimnisse nutzbar bleiben. Sprint 03 does not develop compatibility or migration for synthetic
 accounts with shorter passwords: existing synthetic installations may be
 discarded and initialized again when an incompatible change requires it.
 Never silently delete data or represent that reset as a production migration.

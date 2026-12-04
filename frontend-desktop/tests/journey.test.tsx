@@ -33,18 +33,18 @@ test("desktop creates a file backup and validates the selected file", async () =
   fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
   fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
   const create = (await screen.findByRole("button", { name: "Verschlüsseltes Backup erstellen" })).closest("form")!;
-  fireEvent.change(within(create).getByLabelText("Backup-Passphrase"), { target: { value: "synthetic-backup-passphrase" } });
+  fireEvent.change(within(create).getByLabelText("Backup-Passphrase"), { target: { value: "Synthetic-backup-passphrase1" } });
   fireEvent.submit(create);
   await waitFor(() => expect(mocks.api).toHaveBeenCalledWith(
-    "/backup/file", expect.objectContaining({ method: "POST", body: JSON.stringify({ passphrase: "synthetic-backup-passphrase", path: "C:\\synthetic.llbackup" }) }), "synthetic-token",
+    "/backup/file", expect.objectContaining({ method: "POST", body: JSON.stringify({ passphrase: "Synthetic-backup-passphrase1", path: "C:\\synthetic.llbackup" }) }), "synthetic-token",
   ));
   fireEvent.click(screen.getByRole("button", { name: "Backup-Datei auswählen" }));
   await screen.findByText("C:\\synthetic.llbackup");
   const restore = screen.getByRole("button", { name: "Backup-Datei wiederherstellen" }).closest("form")!;
-  fireEvent.change(within(restore).getByLabelText("Backup-Passphrase"), { target: { value: "synthetic-backup-passphrase" } });
+  fireEvent.change(within(restore).getByLabelText("Backup-Passphrase"), { target: { value: "Synthetic-backup-passphrase1" } });
   fireEvent.submit(restore);
   await waitFor(() => expect(mocks.api).toHaveBeenCalledWith(
-    "/backup/file/validate", expect.objectContaining({ method: "POST", body: JSON.stringify({ passphrase: "synthetic-backup-passphrase", path: "C:\\synthetic.llbackup" }) }), "synthetic-token",
+    "/backup/file/validate", expect.objectContaining({ method: "POST", body: JSON.stringify({ passphrase: "Synthetic-backup-passphrase1", path: "C:\\synthetic.llbackup" }) }), "synthetic-token",
   ));
 });
 
@@ -72,14 +72,16 @@ test("owner password validation counts NFC-normalized codepoints", async () => {
   render(<App />);
   const input = await screen.findByLabelText("Passwort (mindestens 14 Zeichen)") as HTMLInputElement;
 
-  fireEvent.change(input, { target: { value: "a".repeat(12) + "e\u0301" } });
+  fireEvent.change(input, { target: { value: "Ab1!".repeat(3) + "e\u0301" } });
   expect(input.checkValidity()).toBe(false);
-  fireEvent.change(input, { target: { value: "a".repeat(13) + "e\u0301" } });
+  fireEvent.change(input, { target: { value: "Ab1!".repeat(3) + "xe\u0301" } });
   expect(input.checkValidity()).toBe(true);
   fireEvent.change(input, { target: { value: "😀".repeat(7) } });
   expect(input.checkValidity()).toBe(false);
-  fireEvent.change(input, { target: { value: " " + "😀".repeat(13) } });
+  fireEvent.change(input, { target: { value: " Ab1!".repeat(3) + "😀😀" } });
   expect(input.checkValidity()).toBe(true);
+  fireEvent.change(input, { target: { value: "12345678901112" } });
+  expect(input.checkValidity()).toBe(false);
 });
 
 test("backup passphrase validation enforces the fourteen-character boundary", async () => {
@@ -159,7 +161,7 @@ test("backup creation rejects thirteen supplementary Unicode codepoints", async 
   expect(screen.getByText(/Wer das Backup und seine Passphrase besitzt/)).toBeTruthy();
   fireEvent.change(input, { target: { value: "😀".repeat(13) } });
   fireEvent.submit(form);
-  expect(screen.getByText("Bitte eine Backup-Passphrase mit 14 bis 256 Zeichen eingeben.")).toBeTruthy();
+  expect(screen.getByText("Bitte eine Backup-Passphrase mit 14–256 Zeichen und mindestens drei Zeichenklassen (keine einfachen Folgen) eingeben.")).toBeTruthy();
   expect(mocks.api.mock.calls.some(([path]) => path === "/backup")).toBe(false);
 });
 

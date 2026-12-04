@@ -102,21 +102,43 @@ function base64(bytes: Uint8Array): string {
   return result.join("");
 }
 
+function errorCode(error: unknown): string {
+  const raw = typeof error === "string" ? error : error instanceof Error ? error.message : "";
+  return /^[a-z0-9_]{3,80}$/.test(raw) ? raw : "unknown";
+}
+
 function validPasswordLength(value: string, normalize = false): boolean {
   const length = Array.from(normalize ? value.normalize("NFC") : value).length;
   return length >= 14 && length <= 256;
 }
 
-function PasswordInput({ value, onChange, errorMessage, normalize = false }: {
+// Spiegelt backend `_require_complexity`: drei von vier Zeichenklassen, keine Wiederholungen/Folgen.
+function strongPassword(value: string, normalize = false): boolean {
+  if (!validPasswordLength(value, normalize)) return false;
+  const text = normalize ? value.normalize("NFC") : value;
+  const classes = [/\p{Ll}/u, /\p{Lu}/u, /\p{Nd}/u, /[^\p{L}\p{N}]/u].filter((rule) => rule.test(text)).length;
+  const folded = text.toLowerCase();
+  const sequence = "01234567890123456789abcdefghijklmnopqrstuvwxyz";
+  const chars = Array.from(folded);
+  if (classes < 3 || new Set(chars).size < 6) return false;
+  for (let index = 0; index + 6 <= chars.length; index += 1) {
+    if (sequence.includes(chars.slice(index, index + 6).join(""))) return false;
+  }
+  return true;
+}
+
+function PasswordInput({ value, onChange, errorMessage, normalize = false, strong = false }: {
   value: string;
   onChange: (value: string) => void;
   errorMessage: string;
   normalize?: boolean;
+  strong?: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  const valid = (candidate: string) => (strong ? strongPassword(candidate, normalize) : validPasswordLength(candidate, normalize));
   useEffect(() => {
-    input.current?.setCustomValidity(value && !validPasswordLength(value, normalize) ? errorMessage : "");
-  }, [value, errorMessage, normalize]);
+    input.current?.setCustomValidity(value && !valid(value) ? errorMessage : "");
+  }, [value, errorMessage, normalize, strong]);
 
   return <input
     ref={input}
@@ -125,7 +147,7 @@ function PasswordInput({ value, onChange, errorMessage, normalize = false }: {
     value={value}
     onChange={(event) => {
       const next = event.target.value;
-      event.target.setCustomValidity(next && !validPasswordLength(next, normalize) ? errorMessage : "");
+      event.target.setCustomValidity(next && !valid(next) ? errorMessage : "");
       onChange(next);
     }}
   />;
@@ -457,8 +479,8 @@ export default function App() {
       setAuthenticationAuditWarning(session.security_warning === "authentication_audit_unavailable");
       setTotp("");
       await refreshPatients(session.access_token);
-    } catch {
-      setError(text("windowsLoginFailed"));
+    } catch (cause) {
+      setError(`${text("windowsLoginFailed")} (${errorCode(cause)})`);
     } finally {
       setWindowsBusy(false);
     }
@@ -502,8 +524,8 @@ export default function App() {
       );
       setOwnerStatus(await api<OwnerStatus>("/owner/status"));
       setTotp("");
-    } catch {
-      setError(text("windowsRegistrationFailed"));
+    } catch (cause) {
+      setError(`${text("windowsRegistrationFailed")} (${errorCode(cause)})`);
     } finally {
       setWindowsBusy(false);
     }
@@ -791,7 +813,7 @@ export default function App() {
     setError("");
     setBackupError("");
     setBackupStatus("");
-    if (!validPasswordLength(backupPassword)) {
+    if (!strongPassword(backupPassword)) {
       setBackupError(text("backupPasswordInvalid"));
       return;
     }
@@ -1099,7 +1121,7 @@ export default function App() {
           <form className="card narrow" onSubmit={setup}>
             <h2>{text("setup")}</h2>
             <label>{text("displayName")}<input required value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></label>
-            <label>{text("password")}<PasswordInput normalize value={password} onChange={setPassword} errorMessage={text("passwordLengthError")} /></label>
+            <label>{text("password")}<PasswordInput normalize strong value={password} onChange={setPassword} errorMessage={text("passwordStrengthError")} /></label>
             <button disabled={recovering}>{text("setup")}</button>
           </form>
           <form className="card narrow" onSubmit={recoverBackup}>
@@ -1499,7 +1521,7 @@ export default function App() {
             )}
             <div className="actions">
               <form onSubmit={createBackup}>
-                <label>{text("backupPassword")}<PasswordInput value={backupPassword} onChange={setBackupPassword} errorMessage={text("passwordLengthError")} /></label>
+                <label>{text("backupPassword")}<PasswordInput strong value={backupPassword} onChange={setBackupPassword} errorMessage={text("passwordStrengthError")} /></label>
                 <button disabled={savingBackup || replacementBusy}>{text("backup")}</button>
               </form>
               {!replacementBackup && <form onSubmit={(event) => restoreBackup(event, (event.currentTarget.elements.namedItem("backup") as HTMLInputElement | null)?.files?.[0])}>

@@ -29,7 +29,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints
 from starlette.concurrency import run_in_threadpool
 
 from .crypto import (
@@ -269,10 +269,32 @@ def _normalize_password(value: Any) -> Any:
     return unicodedata.normalize("NFC", value) if isinstance(value, str) else value
 
 
+def _require_complexity(value: str) -> str:
+    """Reject trivial secrets: need three of four character classes, no runs or sequences."""
+    classes = (
+        any(ch.islower() for ch in value),
+        any(ch.isupper() for ch in value),
+        any(ch.isdigit() for ch in value),
+        any(not ch.isalnum() for ch in value),
+    )
+    folded = value.casefold()
+    if sum(classes) < 3 or len(set(folded)) < 6:
+        raise ValueError("password_too_weak")
+    if any(
+        folded[index:index + 6] in ("0123456789" * 2 + "abcdefghijklmnopqrstuvwxyz")
+        for index in range(len(folded) - 5)
+    ):
+        raise ValueError("password_too_weak")
+    return value
+
+
 PASSWORD = Annotated[
     str, StringConstraints(min_length=14, max_length=256), BeforeValidator(_normalize_password)
 ]
 BACKUP_PASSPHRASE = Annotated[str, StringConstraints(min_length=14, max_length=256)]
+# Komplexität gilt nur beim Neuanlegen; Anmeldung/Restore akzeptieren weiterhin bestehende Geheimnisse.
+NEW_PASSWORD = Annotated[PASSWORD, AfterValidator(_require_complexity)]
+NEW_BACKUP_PASSPHRASE = Annotated[BACKUP_PASSPHRASE, AfterValidator(_require_complexity)]
 NAME = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 BACKUP_AAD = b"LifeLedger backup envelope v2"
 LOGGER = logging.getLogger(__name__)
@@ -368,7 +390,7 @@ def _open_resource(
 class OwnerSetup(BaseModel):
     model_config = ConfigDict(extra="forbid")
     display_name: NAME
-    password: PASSWORD
+    password: NEW_PASSWORD
 
 
 class TotpConfirmation(BaseModel):
@@ -604,7 +626,7 @@ class MedicationCreate(BaseModel):
 
 class BackupCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    passphrase: BACKUP_PASSPHRASE
+    passphrase: NEW_BACKUP_PASSPHRASE
 
 
 class BackupSaved(BaseModel):
@@ -627,6 +649,10 @@ class BackupFileRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     passphrase: BACKUP_PASSPHRASE
     path: Annotated[str, StringConstraints(min_length=1, max_length=4096)]
+
+
+class BackupFileCreate(BackupFileRequest):
+    passphrase: NEW_BACKUP_PASSPHRASE
 
 
 class BackupFileReplace(BackupFileRequest):
@@ -3569,7 +3595,7 @@ def create_app(
 
     @app.post("/api/v1/backup/file", status_code=204, tags=["Backup"])
     @serialized_database_state
-    def create_file_backup(request: BackupFileRequest, session: SessionDependency) -> Response:
+    def create_file_backup(request: BackupFileCreate, session: SessionDependency) -> Response:
         destination = Path(request.path)
         try:
             with transaction(db_path, session.key) as db:

@@ -1537,7 +1537,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/BackupFileRequest"
+                "$ref": "#/components/schemas/BackupFileCreate"
               }
             }
           },
@@ -1962,6 +1962,29 @@
           "passphrase"
         ],
         "title": "BackupCreate"
+      },
+      "BackupFileCreate": {
+        "properties": {
+          "passphrase": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 14,
+            "title": "Passphrase"
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "passphrase",
+          "path"
+        ],
+        "title": "BackupFileCreate"
       },
       "BackupFileReplace": {
         "properties": {

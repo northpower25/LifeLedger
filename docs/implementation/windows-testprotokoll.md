@@ -226,3 +226,16 @@ Die frühere Port-Race-Schwachstelle wurde durch zertifikat-gepinntes TLS
 adressiert; W12 ist in der Windows-Laufzeit noch nicht nachgewiesen. Die
 [Implementierungsgrenzen](../review/offene-informationen-erste-testversion.md)
 beschreiben den verbleibenden Same-User-Vorbehalt.
+
+## Diagnose Windows Hello (Testbuild 2)
+
+- Hello nutzt jetzt die WinRT-API `KeyCredentialManager` (statt direktem
+  NCrypt-Zugriff auf den Passport-KSP). Öffentlicher Schlüssel: X.509-SPKI-DER,
+  Signatur: RSASSA-PKCS1-v1_5/SHA-256.
+- Fehler zeigt die Oberfläche mit technischem Code an, z. B.
+  `Windows Hello konnte nicht registriert werden. (windows_hello_create_user_canceled_1)`.
+- Der native Host schreibt Schritt und Fehlercode (nie Schlüssel, Challenge,
+  TOTP oder Passwörter) nach `%LOCALAPPDATA%\LifeLedger\client.log`.
+- Hardware-Ergebnis für W19–W21 mit Build 26300 steht noch aus.
+- Neu anlegen von Passwort/Backup-Passphrase erzwingt Komplexität (siehe
+  Spezifikation); `12345678901112` wird abgelehnt.
