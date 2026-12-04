@@ -3,14 +3,15 @@ import { act, fireEvent, render, screen, waitFor, within, cleanup } from "@testi
 import { afterEach, expect, test, vi } from "vitest";
 import App from "../src/App";
 
-const mocks = vi.hoisted(() => ({ api: vi.fn(), open: vi.fn(), save: vi.fn(), tauri: false }));
+const mocks = vi.hoisted(() => ({ api: vi.fn(), invoke: vi.fn(), open: vi.fn(), save: vi.fn(), tauri: false }));
 vi.mock("../src/api", () => ({ api: mocks.api }));
-vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => mocks.tauri }));
+vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => mocks.tauri, invoke: mocks.invoke }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: mocks.open, save: mocks.save }));
 
 afterEach(() => {
   cleanup();
   mocks.api.mockReset();
+  mocks.invoke.mockReset();
   mocks.open.mockReset();
   mocks.save.mockReset();
   mocks.tauri = false;
@@ -65,6 +66,75 @@ test("an audit failure during login is visible in both languages", async () => {
   expect((await screen.findByRole("alert")).textContent).toContain("Anmeldung konnte nicht im Audit-Protokoll gespeichert werden");
   fireEvent.change(screen.getByLabelText("Language"), { target: { value: "en" } });
   expect(screen.getByRole("alert").textContent).toContain("login could not be recorded in the audit log");
+});
+
+test("locking refreshes Windows login availability from the identity store", async () => {
+  mocks.tauri = true;
+  let statusRequests = 0;
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") {
+      statusRequests += 1;
+      return { owner_exists: true, owner_confirmed: true, windows_registered: statusRequests > 1 };
+    }
+    if (path === "/owner/unlock") return { access_token: "synthetic-token" };
+    if (path === "/owner/lock") return undefined;
+    if (path === "/backup/history" || path === "/patients") return [];
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), { target: { value: "synthetic-password" } });
+  fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Sperren" }));
+  const choice = await screen.findByRole("radio", { name: "Windows Hello" });
+  fireEvent.click(choice);
+  expect(screen.getByRole("button", { name: "Windows Hello" })).toBeTruthy();
+  expect(screen.queryByLabelText("Passwort (mindestens 14 Zeichen)")).toBeNull();
+});
+
+test("Windows-first setup offers Windows Hello after registration and logout", async () => {
+  mocks.tauri = true;
+  let created = false;
+  let confirmed = false;
+  let registered = false;
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === "windows_hello_register") return { credential_id: "id", public_key: "key" };
+    if (command === "windows_hello_sign") return { signature: "signature" };
+    throw new Error(`Unexpected command: ${command}`);
+  });
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") return { owner_exists: created, owner_confirmed: confirmed, windows_registered: registered };
+    if (path === "/owner/setup/windows") {
+      created = true;
+      return { totp_secret: "TESTSECRET", totp_uri: "otpauth://totp/test?secret=TESTSECRET", recovery_secret: "TEST-RECOVERY-SECRET" };
+    }
+    if (path === "/owner/setup/confirm") {
+      confirmed = true;
+      return { access_token: "synthetic-token" };
+    }
+    if (path === "/owner/windows/register/challenge") return { challenge: "challenge" };
+    if (path === "/owner/windows/register") {
+      registered = true;
+      return {};
+    }
+    if (path === "/owner/lock") return undefined;
+    if (path === "/backup/history" || path === "/patients") return [];
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("radio", { name: /Windows-Benutzer/ }));
+  fireEvent.change(screen.getByLabelText("Anzeigename"), { target: { value: "Test" } });
+  fireEvent.click(screen.getByRole("button", { name: "Lokalen Owner anlegen" }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: /Recovery-Secret sicher gespeichert/ }));
+  fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Bestätigen" }));
+  const register = await screen.findByRole("button", { name: "Windows Hello registrieren" });
+  fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "234567" } });
+  fireEvent.click(register);
+  await waitFor(() => expect(mocks.api).toHaveBeenCalledWith("/owner/status"));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Windows Hello registrieren" })).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Sperren" }));
+  expect(await screen.findByRole("radio", { name: "Windows Hello" })).toBeTruthy();
 });
 
 test("owner password validation counts NFC-normalized codepoints", async () => {

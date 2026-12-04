@@ -246,3 +246,8 @@ beschreiben den verbleibenden Same-User-Vorbehalt.
   „LifeLedger-Passwort“-Formular mit Recovery-Secret + TOTP). Windows Hello wird
   nach der TOTP-Bestätigung über die bekannte Registrierungskarte hinzugefügt
   (dafür ist wegen des Replay-Schutzes der nächste TOTP-Code abzuwarten).
+- Nach dem Sperren liest der Client den Anmeldestatus erneut vom Identity Store.
+  Beim Windows-Erstsetup W20 nach Registrierung und Sperren erneut testen; ob
+  das den auf realer Hardware gemeldeten Fehler behebt, ist noch nicht bestätigt.
+- Eine nachträgliche LifeLedger-Passwortanmeldung für einen Windows-Erstsetup-
+  Owner ist noch nicht implementiert. Das Recovery-Secret bleibt unverändert.

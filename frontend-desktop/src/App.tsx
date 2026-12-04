@@ -1059,6 +1059,9 @@ export default function App() {
       await api("/owner/lock", { method: "POST" }, token);
     } finally {
       setToken("");
+      setOwnerStatus(undefined);
+      setPassword("");
+      setTotp("");
       ++patientVersion.current;
       ++timelineVersion.current;
       ++coverageVersion.current;
@@ -1077,6 +1080,11 @@ export default function App() {
       setReplacementBackup("");
       setReplacementPassword("");
       setReplacementCode("");
+      try {
+        setOwnerStatus(await api<OwnerStatus>("/owner/status"));
+      } catch {
+        setError(text("error"));
+      }
     }
   }
 
@@ -1136,7 +1144,7 @@ export default function App() {
             <h2>{text("setup")}</h2>
             <label>{text("displayName")}<input required value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></label>
             {isTauri() && (
-              <fieldset>
+              <fieldset className="authentication-options">
                 <legend>{text("setupMethod")}</legend>
                 <label>
                   <input type="radio" name="setup-method" checked={setupMethod === "password"}
@@ -1186,7 +1194,7 @@ export default function App() {
               <h3>{text("recoverySecretTitle")}</h3>
               <code className="secret">{recoverySecret}</code>
               <p className="warning" role="note">{text("recoverySecretWarning")}</p>
-              <label><input type="checkbox" checked={recoverySaved} onChange={(event) => setRecoverySaved(event.target.checked)} />{text("recoverySecretSaved")}</label>
+              <label className="authentication-choice"><input type="checkbox" checked={recoverySaved} onChange={(event) => setRecoverySaved(event.target.checked)} />{text("recoverySecretSaved")}</label>
             </>
           )}
           <label>{text("totp")}<input required inputMode="numeric" pattern="[0-9]{6}" value={totp} onChange={(event) => setTotp(event.target.value)} /></label>
@@ -1198,7 +1206,7 @@ export default function App() {
         <section className="card narrow">
           <h2>{text("unlock")}</h2>
           {isTauri() && ownerStatus.windows_registered && (
-            <fieldset>
+            <fieldset className="authentication-options">
               <legend>{text("loginMethod")}</legend>
               <label>
                 <input type="radio" name="login-method" checked={loginMethod === "password"}
@@ -1212,7 +1220,7 @@ export default function App() {
               </label>
             </fieldset>
           )}
-          {loginMethod === "windows" && isTauri() ? (
+          {loginMethod === "windows" && isTauri() && ownerStatus.windows_registered ? (
             <form onSubmit={(event) => { event.preventDefault(); void unlockWithWindows(); }}>
               <label>{text("totp")}<input required inputMode="numeric" pattern="[0-9]{6}" value={totp} onChange={(event) => setTotp(event.target.value)} /></label>
               <button disabled={windowsBusy}>{windowsBusy ? text("windowsWorking") : text("windowsHelloLogin")}</button>

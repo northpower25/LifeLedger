@@ -23,6 +23,8 @@ label { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; font-we
 input, select, textarea { width: 100%; min-height: 40px; padding: 8px 10px; border: 1px solid #aeb7c2; border-radius: 5px; background: #fff; color: inherit; font: inherit; }
 input[type="file"] { min-height: auto; }
 input[type="checkbox"] { width: auto; min-height: auto; }
+.authentication-options label, .authentication-choice { flex-direction: row; align-items: center; gap: 8px; }
+.authentication-options input[type="radio"], .authentication-choice input[type="checkbox"] { width: auto; min-height: auto; padding: 0; margin: 0; }
 button { min-height: 40px; padding: 8px 14px; border: 0; border-radius: 5px; background: #175cd3; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
 button:hover { background: #1247a8; }
 button.secondary { background: #e7ebf0; color: #17202a; }
