@@ -1,5 +1,6 @@
 import os
 import uuid
+import base64
 
 import pyotp
 import pytest
@@ -8,7 +9,9 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi.testclient import TestClient
 
+import lifeledger.app as app_module
 import lifeledger.identity_store as identity_module
+import lifeledger.totp as totp_module
 import lifeledger.windows_key_wrapper as wrapper_module
 from lifeledger.app import create_app
 from lifeledger.database import connect, unlock_database_key, verify_integrity
@@ -208,3 +211,111 @@ def test_internal_windows_login_can_access_same_owner_data_and_logout(
         assert patients.json()[0]["id"] == patient.json()["id"]
         assert client.post("/api/v1/owner/lock", headers=headers).status_code == 204
         assert client.get("/api/v1/patients", headers=headers).status_code == 401
+
+
+def test_windows_api_registration_login_and_logout_end_to_end(
+    tmp_path, monkeypatch
+):
+    protection_key = AESGCM.generate_key(bit_length=256)
+
+    def transform(value, entropy, *, protect):
+        if protect:
+            nonce = os.urandom(12)
+            return nonce + AESGCM(protection_key).encrypt(nonce, value, entropy)
+        return AESGCM(protection_key).decrypt(value[:12], value[12:], entropy)
+
+    monkeypatch.setattr(identity_module, "_transform", transform)
+    monkeypatch.setattr(wrapper_module, "_transform", transform)
+    fixed_now = 1_800_000_000
+    verify_totp = lambda secret, code, last_step, *, now=None: totp_module.totp_step(
+        secret, code, last_step, now=fixed_now
+    )
+    monkeypatch.setattr(app_module, "_totp_step", verify_totp)
+    monkeypatch.setattr(identity_module, "totp_step", verify_totp)
+
+    database = tmp_path / "lifeledger.sqlite3"
+    password = "synthetic-owner-password-1"
+    app = create_app(database, dev_api=True)
+    with TestClient(app) as client:
+        setup = client.post("/api/v1/owner/setup", json={
+            "display_name": "Synthetic Owner", "password": password,
+        }).json()
+        secret = setup["totp_secret"]
+        session = client.post("/api/v1/owner/setup/confirm", json={
+            "password": password,
+            "code": pyotp.TOTP(secret).at(fixed_now - 30),
+        })
+        assert session.status_code == 200
+        token = session.json()["access_token"]
+        headers = {"Authorization": f"Bearer {token}"}
+        patient = client.post("/api/v1/patients", headers=headers, json={
+            "current_name": "Synthetic patient", "previous_names": [],
+            "birth_date": "1985-03-10", "gender": "unknown", "telecom": [],
+            "addresses": [], "synthetic": True,
+        })
+        assert patient.status_code == 201
+
+        credential_id = str(uuid.uuid4())
+        private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        public = private.public_key().public_bytes(
+            serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+        encode = lambda value: base64.b64encode(value).decode("ascii")
+        registration_challenge = client.post(
+            "/api/v1/owner/windows/register/challenge",
+            headers=headers,
+            json={
+                "credential_id": credential_id,
+                "public_key": encode(public),
+            },
+        )
+        assert registration_challenge.status_code == 200
+        challenge = base64.b64decode(registration_challenge.json()["challenge"])
+        registered = client.post("/api/v1/owner/windows/register", headers=headers, json={
+            "credential_id": credential_id,
+            "public_key": encode(public),
+            "challenge": encode(challenge),
+            "signature": encode(_sign(private, challenge)),
+            "code": pyotp.TOTP(secret).at(fixed_now),
+        })
+        assert registered.status_code == 200
+        assert registered.json()["security_warning"] is None
+        assert client.get("/api/v1/owner/status").json()["windows_registered"] is True
+        assert client.post("/api/v1/owner/lock", headers=headers).status_code == 204
+
+        replayed_password_login = client.post("/api/v1/owner/unlock", json={
+            "password": password,
+            "code": pyotp.TOTP(secret).at(fixed_now),
+        })
+        assert replayed_password_login.status_code == 401
+
+        def reject_health_store_access(*_args, **_kwargs):
+            raise AssertionError("health database opened before TOTP verification")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                app_module, "encrypted_transaction", reject_health_store_access
+            )
+            invalid_totp_login = client.post("/api/v1/owner/unlock", json={
+                "password": password,
+                "code": "000000",
+            })
+        assert invalid_totp_login.status_code == 401
+
+        login_challenge = client.post("/api/v1/owner/windows/login/challenge")
+        assert login_challenge.status_code == 200
+        challenge = base64.b64decode(login_challenge.json()["challenge"])
+        windows_session = client.post("/api/v1/owner/windows/login", json={
+            "challenge": encode(challenge),
+            "signature": encode(_sign(private, challenge)),
+            "code": pyotp.TOTP(secret).at(fixed_now + 30),
+        })
+        assert windows_session.status_code == 200
+        windows_headers = {
+            "Authorization": f"Bearer {windows_session.json()['access_token']}",
+        }
+        protected_data = client.get("/api/v1/patients", headers=windows_headers)
+        assert protected_data.status_code == 200
+        assert protected_data.json()[0]["id"] == patient.json()["id"]
+        assert client.post("/api/v1/owner/lock", headers=windows_headers).status_code == 204
+        assert client.get("/api/v1/patients", headers=windows_headers).status_code == 401

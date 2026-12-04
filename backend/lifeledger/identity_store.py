@@ -197,3 +197,11 @@ class IdentityStore:
                 "protected_key": b64decode(windows["protected_key"]),
                 "wrapped_dek": b64decode(windows["wrapped_dek"]),
             }
+
+    def has_windows_binding(self) -> bool:
+        with self._lock:
+            return "windows" in self._read()
+
+    def totp_seed(self) -> str:
+        with self._lock:
+            return self._read()["totp_secret"]

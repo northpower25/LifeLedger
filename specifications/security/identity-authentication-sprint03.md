@@ -3,7 +3,11 @@
 Version: 0.7
 
 Status: Product and architecture decisions consolidated; implementation
-designs, contract updates, and verification remain as engineering work.
+and verification remain as engineering work. The bounded Windows test-client
+flow is now integrated in API, desktop UI, and the native Windows host. A
+Windows installer build and interactive Hello/TOTP hardware run are still
+required before that test-client milestone is accepted; the remaining recovery
+and multi-device scope is not a gate for the bounded client.
 
 The latest owner clarification supersedes earlier conflicting decisions.
 
@@ -74,8 +78,13 @@ Core authentication must work offline.
 The Identity Service stores TOTP seeds, recovery-code verifiers and
 authenticator metadata separately from VitaFabric health data, protected by
 DPAPI, TPM or an equivalent local mechanism. TOTP verification and its replay
-state must be available without opening the health-data store. The existing
-implementation has not yet been migrated to this model.
+state must be available without opening the health-data store. The test-client
+implementation stores the TOTP seed and shared replay state in a separate
+DPAPI-protected Identity Store. Owner confirmation initializes it, and both
+password and Windows login verify and consume codes through it. Legacy
+synthetic accounts without the store retain a password-login fallback to the
+database replay state; recovery and replacement synchronization remain outside
+the test-client milestone.
 
 The target sequence is:
 
@@ -289,14 +298,16 @@ The technical design must specify event delivery, persistence and visibility,
 including what happens when the fallback also fails; a failed event sink must
 never be reported as a successfully recorded security event.
 
-The current password/TOTP login and setup-confirmation paths isolate the audit
-insert with a savepoint. If that insert fails but replay-state commit succeeds,
-the session response includes `security_warning` and the desktop displays a
+The password/TOTP setup-confirmation and login paths isolate the audit insert
+with a savepoint. If that insert fails but replay-state commit succeeds, the
+session response includes `security_warning` and the desktop displays a
 warning. A secret-free security event is attempted through the application
 logger; it is not guaranteed to be durably stored, including when that sink
-also fails. If replay-state persistence or the enclosing transaction fails,
-no session is issued. This does not yet implement or cover Windows Hello,
-authentication recovery, or authentication-method changes.
+also fails. The Windows test-client route uses the same audit reporting after
+the Hello proof, TOTP replay check, wrapper opening, and database integrity
+check. If a required replay-state write or enclosing transaction fails, no
+session is issued. Recovery and complete credential migration remain
+unimplemented.
 
 ## 7. Acceptance scenarios
 
@@ -356,22 +367,24 @@ encryption to meet them.
 ## 8. Remaining technical design and evidence
 
 Sprint 02.5 was conditionally closed; its outstanding engineering and
-security gates still apply. The latest owner decision requires Windows TOTP
-and allows non-PRF local wrappers. Technical designs,
-implementation and evidence remain outstanding; a conflict with the
-requirements must be escalated rather than silently decided.
+security gates still apply. The owner decision requires Windows TOTP and
+allows non-PRF local wrappers. The bounded client path is implemented as
+described below; full-sprint evidence and Windows hardware verification remain
+outstanding. A conflict with requirements must be escalated rather than
+silently decided.
 
-1. **Identity/API design:** Bind the existing single Owner to the stable
-   internal ID and define the username field, uniqueness/normalization, API
-   schemas, credential records, and audit/session behavior. Do not conflate
-   display name, username, and internal identity. Integrate the separately
-   protected Identity Store into setup, both login methods, backup, recovery,
-   reset and interrupted-transaction handling. The current backend still stores
-   TOTP in the health database.
-2. **Windows factor proof:** Select and verify native APIs/providers that
-   support local accounts, the listed Hello methods, passkeys, offline use,
-   and Windows 10 22H2+/11. Bind the proof to the LifeLedger user and establish
-   that the unlocked OS session alone has no LifeLedger authority.
+1. **Identity/API design:** The current client binds the single Owner ID to
+   the DPAPI-protected Identity Store and exposes Windows enrollment/login
+   challenges. Username support, recovery, backup/reset synchronization, and
+   complete interrupted-transaction handling remain open. Do not conflate
+   display name, username, and internal identity.
+2. **Windows factor proof:** The test client uses the Microsoft Passport Key
+   Storage Provider with a 2048-bit RSA challenge signature and high-
+   protection UI policy. Verify on supported local Windows 10 22H2+/11
+   devices that actual PIN/biometric confirmation is required and offline
+   operation succeeds. Passkeys, availability across Hello methods, and
+   broader provider compatibility remain open. This does not claim
+   protection from a compromised process running as the same Windows user.
 3. **DEK wrapping:** Specify the concrete key hierarchy and wrappers for
    password, Backup Recovery Secret, Backup Passphrase, and TPM/Hello,
    including entropy/KDF parameters, key rotation, revocation, zeroization,
@@ -386,10 +399,12 @@ requirements must be escalated rather than silently decided.
    audit. Specify Backup Recovery Secret entropy, generation, offline
    presentation, rotation/revocation and backup envelope support. Enforce the
    recovery sequence without creating a session during DEK unwrap.
-6. **Method registration transaction:** Implement re-authentication,
-   registration and test, atomic activation without revoking previously
-   active methods, session handling, crash-safe rollback, native-registration
-   cleanup, wrapper updates, and behavior when a method becomes unavailable.
+6. **Method registration transaction:** The test client requires an existing
+   session and a TOTP confirmation, verifies a native Hello signature before
+   atomically storing the binding, and keeps password login active. Full
+   re-authentication policy, crash-safe rollback across native key creation,
+   native-registration cleanup, method revocation, and unavailable-device
+   recovery remain open.
 7. **Version markers and reset:** Add `schema_version`, `identity_version`,
    `crypto_version`, and `backup_format_version`; do not implement
    production-data migrations. Incompatible synthetic installations may be

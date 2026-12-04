@@ -147,6 +147,9 @@ def create_client(tmp_path):
         json={"password": PASSWORD, "code": confirmation_code},
     )
     assert confirmation.status_code == 200
+    identity_path = Path(f"{database}.identity")
+    identity_path.unlink(missing_ok=True)
+    Path(f"{identity_path}.lock").unlink(missing_ok=True)
     client.headers["Authorization"] = (
         f"Bearer {confirmation.json()['access_token']}"
     )
@@ -985,6 +988,7 @@ def test_legacy_database_requires_explicit_reset_before_setup_or_recovery(tmp_pa
         "owner_exists": False,
         "owner_confirmed": False,
         "reset_required": True,
+        "windows_registered": False,
     }
     assert client.post("/api/v1/owner/setup", json={
         "display_name": "Synthetic Owner",
@@ -1426,6 +1430,7 @@ def test_recover_backup_into_empty_database_without_owner(tmp_path):
     assert success.status_code == 204
     assert recovered.get("/api/v1/owner/status").json() == {
         "owner_exists": True, "owner_confirmed": True, "reset_required": False,
+        "windows_registered": False,
     }
     assert recovered.get("/api/v1/patients").status_code == 401
     unlock = recovered.post("/api/v1/owner/unlock", json={
@@ -1761,6 +1766,7 @@ def test_packaged_api_requires_the_private_host_channel(tmp_path):
 
 
 @pytest.mark.parametrize("packaged", [False, True], ids=["python", "packaged"])
+@pytest.mark.skipif(os.name != "nt", reason="The protected Identity Store requires Windows DPAPI")
 def test_sidecar_uses_pinned_tls_before_accepting_http(tmp_path, packaged):
     executable = os.environ.get("LIFELEDGER_TEST_SIDECAR")
     if packaged and not executable:

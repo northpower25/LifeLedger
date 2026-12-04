@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+import struct
 import threading
 import time
 import uuid
@@ -41,7 +42,23 @@ def _public_key(value: bytes) -> tuple[rsa.RSAPublicKey, bytes]:
     if not isinstance(value, bytes) or len(value) > 1024:
         raise ValueError("Invalid Windows Hello public key.")
     try:
-        key = serialization.load_der_public_key(value)
+        if value.startswith(b"RSA1"):
+            if len(value) < 24:
+                raise ValueError("Invalid CNG RSA public key.")
+            magic, bits, exponent_size, modulus_size, prime1, prime2 = struct.unpack(
+                "<IIIIII", value[:24]
+            )
+            if (
+                magic != 0x31415352 or bits != 2048 or exponent_size not in (3, 4)
+                or modulus_size != 256 or prime1 != 0 or prime2 != 0
+                or len(value) != 24 + exponent_size + modulus_size
+            ):
+                raise ValueError("Unsupported CNG RSA public key.")
+            exponent = int.from_bytes(value[24:24 + exponent_size], "big")
+            modulus = int.from_bytes(value[24 + exponent_size:], "big")
+            key = rsa.RSAPublicNumbers(exponent, modulus).public_key()
+        else:
+            key = serialization.load_der_public_key(value)
     except (ValueError, TypeError) as exc:
         raise ValueError("Invalid Windows Hello public key.") from exc
     if not isinstance(key, rsa.RSAPublicKey) or key.key_size != 2048:

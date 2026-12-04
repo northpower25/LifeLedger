@@ -93,19 +93,18 @@ Ergebnis jeweils **bestanden**, **fehlgeschlagen** oder **nicht durchgeführt**
 eintragen. Bei Abweichungen Schritte, Zeitpunkt und bereinigte Fehlermeldung
 festhalten; keine Geheimnisse, Tokens oder personenbezogenen Daten teilen.
 
-Dieses Protokoll dokumentiert den bestehenden First Offline Slice. Die GUI
-weist bei Backup-Erstellung und Wiederherstellung auf die getrennte sichere
+Dieses Protokoll dokumentiert den bestehenden First Offline Slice und ergänzt
+W19-W21 für die begrenzte Sprint-03-Windows-Testclient-Abnahme. Die GUI weist
+bei Backup-Erstellung und Wiederherstellung auf die getrennte sichere
 Offline-Aufbewahrung der Backup-Passphrase hin. Ein entsprechender Hinweis
 für das noch nicht implementierte Backup Recovery Secret ist bei dessen
-Einführung zu ergänzen. Das Protokoll belegt
-keine Sprint-03-Abnahme für Windows Hello/Passkeys, Recovery Codes, Backup
-Recovery Secret, Authentifizierungswechsel, Unicode-Passwortregeln oder
-vollständige DB/WAL/SHM-/Temp-Dateiverschlüsselung. Dafür sind die
-Akzeptanzszenarien der
-[Sprint-03-Identity-Spezifikation](../../specifications/security/identity-authentication-sprint03.md)
-als eigene Tests zu ergänzen; insbesondere darf der bestehende Restore-Test
-mit der alten Owner-Anmeldung nicht als Nachweis des neuen Data-Recovery-
-Flows gelten.
+Einführung zu ergänzen. W19-W21 belegen weder die vollständige Sprint-03-
+Abnahme noch Recovery Codes, Backup Recovery Secret, Mehrgerätefähigkeit,
+vollständige Credential-Migration oder vollständige DB/WAL/SHM-/Temp-
+Dateiverschlüsselung. Dafür gelten die weiteren Akzeptanzszenarien der
+[Sprint-03-Identity-Spezifikation](../../specifications/security/identity-authentication-sprint03.md).
+Ein bestehender Restore-Test mit der alten Owner-Anmeldung ist kein Nachweis
+des neuen Data-Recovery-Flows.
 
 | ID | Durchführung | Erwartetes Ergebnis |
 | --- | --- | --- |
@@ -127,6 +126,9 @@ Flows gelten.
 | W16 Backup-Verlauf | Bei neuem Owner Hinweis auf fehlendes Backup prüfen; Backup speichern, Sperren/Entsperren und App-Neustart durchführen. Ein weiteres Backup innerhalb derselben Minute mit demselben Namen versuchen; danach mit neuem Namen speichern. | Lokaler Name enthält Datum und Uhrzeit. Der Verlauf zeigt erfolgreiche Speicherungen mit Datum und Pfad auch nach Neustart; die vorhandene Datei wird nicht überschrieben und der fehlgeschlagene Versuch nicht erfasst. |
 | W17 Erinnerung und Restore | In isolierter Testumgebung Systemzeit kontrolliert um mehr als 14 Tage vorstellen; TOTP-Uhr beachten. Danach ein älteres Backup wiederherstellen und Verlauf vergleichen. | Nach über 14 Tagen erscheint der Hinweis mit Tageszahl. Nach Restore entspricht der Verlauf dem Snapshot vor dem Speichern der wiederhergestellten Datei; spätere Einträge fehlen. Systemzeit anschließend zurückstellen. |
 | W18 Sofortiger Import und Viewer | Nach Neuanlage eines Patienten ohne Neustart ein mehrseitiges synthetisches PDF und eine UTF-8-Textdatei importieren sowie Medikation erfassen. Beide Dokumente jeweils aus der Timeline öffnen; PDF-Seiten, Zoom und Scrollen prüfen. Optional synthetisches PNG prüfen. Patienten wechseln und zurückwechseln, anschließend PDF erneut öffnen. | Patient ist sofort ausgewählt; Dokumente und Medikation erscheinen ohne Neustart beim richtigen Patienten. Text ist lesbar; PDF ist mehrseitig lesbar, zoombar und scrollbar. Nach Patientenwechsel sind weiterhin nur dessen eigene Einträge sichtbar. |
+| W19 Windows Hello registrieren | In der installierten Desktop-App einen lokalen Owner mit Passwort/TOTP einrichten oder entsperren. Im angemeldeten Zustand im Abschnitt „Windows Hello registrieren“ einen frischen TOTP-Code eingeben und Registrierung starten. Die angezeigte Windows-Hello-Bestätigung mit PIN oder Biometrie abschließen. | Registrierung wird bestätigt und die Anmeldeauswahl bietet anschließend Windows Hello an. Ein ungültiger/abgelaufener TOTP-Code oder abgebrochener Hello-Dialog aktiviert keine Methode. Der bei der Registrierung verbrauchte TOTP-Code wird nicht wiederverwendet. |
+| W20 Windows Hello Login | App sperren und neu starten. „Windows Hello“ auswählen, den Windows-Hello-Dialog bestätigen und einen frischen TOTP-Code eingeben. Den zuvor angelegten synthetischen Patienten lesen, danach abmelden/sperren. | Session wird nur nach gültiger Hello-Signatur und TOTP erstellt; dieselben geschützten Daten sind verfügbar. Nach Logout sind die Daten nicht mehr zugänglich. Fehler bei Hello oder TOTP erstellen keine Session. |
+| W21 LifeLedger Login nach Registrierung | Nach W20 erneut anmelden, diesmal „LifeLedger-Passwort“ auswählen und Passwort sowie einen frischen TOTP-Code verwenden. Prüfen, dass dieselbe Owner-ID und derselbe Patient angezeigt werden. Danach sperren. | Beide Methoden öffnen denselben Owner-Datenbestand; die Registrierung von Windows Hello hat das Passwortverfahren nicht entfernt. TOTP-Codes nicht wiederverwenden. |
 
 Für W12 im separaten PowerShell-Fenster (nicht im Entwicklungsmodus starten;
 `LIFELEDGER_DEV_MODE` darf nicht gesetzt sein):
@@ -197,6 +199,7 @@ W10: bestanden       W11: nicht durchgeführt  W12: nicht durchgeführt
 W13: nicht durchgeführt W14: nicht durchgeführt W15: nicht durchgeführt
 W16: nicht durchgeführt W17: nicht durchgeführt
 W18: bestanden (gemeldet)
+W19: nicht durchgeführt  W20: nicht durchgeführt  W21: nicht durchgeführt
 
 Abweichungen / bereinigte Fehlermeldungen: Keine im Sprint-01-Funktionsumfang.
 Nicht durchgeführte Schritte und Grund: W11–W17 bleiben separate Windows-

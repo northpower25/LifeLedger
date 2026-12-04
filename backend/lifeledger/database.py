@@ -208,6 +208,16 @@ def read_bootstrap_status(path: str | Path) -> tuple[bool, bool]:
     return True, record["owner_confirmed_hint"]
 
 
+def read_bootstrap_owner_id(path: str | Path) -> str:
+    record_path = bootstrap_path(path)
+    read_bootstrap_status(path)
+    try:
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise DatabaseBootstrapError("invalid database bootstrap") from exc
+    return record["owner_id"]
+
+
 def connect(
     path: str | Path,
     key: bytes,

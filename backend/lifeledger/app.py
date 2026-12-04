@@ -60,6 +60,7 @@ from .database import (
     has_plaintext_sqlite_header,
     initialize as initialize_database,
     read_bootstrap_status,
+    read_bootstrap_owner_id as _bootstrap_owner_id,
     transaction as encrypted_transaction,
     unlock_database_key,
     verify_integrity,
@@ -89,6 +90,13 @@ from .fhir_import import (
 from .sqlcipher_test import SqlcipherTestError, run_sqlcipher_test
 from .sqlcipher_driver import sqlite
 from .totp import totp_step as _totp_step
+from .hello_challenge import HelloChallenges
+from .identity_store import IdentityStore, IdentityStoreError
+from .windows_key_wrapper import (
+    WindowsKeyWrapperError,
+    create_windows_dek_envelope,
+)
+from .windows_login import WindowsAuthenticationError, WindowsLogin
 
 PHONE_PATTERN = re.compile(r"^\+?[0-9 ()\-]{3,30}$")
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -366,6 +374,28 @@ class OwnerSetup(BaseModel):
 class TotpConfirmation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     password: PASSWORD
+    code: Annotated[str, StringConstraints(pattern=r"^\d{6}$")]
+
+
+class WindowsCredentialRegistration(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    credential_id: Annotated[str, StringConstraints(pattern=r"^[0-9a-fA-F-]{36}$")]
+    public_key: Annotated[str, StringConstraints(min_length=32, max_length=2048)]
+    signature: Annotated[str, StringConstraints(min_length=256, max_length=1024)]
+    challenge: Annotated[str, StringConstraints(min_length=32, max_length=512)]
+    code: Annotated[str, StringConstraints(pattern=r"^\d{6}$")]
+
+
+class WindowsLoginChallengeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    credential_id: Annotated[str, StringConstraints(pattern=r"^[0-9a-fA-F-]{36}$")]
+    public_key: Annotated[str, StringConstraints(min_length=32, max_length=2048)]
+
+
+class WindowsLoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    challenge: Annotated[str, StringConstraints(min_length=32, max_length=512)]
+    signature: Annotated[str, StringConstraints(min_length=256, max_length=1024)]
     code: Annotated[str, StringConstraints(pattern=r"^\d{6}$")]
 
 
@@ -829,6 +859,7 @@ class OwnerStatusResponse(BaseModel):
     owner_exists: bool
     owner_confirmed: bool
     reset_required: bool = False
+    windows_registered: bool = False
 
 
 class SqlcipherDiagnosticResponse(BaseModel):
@@ -1474,9 +1505,11 @@ def create_app(
     )
     db_path = Path(configured_path)
     blobs_dir = Path(f"{db_path}.blobs")
+    identity_path = Path(f"{db_path}.identity")
     database_state_lock = DatabaseStateLock(db_path)
     database_initialized = False
     sessions = SessionStore()
+    hello_challenges = HelloChallenges()
     import_previews: dict[str, dict[str, Any]] = {}
     import_previews_lock = threading.Lock()
     app = FastAPI(
@@ -1490,6 +1523,7 @@ def create_app(
     app.state.database_path = db_path
     app.state.bootstrap_path = bootstrap_path(db_path)
     app.state.sessions = sessions
+    app.state.identity_path = identity_path
     app.state.ipc_secret = ipc_secret
     app.state.dev_api = (
         ipc_secret is None
@@ -1719,10 +1753,22 @@ def create_app(
     @serialized_database_state
     def owner_status() -> OwnerStatusResponse:
         owner_exists, owner_confirmed, reset_required = owner_status_state()
+        windows_registered = False
+        if owner_exists and identity_path.exists():
+            try:
+                windows_registered = IdentityStore(
+                    identity_path, _bootstrap_owner_id(db_path)
+                ).has_windows_binding()
+            except WindowsKeyWrapperError as exc:
+                raise HTTPException(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "windows_identity_store_unavailable",
+                ) from exc
         return OwnerStatusResponse(
             owner_exists=owner_exists,
             owner_confirmed=owner_confirmed,
             reset_required=reset_required,
+            windows_registered=windows_registered,
         )
 
     @app.post(
@@ -1739,6 +1785,8 @@ def create_app(
                 Path(f"{db_path}-shm"),
                 Path(f"{db_path}-journal"),
                 bootstrap_path(db_path),
+                identity_path,
+                Path(f"{identity_path}.lock"),
                 Path(f"{db_path}.setup"),
                 bootstrap_path(Path(f"{db_path}.setup")),
                 Path(f"{db_path}.recovery"),
@@ -1763,6 +1811,168 @@ def create_app(
             elif blobs_dir.exists():
                 shutil.rmtree(blobs_dir)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.post("/api/v1/owner/windows/register/challenge", tags=["Owner"])
+    def windows_registration_challenge(
+        request: WindowsLoginChallengeRequest, session: SessionDependency
+    ) -> dict[str, str]:
+        try:
+            credential_id = str(uuid.UUID(request.credential_id))
+            public_key = b64decode(request.public_key)
+            challenge = hello_challenges.issue(
+                session.owner_id, credential_id, "register", public_key,
+                "rsa-pkcs1-sha256",
+            )
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, "windows_credential_invalid"
+            ) from exc
+        return {"challenge": b64encode(challenge)}
+
+    @app.post("/api/v1/owner/windows/register", tags=["Owner"])
+    @serialized_database_state
+    def register_windows_credential(
+        request: WindowsCredentialRegistration, session: SessionDependency
+    ) -> dict[str, str | None]:
+        try:
+            credential_id = str(uuid.UUID(request.credential_id))
+            public_key = b64decode(request.public_key)
+            signature = b64decode(request.signature)
+            challenge = b64decode(request.challenge)
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, "windows_credential_invalid"
+            ) from exc
+        if not hello_challenges.verify(
+            challenge, signature, session.owner_id, credential_id, "register",
+            public_key,
+        ):
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED, "windows_hello_verification_failed"
+            )
+        with transaction(db_path, session.key) as connection:
+            owner = _owner_row(connection)
+            if (
+                owner is None or not owner["confirmed"]
+                or owner["owner_id"] != session.owner_id
+            ):
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
+            seed = decrypt_bytes(
+                session.key,
+                owner["totp_ciphertext"],
+                f"owner-totp:{owner['owner_id']}".encode(),
+            ).decode()
+            last_step = owner["last_totp_step"]
+        identity = IdentityStore(identity_path, session.owner_id)
+        try:
+            if not identity_path.exists():
+                identity.create(seed, last_totp_step=last_step)
+            elif identity.totp_seed() != seed:
+                raise IdentityStoreError("Identity TOTP does not match the Owner.")
+            if not identity.verify_and_consume(request.code):
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code")
+            protected_key, wrapped_dek = create_windows_dek_envelope(
+                session.key, session.owner_id, credential_id
+            )
+            identity.install_windows_binding(
+                credential_id, public_key, "rsa-pkcs1-sha256",
+                protected_key, wrapped_dek,
+            )
+        except FileExistsError as exc:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "windows_credential_already_registered"
+            ) from exc
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE, "windows_identity_store_unavailable"
+            ) from exc
+        with transaction(db_path, session.key) as connection:
+            audit_recorded = _authentication_audit(
+                connection, session.owner_id, session.key, "WINDOWS_AUTHENTICATOR_REGISTERED"
+            )
+        if not audit_recorded:
+            _report_authentication_audit_failure("WINDOWS_AUTHENTICATOR_REGISTERED")
+        return {
+            "security_warning": (
+                None if audit_recorded else "authentication_audit_unavailable"
+            )
+        }
+
+    @app.post("/api/v1/owner/windows/login/challenge", tags=["Owner"])
+    def windows_login_challenge() -> dict[str, str]:
+        try:
+            identity = IdentityStore(identity_path, _bootstrap_owner_id(db_path))
+            binding = identity.windows_binding()
+            challenge = hello_challenges.issue(
+                identity.owner_id, binding["credential_id"], "login",
+                binding["public_key"], binding["algorithm"],
+            )
+        except WindowsKeyWrapperError as exc:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "windows_identity_store_unavailable",
+            ) from exc
+        except (OSError, ValueError, IdentityStoreError, DatabaseBootstrapError) as exc:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "windows_authenticator_not_registered"
+            ) from exc
+        return {
+            "credential_id": binding["credential_id"],
+            "challenge": b64encode(challenge),
+        }
+
+    @app.post("/api/v1/owner/windows/login", response_model=SessionResponse, tags=["Owner"])
+    @serialized_database_state
+    def windows_login(request: WindowsLoginRequest) -> SessionResponse:
+        try:
+            owner_id = _bootstrap_owner_id(db_path)
+            identity = IdentityStore(identity_path, owner_id)
+            login = WindowsLogin(identity, hello_challenges)
+            challenge = b64decode(request.challenge)
+            signature = b64decode(request.signature)
+        except (OSError, ValueError, IdentityStoreError, DatabaseBootstrapError) as exc:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "windows_authenticator_not_registered"
+            ) from exc
+        audit_recorded = True
+
+        def issue_session(authenticated_owner: str, data_key: bytes) -> str:
+            nonlocal audit_recorded
+            with transaction(db_path, data_key) as connection:
+                verify_integrity(connection)
+                owner = _owner_row(connection)
+                if (
+                    owner is None or not owner["confirmed"]
+                    or owner["owner_id"] != authenticated_owner
+                ):
+                    raise HTTPException(
+                        status.HTTP_401_UNAUTHORIZED, "windows_identity_mismatch"
+                    )
+                audit_recorded = _authentication_audit(
+                    connection, authenticated_owner, data_key, "WINDOWS_OWNER_UNLOCKED"
+                )
+            if not audit_recorded:
+                _report_authentication_audit_failure("WINDOWS_OWNER_UNLOCKED")
+            return sessions.issue(authenticated_owner, data_key)
+
+        try:
+            token = login.authenticate(
+                challenge, signature, request.code, issue_session
+            )
+        except WindowsAuthenticationError as exc:
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED, "windows_authentication_failed"
+            ) from exc
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE, "windows_identity_store_unavailable"
+            ) from exc
+        return SessionResponse(
+            access_token=token,
+            token_type="bearer",
+            expires_in=int(SESSION_LIFETIME.total_seconds()),
+            security_warning=None if audit_recorded else "authentication_audit_unavailable",
+        )
 
     @app.post(
         "/api/v1/owner/setup",
@@ -1966,6 +2176,30 @@ def create_app(
             step = _totp_step(secret, request.code, owner["last_totp_step"])
             if step is None:
                 raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code")
+            identity = IdentityStore(identity_path, owner["owner_id"])
+            try:
+                if not identity_path.exists():
+                    try:
+                        identity.create(
+                            secret, last_totp_step=owner["last_totp_step"]
+                        )
+                    except FileExistsError:
+                        pass
+                if identity.totp_seed() != secret:
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT, "identity_totp_mismatch"
+                    )
+                if not identity.verify_and_consume(request.code):
+                    raise HTTPException(
+                        status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code"
+                    )
+            except HTTPException:
+                raise
+            except (OSError, RuntimeError, ValueError) as exc:
+                raise HTTPException(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "windows_identity_store_unavailable",
+                ) from exc
             connection.execute(
                 "UPDATE identity_owner SET confirmed = 1, last_totp_step = ? "
                 "WHERE owner_id = ?",
@@ -2004,6 +2238,23 @@ def create_app(
         if unlocked is None:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
         bootstrap_owner_id, data_key = unlocked
+        identity = None
+        identity_secret = None
+        if identity_path.exists():
+            identity = IdentityStore(identity_path, bootstrap_owner_id)
+            try:
+                identity_secret = identity.totp_seed()
+                if not identity.verify_and_consume(request.code):
+                    raise HTTPException(
+                        status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code"
+                    )
+            except HTTPException:
+                raise
+            except (OSError, RuntimeError, ValueError) as exc:
+                raise HTTPException(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "windows_identity_store_unavailable",
+                ) from exc
         with transaction(db_path, data_key) as connection:
             verify_integrity(connection)
             owner = _owner_row(connection)
@@ -2020,13 +2271,23 @@ def create_app(
                 owner["totp_ciphertext"],
                 f"owner-totp:{owner['owner_id']}".encode(),
             ).decode()
-            step = _totp_step(secret, request.code, owner["last_totp_step"])
-            if step is None:
-                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code")
-            connection.execute(
-                "UPDATE identity_owner SET last_totp_step = ? WHERE owner_id = ?",
-                (step, owner["owner_id"]),
+            if identity_secret is not None and not hmac.compare_digest(
+                identity_secret, secret
+            ):
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "identity_totp_mismatch"
+                )
+            step = (
+                None if identity is not None
+                else _totp_step(secret, request.code, owner["last_totp_step"])
             )
+            if identity is None and step is None:
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code")
+            if step is not None:
+                connection.execute(
+                    "UPDATE identity_owner SET last_totp_step = ? WHERE owner_id = ?",
+                    (step, owner["owner_id"]),
+                )
             audit_recorded = _authentication_audit(
                 connection, owner["owner_id"], data_key, "OWNER_UNLOCKED"
             )

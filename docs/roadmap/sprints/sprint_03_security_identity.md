@@ -1,11 +1,12 @@
 # Sprint 03 – Security & Identity
 
-**Status: Sprint 03A/03B teilweise implementiert und nicht abgenommen;
-Fortsetzung nach bedingtem Abschluss von Sprint 02.5 möglich.**
-Technische Designs, Vertragsabgleich, Plattformnachweise und Governance-
-Reviews sind für die verbleibenden Sicherheitsfunktionen erforderlich. Der
-Windows-Testbuild bleibt ein synthetischer First-Slice-Test, kein Nachweis
-des vollständigen Sprint 03. Die neue
+**Status: Windows-Testclient-End-to-End-Integration implementiert; Windows-
+Installer-Build und Hardware-Abnahme stehen noch aus. Sprint 03 ist nicht
+abgenommen.** API, UI, Identity Store, Windows-Wrapper und nativer CNG-
+Challenge-Pfad sind verbunden. Windows-Hardwareverhalten, DPAPI/CNG-Laufzeit,
+Installer und manuelle Login-Journey sind erst nach erfolgreichem Windows-CI-
+Build nachzuweisen. Recovery, Mehrgeräteunterstützung und weitere spätere
+Sprint-Arbeiten sind ausdrücklich kein Gate für diese Testclient-Abnahme. Die
 [Sprint-02.5-Architekturgrundlage](sprint_02_5_client_owned_encrypted_storage.md)
 ist freigegeben; die dort dokumentierten offenen Gates gelten weiterhin für
 die betroffenen Arbeiten und Releases.
@@ -50,9 +51,11 @@ Metadaten in einem getrennten lokalen Identity Store, geschützt etwa durch
 DPAPI oder TPM. Die TOTP-Prüfung benötigt keinen Zugriff auf die
 Gesundheitsdatenbank. Die Zielreihenfolge ist LifeLedger-Passwort → TOTP →
 DEK → Session beziehungsweise Windows Hello → Windows-Wrapper → TOTP →
-DEK → Session. Der Windows-Wrapper kann dazu einen separaten
-Schlüsselverschlüsselungsschlüssel schützen; erst dieser öffnet nach TOTP den
-DEK. Diese Zielabläufe sind noch nicht vollständig implementiert.
+DEK → Session. Der Windows-Wrapper schützt einen separaten zufälligen
+Schlüsselverschlüsselungsschlüssel; erst dieser öffnet nach erfolgreichem
+Hello-Nachweis und TOTP den DEK. Der Windows-Testclient implementiert diese
+beiden Login-Abläufe. Der Identity Store enthält noch keine Recovery-Codes oder
+vollständige Credential-Verwaltung.
 
 Recovery ist in zwei getrennte Systeme aufgeteilt:
 
@@ -201,17 +204,56 @@ Arbeitspakete; diese Eingrenzung ist keine vollständige Sprint-Abnahme.
 
 ## Aktueller Teststand und offene Punkte
 
-Windows-Testclient 0.1.2 verpackt die vorhandene lokale Owner-/Passwort-/
-TOTP-Journey und ist nur für synthetische Daten geeignet. Der Owner meldete
-den Test als erfolgreich, ohne Einzelresultate und Hardwaredaten zu
-übermitteln. Das ist kein Nachweis der nachstehenden Anforderungen.
+Die Änderung ergänzt einen testbaren Login-Pfad für ausschließlich
+synthetische Daten. Das initiale Owner-Setup verwendet weiterhin LifeLedger-
+Passwort und TOTP; Windows Hello wird anschließend aus einer angemeldeten
+Session registriert. Die Login-Oberfläche bietet danach die Auswahl zwischen
+LifeLedger-Passwort/TOTP und Windows Hello/TOTP. Der installierte Windows-
+Build und der interaktive Test auf echter Hardware sind noch nicht erfolgt;
+bis dahin ist die technische Integration kein Nachweis für funktionierendes
+Hello auf einem konkreten Gerät.
 
-- **Nicht umgesetzt:** Login-Username, Windows-Kontobindung, Windows Hello und
-  Passkeys; Windows-API-Auswahl, lokale Konten und Offline-Verfügbarkeit auf
-  Windows 10 22H2/11 müssen nachgewiesen werden.
-- **Nicht umgesetzt:** zehn Recovery-Codes, Backup Recovery Secret und
-  geräteunabhängiger Recovery-Flow. Eigentumsnachweis, Code-Hashing, sichere
-  Anzeige und Registrierung neuer Faktoren bedürfen eines technischen Designs.
+- **Implementiert, Laufzeitnachweis offen:** Der native Host legt einen RSA-
+  Schlüssel im Microsoft Passport Key Storage Provider an und signiert
+  einmalige serverseitige Challenges. Der Backend-Prüfer bindet die Signatur
+  an Owner, Credential und Zweck. Windows verlangt dabei die hohe
+  Bestätigungsschutzstufe; dass das konfigurierte Windows-Gerät tatsächlich
+  eine PIN- oder Biometrie-Bestätigung anzeigt und die Signatur anschließend
+  korrekt liefert, muss W19/W20 nachweisen.
+- **Implementiert, Hardware-Schutzgrenze beachten:** Ein DPAPI-geschützter
+  Schlüssel schützt den GCM-Wrapper für denselben unabhängigen DEK. Die
+  erfolgreiche CNG-Hello-Challenge ist vor dessen Öffnung erforderlich; TOTP
+  wird vor DEK-Öffnung und Session geprüft. DPAPI allein ist kein Hello-
+  Nachweis und wird nicht als solcher bezeichnet. Schutz gegen vollständig
+  kompromittierte Prozesse desselben Windows-Benutzers ist nicht zugesichert.
+- **Implementiert:** TOTP-Seed und Replay-Stand liegen im separaten, DPAPI-
+  geschützten Identity Store. Owner-Erstbestätigung legt ihn vor der ersten
+  Session an; Passwort- und Windows-Login verbrauchen TOTP-Codes dort
+  gemeinsam, unabhängig von der Gesundheitsdatenbank. Bei bereits bestehenden
+  synthetischen Konten ohne diesen Store bleibt für den Passwort-Login ein
+  Legacy-Fallback auf den Datenbank-Replay-Stand erhalten.
+- **Implementiert:** Registrierungs-Challenge, Hello-Signatur, TOTP-Prüfung,
+  Windows-Wrapper, DEK-Integritätsprüfung und Session-Ausgabe sind über API
+  und Desktop-Oberfläche verbunden. Ein automatisierter End-to-End-Test
+  simuliert den nativen Hello-Schlüssel und DPAPI-Schutz, legt eine echte
+  SQLCipher-Datenbank an, liest geschützte Patientendaten und prüft Logout
+  sowie TOTP-Replay über beide Login-Wege. Das ist kein Ersatz für Windows-
+  Hello-Hardware- oder Installer-Test.
+- **Implementiert:** Der Windows-Testclient bietet nach Registrierung die
+  Auswahl der beiden Anmeldewege. Hello-Registrierung ist derzeit ein
+  zusätzlicher Schritt nach dem initialen LifeLedger-Login; eine Auswahl der
+  Methode bereits im initialen Owner-Setup ist nicht Teil dieses begrenzten
+  Testclient-Schritts.
+- **Windows-Installer noch nicht geliefert:** Der aktuelle Windows-CI-Lauf
+  muss den nativen Host, Sidecar, Installer und Smoke-Test für denselben
+  Commit erfolgreich bauen. Erst dann kann das Actions-Artefakt
+  `LifeLedger-windows-internal-test` als unsigned Testbuild bereitgestellt
+  werden. Der Installer ist ausschließlich für synthetische Daten bestimmt.
+- **Nicht Bestandteil dieser Testclient-Abnahme:** zehn Recovery-Codes,
+  Backup Recovery Secret, geräteunabhängiger Recovery-Flow, vollständige
+  Credential-Migration, mehrere Windows-Geräte, Zero-Knowledge-Sync, NOSTR
+  und erweiterte Geräteverwaltung. Diese Arbeiten bleiben im vollständigen
+  Sprint-03-Scope offen, blockieren aber nicht die hier abgegrenzte Journey.
 - **Recovery-Format vorbereitet, nicht nutzbar in der GUI:** Die interne
   Streaming-Backup-Bibliothek kann ein experimentelles Version-4-Backup mit
   unabhängigem Passphrase- und Recovery-Secret-Wrapper lesen und schreiben.
@@ -226,58 +268,10 @@ den Test als erfolgreich, ohne Einzelresultate und Hardwaredaten zu
   interne Backup-Lesepfad akzeptiert nun auch das Recovery Secret und prüft
   dabei ebenso Datenbankintegrität und Dokumentvollständigkeit; der
   Recovery-Endpunkt und die GUI nutzen dies noch nicht.
-- **Windows-Wrapper als interner Baustein vorbereitet:** Die Backend-Funktionen
-  `protect_windows_key` und `open_windows_key` schützen einen vorhandenen
-  256-Bit-DEK mit benutzerbezogener Windows-DPAPI. Die IDs des Owners und des
-  Credentials werden als Kontext gebunden. DPAPI ist weder ein Hello-Nachweis
-  noch eine Zusicherung von TPM-Schutz; im Kontext desselben angemeldeten
-  Windows-Benutzers kann der Wrapper unabhängig von Hello geöffnet werden.
-  Es gibt noch keine Registrierung, Speicherung, API, GUI oder Session-
-  Anbindung für diesen Baustein. Windows-Integrationstests erfordern einen
-  tatsächlichen Windows-Lauf.
-- **Identity Store vorbereitet, noch nicht integriert:** Ein separater
-  DPAPI-geschützter Baustein speichert den TOTP-Seed und Replay-Stand
-  unabhängig vom Gesundheitsdaten-DEK und aktualisiert den Replay-Stand vor
-  erfolgreicher Rückgabe atomar unter Dateisperre. Ein zweistufiger
-  Windows-Wrapper schützt einen separaten Schlüssel, der den DEK öffnet.
-  Keine dieser Funktionen stellt bereits eine Anmeldung oder Session bereit.
-  Setup, Wiederherstellung, Methodenregistrierung und alle anderen
-  TOTP-Verwendungen müssen auf denselben Zustand umgestellt werden; dabei
-  dürfen Backup-Wiederherstellung oder Dateiaustausch keine verbrauchten
-  Codes wieder aktivieren. Der Schutz von DPAPI gegen Änderungen ist kein
-  allgemeiner kryptografischer Rollback-Schutz.
-- **Hello-Challenge-Prüfung vorbereitet, nicht integriert:** Ein interner
-  Baustein bindet einmalige, zeitlich begrenzte Challenges an User-ID,
-  Credential, Zweck, öffentlichen RSA-Schlüssel und Signaturalgorithmus.
-  Auch ein ungültiger Prüfversuch verbraucht die Challenge. Es gibt noch
-  keine native Registrierung, keine Windows-API-Anbindung und keinen
-  Login-Endpunkt. Welches Signaturformat der tatsächliche Hello-Provider auf
-  den unterstützten Windows-Versionen liefert, muss dort geprüft werden.
-- **Interner Login-Ablauf vorbereitet:** Hello-Challenge, lokaler Wrapper,
-  TOTP-Prüfung und DEK-Öffnung sind miteinander verbunden. Ein automatisierter
-  Test verwendet einen simulierten Hello-Schlüssel und lokalen Schutz, öffnet
-  damit die echte SQLCipher-Datenbank, erstellt eine Session, liest dieselben
-  synthetischen Daten und meldet sich ab. Das ist kein Windows-Hello-
-  Hardwaretest und noch keine über GUI oder API nutzbare Funktion. Native
-  Registrierung, lokales Windows-Konto, Session-Integration und Abstimmung
-  mit dem vorhandenen TOTP-Replay-Zustand fehlen weiterhin.
-- **Nicht umgesetzt:** einzelner vollständig geschützter DEK mit
-  Passwort-/Recovery-/Hello-Wrappern sowie das atomare Hinzufügen beider
-  Methoden; native Registrierung, Rollback, Wrapper-Verwaltung und
-  Session-Invalidierung sind zu entwerfen und unter Unterbrechung zu testen.
-  Nach neuer Entscheidung ist ein geeigneter lokal geschützter Wrapper auch
-  ohne kryptografische Hello-Bindung zulässig. Hello und TOTP sind aber
-  unabhängig davon vor einer Session verbindlich zu prüfen. Eine Hello-
-  Signatur allein öffnet keinen DEK; ein UI-Prompt vor DPAPI macht den
-  Wrapper nicht kryptografisch Hello-gebunden. Windows-Benutzerbindung,
-  Schutz des Wrappers, Challenge-/Replay-Schutz und Recovery müssen für den
-  gewählten Provider nachgewiesen werden. Ein interaktiver Test auf den
-  Zielgeräten bleibt nötig; fehlende PRF-Unterstützung ist für sich genommen
-  kein Ausschlussgrund.
-- **Login-Reihenfolge:** Der bestehende Login nutzt weiterhin TOTP-Schlüssel
-  und Replay-Stand in der mit dem DEK verschlüsselten Datenbank. Der separate
-  Identity Store muss erst in beide Login-Flows integriert werden; eine
-  erfolgreiche Schlüsselöffnung darf keine Sitzung erzeugen.
+- **Nicht umgesetzt:** Recovery-Codes, Backup Recovery Secret, umfassende
+  Credential-Migration und Multi-Device-Verfahren. Diese sind keine
+  Voraussetzung des Testclient-Artefakts, bleiben aber für die vollständige
+  Sprint-Abnahme offen.
 - **Teilweise umgesetzt:** SQLCipher 4.17.0 verschlüsselt die lokale
   Datenbank; Windows-Build und Paketierung wurden in CI geprüft. Separate
   Dokument-Blobs und Backup v3 verwenden AES-256-GCM. Der vollständige
@@ -286,16 +280,16 @@ den Test als erfolgreich, ohne Einzelresultate und Hardwaredaten zu
 - **Teilweise umgesetzt:** Bei einem isolierten Datenbankfehler beim Auditieren
   von TOTP-Erstbestätigung oder Passwort-/TOTP-Anmeldung wird nur der
   Audit-Eintrag zurückgerollt. Ein Login ist nur nach erfolgreichem Commit
-  des Replay-Schutzes möglich. Die API liefert eine Sicherheitswarnung, der
-  Desktop zeigt sie an und die Anwendung versucht ein geheimnisfreies
-  Security Event über das Anwendungsprotokoll auszugeben. Die dauerhafte
-  Speicherung dieses alternativen Meldewegs ist nicht garantiert; bei dessen
-  Ausfall behauptet die GUI keine Speicherung. Windows-Hello-, Recovery- und
-  Methodenregistrierungspfade existieren noch nicht und können hierdurch nicht als
-  abgedeckt gelten.
+  des Replay-Schutzes möglich. Die Windows-Testclient-Anmeldung verwendet
+  dieselbe Sicherheitswarnung und denselben geheimnisfreien Anwendungslog-
+  Fallback. Dessen dauerhafte Speicherung ist nicht garantiert; bei dessen
+  Ausfall behauptet die GUI keine Speicherung. Recovery und vollständige
+  Credential-Wechsel sind hiervon nicht abgedeckt.
 - **Noch offen:** Versionsmarker für Identity, Crypto und Backupformat;
-  detailliertes Windows-Testprotokoll und Hardwaredaten; Performance-Messungen
-  und Maintainer-Security-Review.
+  Windows-Hardwareprotokoll und reale Gerätemetadaten; Performance-Messungen
+  und Maintainer-Security-Review. Nach Backup-Wiederherstellung oder Owner-
+  Wechsel ist der Windows-Authenticator nicht durch das Backup wiederhergestellt;
+  dessen erneute Registrierung ist außerhalb dieses Testclient-Schritts.
 - **Kompatibilität:** synthetische Accounts oder Backups mit kürzeren
   Zugangsdaten können nach dem Update nicht mehr genutzt werden. Es gibt
   keinen automatischen Reset oder Migrationspfad; nur ausdrücklich bestätigte

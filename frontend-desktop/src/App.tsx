@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { QRCodeSVG } from "qrcode.react";
@@ -9,7 +9,12 @@ import { createDocumentPreview, DocumentAttachment, DocumentPreview, documentCon
 import { Locale, message } from "./i18n";
 import { countries, countryCode } from "./countries";
 
-type OwnerStatus = { owner_exists: boolean; owner_confirmed: boolean; reset_required: boolean };
+type OwnerStatus = {
+  owner_exists: boolean;
+  owner_confirmed: boolean;
+  reset_required: boolean;
+  windows_registered?: boolean;
+};
 type TimelineEntry = {
   occurred_at: string;
   resource_type: string;
@@ -189,6 +194,8 @@ export default function App() {
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
   const [totp, setTotp] = useState("");
+  const [loginMethod, setLoginMethod] = useState<"password" | "windows">("password");
+  const [windowsBusy, setWindowsBusy] = useState(false);
   const [totpSecret, setTotpSecret] = useState("");
   const [totpUri, setTotpUri] = useState("");
   const [token, setToken] = useState("");
@@ -421,6 +428,85 @@ export default function App() {
       setAuthenticationAuditWarning(session.security_warning === "authentication_audit_unavailable");
       await refreshPatients(session.access_token);
     });
+  }
+
+  async function unlockWithWindows() {
+    setWindowsBusy(true);
+    setError("");
+    try {
+      const challenge = await api<{ credential_id: string; challenge: string }>(
+        "/owner/windows/login/challenge",
+        { method: "POST" },
+      );
+      const proof = await invoke<{ signature: string }>("windows_hello_sign", {
+        credentialId: challenge.credential_id,
+        challenge: challenge.challenge,
+      });
+      const session = await api<{
+        access_token: string;
+        security_warning?: string | null;
+      }>("/owner/windows/login", {
+        method: "POST",
+        body: JSON.stringify({
+          challenge: challenge.challenge,
+          signature: proof.signature,
+          code: totp,
+        }),
+      });
+      setToken(session.access_token);
+      setAuthenticationAuditWarning(session.security_warning === "authentication_audit_unavailable");
+      setTotp("");
+      await refreshPatients(session.access_token);
+    } catch {
+      setError(text("windowsLoginFailed"));
+    } finally {
+      setWindowsBusy(false);
+    }
+  }
+
+  async function registerWindowsCredential() {
+    setWindowsBusy(true);
+    setError("");
+    try {
+      const credential = await invoke<{
+        credential_id: string;
+        public_key: string;
+      }>("windows_hello_register");
+      const challenge = await api<{ challenge: string }>(
+        "/owner/windows/register/challenge",
+        {
+          method: "POST",
+          body: JSON.stringify(credential),
+        },
+        token,
+      );
+      const proof = await invoke<{ signature: string }>("windows_hello_sign", {
+        credentialId: credential.credential_id,
+        challenge: challenge.challenge,
+      });
+      const registration = await api<{ security_warning?: string | null }>(
+        "/owner/windows/register",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            ...credential,
+            challenge: challenge.challenge,
+            signature: proof.signature,
+            code: totp,
+          }),
+        },
+        token,
+      );
+      setAuthenticationAuditWarning(
+        registration.security_warning === "authentication_audit_unavailable",
+      );
+      setOwnerStatus(await api<OwnerStatus>("/owner/status"));
+      setTotp("");
+    } catch {
+      setError(text("windowsRegistrationFailed"));
+    } finally {
+      setWindowsBusy(false);
+    }
   }
 
   async function addPatient(event: FormEvent) {
@@ -1048,16 +1134,51 @@ export default function App() {
       )}
 
       {!token && !ownerStatus?.reset_required && !totpSecret && ownerStatus?.owner_confirmed && (
-        <form className="card narrow" onSubmit={unlock}>
+        <section className="card narrow">
           <h2>{text("unlock")}</h2>
-          <label>{text("password")}<PasswordInput normalize value={password} onChange={setPassword} errorMessage={text("passwordLengthError")} /></label>
-          <label>{text("totp")}<input required inputMode="numeric" pattern="[0-9]{6}" value={totp} onChange={(event) => setTotp(event.target.value)} /></label>
-          <button>{text("unlock")}</button>
-        </form>
+          {isTauri() && ownerStatus.windows_registered && (
+            <fieldset>
+              <legend>{text("loginMethod")}</legend>
+              <label>
+                <input type="radio" name="login-method" checked={loginMethod === "password"}
+                  onChange={() => setLoginMethod("password")} />
+                {text("passwordLogin")}
+              </label>
+              <label>
+                <input type="radio" name="login-method" checked={loginMethod === "windows"}
+                  onChange={() => setLoginMethod("windows")} />
+                {text("windowsHelloLogin")}
+              </label>
+            </fieldset>
+          )}
+          {loginMethod === "windows" && isTauri() ? (
+            <form onSubmit={(event) => { event.preventDefault(); void unlockWithWindows(); }}>
+              <label>{text("totp")}<input required inputMode="numeric" pattern="[0-9]{6}" value={totp} onChange={(event) => setTotp(event.target.value)} /></label>
+              <button disabled={windowsBusy}>{windowsBusy ? text("windowsWorking") : text("windowsHelloLogin")}</button>
+            </form>
+          ) : (
+            <form onSubmit={unlock}>
+              <label>{text("password")}<PasswordInput normalize value={password} onChange={setPassword} errorMessage={text("passwordLengthError")} /></label>
+              <label>{text("totp")}<input required inputMode="numeric" pattern="[0-9]{6}" value={totp} onChange={(event) => setTotp(event.target.value)} /></label>
+              <button>{text("unlock")}</button>
+            </form>
+          )}
+        </section>
       )}
 
       {token && (
         <>
+          {isTauri() && !ownerStatus?.windows_registered && (
+            <form className="card narrow" onSubmit={(event) => {
+              event.preventDefault();
+              void registerWindowsCredential();
+            }}>
+              <h2>{text("registerWindowsHello")}</h2>
+              <p>{text("registerWindowsHelloHint")}</p>
+              <label>{text("totp")}<input required inputMode="numeric" pattern="[0-9]{6}" value={totp} onChange={(event) => setTotp(event.target.value)} /></label>
+              <button disabled={windowsBusy}>{windowsBusy ? text("windowsWorking") : text("registerWindowsHello")}</button>
+            </form>
+          )}
           <section className="card">
             <h2>{text("sqlcipherTestTitle")}</h2>
             <p>{text("sqlcipherTestHint")}</p>
