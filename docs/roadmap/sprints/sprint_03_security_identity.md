@@ -29,12 +29,11 @@ ersetzt die frühere Beschränkung auf eine einzige Methode.
 | Login-Methode | Zwingende Faktoren |
 | --- | --- |
 | LifeLedger Benutzer | LifeLedger Benutzername, Passwort und TOTP |
-| Windows Benutzer | Aktueller lokaler Windows Benutzer und Windows Hello (PIN, Biometrie oder unterstützter Passkey); TOTP optional |
+| Windows Benutzer | Aktueller lokaler Windows Benutzer, Windows Hello (PIN, Biometrie oder unterstützter Passkey) und TOTP |
 
-Der Windows-Login allein reicht nicht; Windows Hello muss erfolgreich sein.
-Ein separat registrierter TOTP-Faktor ist für Windows optional, für das
-LifeLedger-Passwortverfahren aber verpflichtend. Ohne zusätzliches TOTP
-entfällt dessen Schutz durch ein separates Authenticator-Gerät. Beim
+Der Windows-Login allein reicht nicht; Windows Hello und TOTP müssen
+erfolgreich geprüft werden. TOTP ist für beide Anmeldeverfahren
+verpflichtend; dies ersetzt die frühere optionale Windows-TOTP-Vorgabe. Beim
 Hinzufügen einer Methode ist eine Re-Authentifizierung erforderlich; die neue
 Methode wird vor Aktivierung getestet und atomar gespeichert. Bereits aktive
 Methoden bleiben bei Erfolg und bei Fehlern aktiv. Registrierung erzeugt
@@ -55,17 +54,21 @@ Recovery ist in zwei getrennte Systeme aufgeteilt:
 - **Data Recovery:** Backup-Passphrase und zusätzliches Backup Recovery
   Secret können Backups entschlüsseln. Das Recovery Secret ist kein
   Login-Verfahren und erstellt keine Session. Nach Entschlüsselung werden
-  neue Credentials und falls für die gewählte Methode erforderlich TOTP
-  registriert, danach erfolgt eine normale Anmeldung.
+  neue Credentials und TOTP registriert, danach erfolgt eine normale Anmeldung.
 
 Windows-Unterstützung ist auf lokale Konten unter Windows 11 und Windows 10
 22H2+ beschränkt. Microsoft Accounts, Entra ID, Active Directory, Domänen- und
 Hybridkonten gehören nicht zum Sprint.
 
-Ein einzelner DEK schützt alle geschützten Daten einschließlich Datenbank,
-Dokumenten, Anhängen und Backups.
+Ein unabhängig von der Anmeldemethode erzeugter DEK schützt alle geschützten
+Daten einschließlich Datenbank, Dokumenten, Anhängen und Backups. Windows
+Hello erzeugt den DEK nicht und ist für dessen Wiederherstellung nicht nötig.
 Vorgesehen sind Passwort-basierte Ableitung, Backup Recovery Secret sowie
-TPM/Windows Hello, wenn verfügbar. Hardwareverlust darf die Daten nicht
+ein zusätzlicher lokaler Wrapper für die Windows-Methode. WebAuthn-PRF darf
+verwendet werden, ist aber keine Voraussetzung; alternativ ist ein geeigneter
+lokal geschützter Wrapper, beispielsweise TPM-basiert, zulässig. Der Schutz
+des konkreten Verfahrens muss nachgewiesen und korrekt bezeichnet werden.
+Hardwareverlust darf die Daten nicht
 unwiederbringlich machen. Datenobjekte und Backupobjekte müssen AES-256-GCM
 verwenden. SQLite bleibt die lokale Referenzdatenbank; ein etabliertes
 Verschlüsselungsverfahren mit kryptografischem Integritätsschutz ist für die
@@ -107,7 +110,8 @@ wird dadurch nicht aufgehoben.
 
 ### Sprint 03B – Windows-Anmeldung
 
-- Windows-Benutzeridentität und Windows Hello mit optionalem TOTP integrieren.
+- Windows-Benutzeridentität und Windows Hello mit verpflichtendem TOTP
+  integrieren.
 - Beide Methoden beim Setup auswählbar machen und das spätere Hinzufügen der
   jeweils anderen Methode mit Re-Authentifizierung umsetzen, ohne bestehende
   Methoden zu widerrufen.
@@ -126,7 +130,7 @@ enthält die vollständigen positiven und negativen Szenarien. Sprint-Abnahme
 erfordert mindestens:
 
 - Gültige/ungültige LifeLedger- und Windows-Hello-Anmeldung; TOTP ist für
-  LifeLedger verpflichtend, für Windows optional und bei Aktivierung zwingend.
+  beide Methoden verpflichtend.
 - Recovery-Code bei verlorenem TOTP-Gerät und Data Recovery nach
   Neuinstallation/Gerätewechsel ohne ursprüngliches TPM.
 - Beide Setup-Varianten und beide Richtungen des Hinzufügens, erneute Prüfung
@@ -204,17 +208,15 @@ den Test als erfolgreich, ohne Einzelresultate und Hardwaredaten zu
   Passwort-/Recovery-/Hello-Wrappern sowie das atomare Hinzufügen beider
   Methoden; native Registrierung, Rollback, Wrapper-Verwaltung und
   Session-Invalidierung sind zu entwerfen und unter Unterbrechung zu testen.
-  Insbesondere muss ein Hello-geschützter Schlüsselöffnungspfad für lokale
-  Konten und die unterstützten Windows-Versionen nachgewiesen werden:
-  Eine Hello-Signatur allein öffnet keinen DEK und ein UI-Prompt vor
-  ungebundener DPAPI-Entschlüsselung belegt keinen Hello-geschützten Wrapper.
-  Ein möglicher CNG-/TPM-Decrypt-Pfad ist noch nicht als Hello-gebunden
-  nachgewiesen; insbesondere dürfen PIN-Caching und unterstützte
-  Authentifizierungsarten nicht ungeprüft mit einer frischen Hello-Prüfung
-  gleichgesetzt werden. Microsofts neuere
-  [Shared-Secret-API](https://learn.microsoft.com/en-us/uwp/api/windows.security.credentials.keycredential.requestderivesharedsecretasync?view=winrt-28000)
-  ist erst ab Build 26100 dokumentiert und belegt daher keine Unterstützung
-  für Windows 10 22H2. Ein interaktiver Test auf den Zielgeräten bleibt nötig.
+  Nach neuer Entscheidung ist ein geeigneter lokal geschützter Wrapper auch
+  ohne kryptografische Hello-Bindung zulässig. Hello und TOTP sind aber
+  unabhängig davon vor einer Session verbindlich zu prüfen. Eine Hello-
+  Signatur allein öffnet keinen DEK; ein UI-Prompt vor DPAPI macht den
+  Wrapper nicht kryptografisch Hello-gebunden. Windows-Benutzerbindung,
+  Schutz des Wrappers, Challenge-/Replay-Schutz und Recovery müssen für den
+  gewählten Provider nachgewiesen werden. Ein interaktiver Test auf den
+  Zielgeräten bleibt nötig; fehlende PRF-Unterstützung ist für sich genommen
+  kein Ausschlussgrund.
 - **Teilweise umgesetzt:** SQLCipher 4.17.0 verschlüsselt die lokale
   Datenbank; Windows-Build und Paketierung wurden in CI geprüft. Separate
   Dokument-Blobs und Backup v3 verwenden AES-256-GCM. Der vollständige

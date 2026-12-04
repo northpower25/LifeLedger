@@ -1,6 +1,6 @@
 # Sprint 03 Identity & Authentication Requirements
 
-Version: 0.5
+Version: 0.6
 
 Status: Product and architecture decisions consolidated; implementation
 designs, contract updates, and verification remain as engineering work.
@@ -50,7 +50,7 @@ Both methods are supported for the same internal user:
 | Method | Required authentication |
 | --- | --- |
 | LifeLedger user | LifeLedger username, password, and TOTP authenticator |
-| Windows user | Current local Windows user and Windows Hello (PIN, biometrics, or supported passkey); TOTP is optional |
+| Windows user | Current local Windows user, Windows Hello (PIN, biometrics, or supported passkey), and TOTP |
 
 Target platforms are Windows 11 and Windows 10 version 22H2 or newer, using
 local Windows accounts only. Microsoft Accounts, Entra ID, Active Directory,
@@ -66,13 +66,10 @@ local-account requirements.
 The Identity Service owns the internal user identity; a Windows user is an
 alternative authenticator, not another LifeLedger identity.
 
-Windows login alone is insufficient. Windows login plus Hello is an authorized
-method; TOTP may be enabled as an additional independent factor. If enabled,
-TOTP must be verified and replay-protected for that login. Password-only
-LifeLedger access remains prohibited. Core authentication must work offline.
-Omitting TOTP removes the protection of a separate authenticator: a person
-who can use the registered Windows account and satisfy its Hello challenge
-can authenticate. Do not equate that choice with Windows Hello plus TOTP.
+Windows login or Windows Hello alone is insufficient. TOTP must be verified
+and replay-protected for both methods. This supersedes the earlier optional
+Windows TOTP decision. Password-only LifeLedger access remains prohibited.
+Core authentication must work offline.
 
 The LifeLedger password must contain at least 14 Unicode code points after
 Unicode NFC normalization. Do not trim it. Client and API must apply the same
@@ -146,9 +143,8 @@ an existing method merely because another one was added.
   create a session, authenticate an identity, or grant application access.
 - Recovery imports the backup, uses a Data Recovery credential to decrypt it,
   then requires new authentication credentials bound to the recovered
-  internal LifeLedger User ID. TOTP enrollment is required for the LifeLedger
-  method and optional for Windows. Only a subsequent normal login creates a
-  session.
+  internal LifeLedger User ID, including TOTP enrollment. Only a subsequent
+  normal login creates a session.
 - Device-loss recovery depends on an intact, accessible backup and the
   corresponding recovery secret. Changes made after the last backup cannot
   be recovered from that backup; recovery from missing or corrupt backups is
@@ -163,22 +159,67 @@ an existing method merely because another one was added.
 
 ## 5. Data Encryption Key
 
-An installation creates one Data Encryption Key (DEK) for all protected
-data, including the database, documents, attachments and backups. It must have
-independent recovery after device loss and is protected through:
+An installation generates one random Data Encryption Key (DEK) independently
+of all authentication methods for all protected data, including the database,
+documents, attachments and backups. Windows Hello does not generate the DEK
+and is never a prerequisite for its recovery. The DEK must have independent
+recovery after device loss and is protected through:
 
 - password-derived protection;
 - Backup Recovery Secret protection; and
-- TPM / Windows Hello protection when available.
+- an additional Windows-device wrapper when the Windows method is registered.
 
 The Backup Passphrase also remains a valid way to decrypt backups. A successful
 DEK unwrap is never proof of login or ownership of an authenticated session.
 Windows Hello or one TPM must not be the only way to recover data. The
 cryptographic envelope format, independent wrapper construction, wrapper
 KDF/parameters, rotation, revocation, backup representation, and crash-safe
-update behavior are implementation design tasks. The design must explain how
-the native Windows Hello authenticator protects the wrapper: a signing
-challenge alone does not establish a key-unwrapping primitive.
+update behavior are implementation design tasks. An available WebAuthn PRF
+may protect the additional wrapper, but PRF is not required: a separately
+protected local wrapper, for example TPM-backed, is an allowed alternative.
+The design must identify and verify the actual wrapper's protection and its
+threat boundary; do not describe an independently opened wrapper as
+cryptographically Hello-gated. A Hello signature alone does not unwrap the DEK.
+
+Authentication and key opening are separate operations. The trusted local
+authentication path must verify the bound local Windows identity and an
+authenticator proof, require and replay-protect TOTP, and persist required
+state before issuing any session. Unwrapping the DEK or a UI-reported success
+alone is never sufficient. Bind the registered authenticator, wrapper and
+challenge to the same LifeLedger user; reject stale, substituted or replayed
+proofs. The wrapper must protect against the documented offline and
+other-user threats; explicitly document what it does not protect against.
+No fallback may silently bypass an unavailable wrapper or factor.
+
+### Windows integration boundary
+
+The native host and local Identity Service must agree on a versioned protocol
+before an implementation is enabled:
+
+- Register a native authenticator for the verified local Windows account and
+  bind its public verification material, account SID, wrapper and unique
+  credential identifier to the existing LifeLedger User ID. Reject non-local
+  accounts and verify the binding on each login.
+- For each attempt, create an unpredictable, short-lived, single-use
+  challenge bound to that user, credential and operation. Verify the
+  registered authenticator's proof in the trusted service; a frontend-supplied
+  boolean or a successful OS login is not a proof. Provider cancellation,
+  failure, missing capability or a repeated challenge must fail closed.
+- Independently open the registered, locally protected DEK wrapper using the
+  native provider. A wrapper not cryptographically gated by Hello may be
+  opened independently by the same OS user; this is a different security
+  property than a Hello-protected wrapper and must be documented. Verify
+  integrity and owner binding before use.
+- Verify TOTP and persist its replay state before a session is issued.
+  Neither the proof nor a successful unwrap alone authorizes health-data
+  access. Do not expose the unwrapped DEK to the webview or logs.
+- Register, test and atomically activate a new binding without removing
+  existing methods; failures leave the previous bindings usable. Setup,
+  recovery and interrupted operations must not silently destroy data.
+- Select and test the actual provider, its local-account behavior, offline
+  availability and device-bound security on Windows 10 22H2+ and Windows 11.
+  PRF absence alone does not reject the Windows method, but a provider's
+  advertised capabilities alone are not proof that it meets these invariants.
 
 The Sprint 03 target is full at-rest encryption for all local data stores:
 database, WAL, SHM, temporary files, backups and document storage. The current
@@ -251,16 +292,18 @@ Use synthetic accounts and records only. At minimum verify:
 - recovery code after TOTP-device loss, including reuse/revocation behavior;
 - ten generated recovery codes are hash-stored and single-use; rotation and
   revocation invalidate the intended codes without exposing them in logs;
-- Windows current-user + Hello with and without configured TOTP, including
-  negative cases; Windows login without Hello is denied and configured TOTP
-  cannot be bypassed;
+- Windows current-user + Hello + TOTP, including rejection of missing or wrong
+  TOTP, missing or invalid Hello proof, and a different Windows user;
+- independently generated DEK, PRF and supported non-PRF wrapper paths where
+  available, wrapper tampering and missing-device cases; neither successful
+  unwrap nor Hello proof alone creates a session;
 - both initial setup choices and both directions of adding a method, current-
   method re-authentication, same User ID/data preservation, successful login
   using each registered method, and interrupted registration;
 - data recovery after reinstall and onto a replacement device without the
   original TPM/Hello device, using each supported Data Recovery credential
-  independently, followed by new credential enrollment, TOTP where required,
-  and normal login;
+  independently, followed by new credential and TOTP enrollment and normal
+  login;
 - 13-character backup passphrases are rejected and those meeting the
   14-character minimum follow the applicable remaining rules;
 - encrypted and integrity-protected local database and sensitive side
@@ -294,8 +337,8 @@ encryption to meet them.
 ## 8. Remaining technical design and evidence
 
 Sprint 02.5 was conditionally closed; its outstanding engineering and
-security gates still apply. The latest owner decision changes the
-previous exclusivity and Windows-TOTP requirements. Technical designs,
+security gates still apply. The latest owner decision requires Windows TOTP
+and allows non-PRF local wrappers. Technical designs,
 implementation and evidence remain outstanding; a conflict with the
 requirements must be escalated rather than silently decided.
 
@@ -310,7 +353,8 @@ requirements must be escalated rather than silently decided.
 3. **DEK wrapping:** Specify the concrete key hierarchy and wrappers for
    password, Backup Recovery Secret, Backup Passphrase, and TPM/Hello,
    including entropy/KDF parameters, key rotation, revocation, zeroization,
-   backup representation, and what each successful operation proves.
+   backup representation, and what each successful operation proves. A
+   non-PRF wrapper is allowed; its presence does not itself prove Hello.
 4. **Database-at-rest design:** Use only the database engine and artifact
    handling approved in Sprint 02.5. Verify DB, WAL, SHM, journal, temp files,
    snapshots, metadata, crash recovery and relevant OS artifacts. Protect

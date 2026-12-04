@@ -198,13 +198,11 @@ authentication methods for the same LifeLedger User ID:
 
 ```text
 LifeLedger username + password + TOTP
-Current local Windows user + Windows Hello + optional TOTP
+Current local Windows user + Windows Hello + TOTP
 ```
 
-TOTP remains mandatory for the LifeLedger password method. Windows Hello with
-the bound local Windows user is allowed with or without an additional TOTP
-factor; Windows login alone is insufficient. If TOTP is enabled it cannot be
-bypassed. Omitting it removes the independently held authenticator factor.
+TOTP is mandatory for both methods. Windows login or Hello alone is
+insufficient. TOTP and Hello verification cannot be bypassed.
 The owner chooses an initial method and may add other simultaneously active
 methods to the same ID. Authentication and registration work offline. Cloud
 components, Microsoft Accounts, Google Accounts, and external identity
@@ -288,7 +286,7 @@ Plaintext
 # Multi Factor Authentication
 
 The LifeLedger password method requires TOTP. The Windows method requires a
-bound local Windows account and Windows Hello; an independent TOTP is optional.
+bound local Windows account, Windows Hello and TOTP.
 Enrolled factors must never be silently bypassed. A
 reviewed Authentication Recovery flow may replace a lost TOTP factor only
 after its specified ownership proof; it must not disable every factor or
@@ -451,15 +449,22 @@ Integration
 Storage Adapter
 ```
 
-For Sprint 03 a single DEK protects all protected data including backups,
-and must remain recoverable after loss/replacement of the Windows device.
-The owner-approved model requires password-derived, Backup Recovery Secret,
-and optional TPM/Windows Hello wrappers. A successful unwrap is not proof of
-authentication. Windows Hello authenticates the existing LifeLedger User ID
-and does not create another identity. Exact
-wrapping, composition, rotation, and recovery procedures are not yet
-specified. Authentication Recovery codes and the Backup Recovery Secret are
-separate systems; neither may be silently substituted for the other.
+For Sprint 03 a single independently generated DEK protects all protected
+data including backups, and must remain recoverable after loss/replacement of
+the Windows device. Windows Hello neither generates the DEK nor is required
+for recovery. An additional Windows-device wrapper may use WebAuthn PRF when
+available or a separately protected local mechanism, such as a TPM-backed
+wrapper. PRF is not mandatory. A non-PRF wrapper must not be described as
+cryptographically Hello-gated without evidence; wrapper opening does not
+replace Hello and TOTP verification.
+The owner-approved model requires a password-derived wrapper when the
+LifeLedger password method is registered, a Backup Recovery Secret wrapper,
+and a local Windows wrapper when the Windows method is registered. A
+successful unwrap is not proof of authentication. Windows Hello authenticates
+the existing LifeLedger User ID and does not create another identity. Exact
+wrapping, composition, rotation, and recovery procedures are not yet specified.
+Authentication Recovery codes and the Backup Recovery Secret are separate
+systems; neither may be silently substituted for the other.
 
 Owner decision on 2026-12-03: an encrypted backup may contain a wrapped DEK
 for the Backup Passphrase and a wrapped DEK for the Backup Recovery Secret.
@@ -493,8 +498,8 @@ The Sprint 03 Data Recovery flow adds a Backup Recovery Secret for recovery
 after device loss or reinstallation. The existing Backup Passphrase remains
 supported; both can decrypt backups. The Backup Recovery Secret is not an
 Authentication Recovery code and must never establish an authenticated
-session. After data decryption, new authentication credentials are registered,
-including TOTP where required by the chosen method, followed by a normal
+session. After data decryption, new authentication credentials and TOTP are
+registered, followed by a normal
 login. Envelope and DEK-wrapper details
 remain implementation design work.
 

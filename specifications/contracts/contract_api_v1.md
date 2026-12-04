@@ -255,9 +255,9 @@ and session invalidation rules against
 The owner selects an initial method and may add other methods to the same
 identity. Adding requires re-authentication, registration, testing and atomic
 activation. Existing methods remain active on success or failure; no
-unverified method becomes active. Windows Hello with the bound local Windows
-user may use optional TOTP, while the LifeLedger password method still
-requires TOTP. API request/response shapes, crash-safe rollback and
+unverified method becomes active. Both Windows Hello with the bound local
+Windows user and the LifeLedger password method require TOTP. API
+request/response shapes, crash-safe rollback and
 native-provider cleanup are implementation design tasks.
 
 Sprint 03 supports only local Windows accounts on Windows 10 22H2+ and
@@ -280,8 +280,8 @@ recovery flow and do not directly grant health-data access or unwrap the DEK.
 The Backup Passphrase and
 Backup Recovery Secret are separate Data Recovery credentials that can decrypt
 backups. The Backup Recovery Secret must not create an authenticated session;
-restore requires new credentials and TOTP enrollment when required by the
-chosen method, bound to the recovered internal User ID, followed by a normal
+restore requires new credentials and TOTP enrollment bound to the recovered
+internal User ID, followed by a normal
 login.
 
 ---

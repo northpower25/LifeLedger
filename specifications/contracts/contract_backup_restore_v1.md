@@ -47,9 +47,8 @@ festgelegt:
   zusätzliche Backup Recovery Secret können zum Entschlüsseln von Backups
   verwendet werden. Das Recovery Secret ist kein Login und darf keine Session
   oder Benutzeridentität erzeugen. Nach dem Entschlüsseln müssen neue
-  Authentifizierungs-Credentials und bei der LifeLedger-Methode TOTP
-  registriert werden; Windows Hello kann mit optionalem TOTP verwendet
-  werden. Erst ein anschließender normaler Login erstellt eine Session.
+  Authentifizierungs-Credentials und TOTP registriert werden; erst ein
+  anschließender normaler Login erstellt eine Session.
 
   Die Mindestlänge der Backup-Passphrase wird für Sprint 03 auf 14 Zeichen
   vereinheitlicht und im aktuellen Sprint-03-Arbeitsstand umgesetzt. Eine
@@ -81,8 +80,8 @@ dessen Daten entschlüsseln. Bei Verlust des Secrets bleibt die Wiederherstellun
 mit der jeweiligen Backup-Passphrase möglich. Bei einer späteren Rotation
 können bereits erstellte Backups nicht nachträglich geschützt werden; deren
 alte Secrets bleiben für deren Recovery erforderlich. Erzeugung, Anzeige,
-Rotation und Recovery mit neuer Credential-Registrierung und gegebenenfalls
-TOTP sind noch nicht implementiert oder abgenommen.
+Rotation und Recovery mit neuer Credential- und TOTP-Registrierung sind noch
+nicht implementiert oder abgenommen.
 
 Sprint 03 verlangt vollständige Verschlüsselung lokaler Datenbestände im
 Ruhezustand, einschließlich Datenbank, WAL, SHM, temporärer Dateien, Backups
@@ -557,8 +556,8 @@ Authenticated User
 For Sprint 03 device-loss Data Recovery, importing and decrypting a backup
 with a valid Data Recovery credential is an explicitly scoped exception to
 the authenticated restore flow. It does not create a session or authorize
-health-data access: new credentials and TOTP when required by the chosen
-method must be registered for the recovered User ID, followed by a normal
+health-data access: new credentials and TOTP must be registered for the
+recovered User ID, followed by a normal
 login. Existing authenticated restore
 and replacement permissions are not relaxed.
 
