@@ -1963,3 +1963,21 @@ def test_checked_in_openapi_contract_matches_fastapi():
     assert saved_contract["openapi"] == "3.1.0"
     assert "/api/v1/backup/restore" in saved_contract["paths"]
     assert "HTTPBearer" in saved_contract["components"]["securitySchemes"]
+
+
+def test_windows_first_setup_uses_recovery_secret_as_wrapper(tmp_path):
+    client = TestClient(create_app(tmp_path / "lifeledger.sqlite3", dev_api=True))
+    setup = client.post("/api/v1/owner/setup/windows", json={"display_name": "Synthetic Owner"})
+    assert setup.status_code == 201, setup.text
+    body = setup.json()
+    secret = body["recovery_secret"]
+    assert len(secret.replace("-", "")) >= 26
+    assert client.post("/api/v1/owner/setup/windows", json={"display_name": "x"}).status_code == 409
+    confirmation = client.post(
+        "/api/v1/owner/setup/confirm",
+        json={"password": secret, "code": pyotp.TOTP(body["totp_secret"]).now()},
+    )
+    assert confirmation.status_code == 200, confirmation.text
+    assert client.post("/api/v1/owner/lock", headers={
+        "Authorization": f"Bearer {confirmation.json()['access_token']}"
+    }).status_code == 204

@@ -239,3 +239,10 @@ beschreiben den verbleibenden Same-User-Vorbehalt.
 - Hardware-Ergebnis für W19–W21 mit Build 26300 steht noch aus.
 - Neu anlegen von Passwort/Backup-Passphrase erzwingt Komplexität (siehe
   Spezifikation); `12345678901112` wird abgelehnt.
+- Erst-Setup: Auf Windows-Desktop kann „Windows-Benutzer (Windows Hello +
+  Authenticator)“ gewählt werden. Statt eines Passworts erzeugt das Backend ein
+  Recovery-Secret (Endpunkt `POST /api/v1/owner/setup/windows`), das einmalig
+  angezeigt wird und den DEK als Recovery-Wrapper öffnet (Anmeldung per
+  „LifeLedger-Passwort“-Formular mit Recovery-Secret + TOTP). Windows Hello wird
+  nach der TOTP-Bestätigung über die bekannte Registrierungskarte hinzugefügt
+  (dafür ist wegen des Replay-Schutzes der nächste TOTP-Code abzuwarten).

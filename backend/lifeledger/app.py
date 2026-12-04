@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import base64
 import secrets
 import shutil
 import tempfile
@@ -903,6 +904,15 @@ class OwnerSetupResponse(BaseModel):
     totp_secret: str
     totp_uri: str
     status: Literal["pending_mfa_confirmation"]
+
+
+class WindowsOwnerSetup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    display_name: NAME
+
+
+class WindowsOwnerSetupResponse(OwnerSetupResponse):
+    recovery_secret: str
 
 
 class SessionResponse(BaseModel):
@@ -2007,6 +2017,25 @@ def create_app(
         tags=["Owner"],
     )
     def setup_owner(request: OwnerSetup) -> OwnerSetupResponse:
+        return create_owner(request.display_name, request.password)
+
+    @app.post(
+        "/api/v1/owner/setup/windows",
+        status_code=status.HTTP_201_CREATED,
+        response_model=WindowsOwnerSetupResponse,
+        tags=["Owner"],
+    )
+    def setup_windows_owner(request: WindowsOwnerSetup) -> WindowsOwnerSetupResponse:
+        # Das Recovery-Secret ersetzt das Passwort als Recovery-Wrapper des DEK;
+        # Windows Hello wird nach der TOTP-Bestätigung als weiterer Wrapper registriert.
+        raw = base64.b32encode(secrets.token_bytes(17)).decode().rstrip("=")
+        recovery_secret = "-".join(raw[index:index + 4] for index in range(0, len(raw), 4))
+        created = create_owner(request.display_name, recovery_secret)
+        return WindowsOwnerSetupResponse(
+            **created.model_dump(), recovery_secret=recovery_secret
+        )
+
+    def create_owner(display_name: str, password: str) -> OwnerSetupResponse:
         with database_state_lock:
             exists, _, reset_required = owner_status_state()
             if exists:
@@ -2018,7 +2047,7 @@ def create_app(
             owner_id = str(uuid.uuid4())
             data_key = new_data_key()
             salt, wrapped_key = create_database_key_wrapper(
-                owner_id, request.password, data_key
+                owner_id, password, data_key
             )
             totp_secret = pyotp.random_base32()
             totp_ciphertext = encrypt_bytes(
@@ -2038,7 +2067,7 @@ def create_app(
                     "VALUES (?, ?, ?, ?, ?, 0, NULL)",
                     (
                         owner_id,
-                        hash_password(request.password),
+                        hash_password(password),
                         salt,
                         wrapped_key,
                         totp_ciphertext,
@@ -2092,7 +2121,7 @@ def create_app(
                     ),
                 )
                 _audit(staged, owner_id, data_key, "OWNER_CREATED", {
-                    "display_name": request.display_name,
+                    "display_name": display_name,
                 })
                 _outbox(staged, owner_id, data_key, "identity.user_created.v1", owner_id)
                 _outbox(staged, owner_id, data_key, "consent.granted.v1", consent_id)
@@ -2113,7 +2142,7 @@ def create_app(
             owner_id=owner_id,
             totp_secret=totp_secret,
             totp_uri=pyotp.TOTP(totp_secret).provisioning_uri(
-                name=request.display_name, issuer_name="LifeLedger"
+                name=display_name, issuer_name="LifeLedger"
             ),
             status="pending_mfa_confirmation",
         )

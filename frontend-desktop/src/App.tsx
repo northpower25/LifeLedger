@@ -219,6 +219,9 @@ export default function App() {
   const [loginMethod, setLoginMethod] = useState<"password" | "windows">("password");
   const [windowsBusy, setWindowsBusy] = useState(false);
   const [totpSecret, setTotpSecret] = useState("");
+  const [setupMethod, setSetupMethod] = useState<"password" | "windows">("password");
+  const [recoverySecret, setRecoverySecret] = useState("");
+  const [recoverySaved, setRecoverySaved] = useState(false);
   const [totpUri, setTotpUri] = useState("");
   const [token, setToken] = useState("");
   const [patientName, setPatientName] = useState("");
@@ -400,10 +403,19 @@ export default function App() {
 
   async function setup(event: FormEvent) {
     await submit(event, async () => {
-      const result = await api<{ totp_secret: string; totp_uri: string }>("/owner/setup", {
-        method: "POST",
-        body: JSON.stringify({ display_name: displayName, password }),
-      });
+      const windowsSetup = isTauri() && setupMethod === "windows";
+      const result = await api<{ totp_secret: string; totp_uri: string; recovery_secret?: string }>(
+        windowsSetup ? "/owner/setup/windows" : "/owner/setup",
+        {
+          method: "POST",
+          body: JSON.stringify(windowsSetup ? { display_name: displayName } : { display_name: displayName, password }),
+        },
+      );
+      if (windowsSetup && result.recovery_secret) {
+        setPassword(result.recovery_secret);
+        setRecoverySecret(result.recovery_secret);
+        setRecoverySaved(false);
+      }
       setTotpSecret(result.totp_secret);
       setTotpUri(result.totp_uri);
       setOwnerStatus({ owner_exists: true, owner_confirmed: false, reset_required: false });
@@ -420,6 +432,8 @@ export default function App() {
       setAuthenticationAuditWarning(session.security_warning === "authentication_audit_unavailable");
       setTotpSecret("");
       setTotpUri("");
+      setRecoverySecret("");
+      setPassword("");
       setOwnerStatus({ owner_exists: true, owner_confirmed: true, reset_required: false });
       await refreshPatients(session.access_token);
     });
@@ -1121,7 +1135,24 @@ export default function App() {
           <form className="card narrow" onSubmit={setup}>
             <h2>{text("setup")}</h2>
             <label>{text("displayName")}<input required value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></label>
-            <label>{text("password")}<PasswordInput normalize strong value={password} onChange={setPassword} errorMessage={text("passwordStrengthError")} /></label>
+            {isTauri() && (
+              <fieldset>
+                <legend>{text("setupMethod")}</legend>
+                <label>
+                  <input type="radio" name="setup-method" checked={setupMethod === "password"}
+                    onChange={() => setSetupMethod("password")} />
+                  {text("setupMethodPassword")}
+                </label>
+                <label>
+                  <input type="radio" name="setup-method" checked={setupMethod === "windows"}
+                    onChange={() => setSetupMethod("windows")} />
+                  {text("setupMethodWindows")}
+                </label>
+              </fieldset>
+            )}
+            {setupMethod === "windows" && isTauri()
+              ? <p>{text("setupMethodWindowsHint")}</p>
+              : <label>{text("password")}<PasswordInput normalize strong value={password} onChange={setPassword} errorMessage={text("passwordStrengthError")} /></label>}
             <button disabled={recovering}>{text("setup")}</button>
           </form>
           <form className="card narrow" onSubmit={recoverBackup}>
@@ -1150,8 +1181,16 @@ export default function App() {
           <p>{text("totpSetup")}</p>
           {totpUri && <QRCodeSVG value={totpUri} size={200} title={text("totpQr")} />}
           <code className="secret">{totpSecret}</code>
+          {recoverySecret && (
+            <>
+              <h3>{text("recoverySecretTitle")}</h3>
+              <code className="secret">{recoverySecret}</code>
+              <p className="warning" role="note">{text("recoverySecretWarning")}</p>
+              <label><input type="checkbox" checked={recoverySaved} onChange={(event) => setRecoverySaved(event.target.checked)} />{text("recoverySecretSaved")}</label>
+            </>
+          )}
           <label>{text("totp")}<input required inputMode="numeric" pattern="[0-9]{6}" value={totp} onChange={(event) => setTotp(event.target.value)} /></label>
-          <button>{text("confirm")}</button>
+          <button disabled={Boolean(recoverySecret) && !recoverySaved}>{text("confirm")}</button>
         </form>
       )}
 

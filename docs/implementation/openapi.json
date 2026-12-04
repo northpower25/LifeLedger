@@ -333,6 +333,47 @@
         }
       }
     },
+    "/api/v1/owner/setup/windows": {
+      "post": {
+        "tags": [
+          "Owner"
+        ],
+        "summary": "Setup Windows Owner",
+        "operationId": "setup_windows_owner_api_v1_owner_setup_windows_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WindowsOwnerSetup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WindowsOwnerSetupResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/owner/setup/resume": {
       "post": {
         "tags": [
@@ -3989,6 +4030,56 @@
           "code"
         ],
         "title": "WindowsLoginRequest"
+      },
+      "WindowsOwnerSetup": {
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Display Name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "display_name"
+        ],
+        "title": "WindowsOwnerSetup"
+      },
+      "WindowsOwnerSetupResponse": {
+        "properties": {
+          "owner_id": {
+            "type": "string",
+            "title": "Owner Id"
+          },
+          "totp_secret": {
+            "type": "string",
+            "title": "Totp Secret"
+          },
+          "totp_uri": {
+            "type": "string",
+            "title": "Totp Uri"
+          },
+          "status": {
+            "type": "string",
+            "const": "pending_mfa_confirmation",
+            "title": "Status"
+          },
+          "recovery_secret": {
+            "type": "string",
+            "title": "Recovery Secret"
+          }
+        },
+        "type": "object",
+        "required": [
+          "owner_id",
+          "totp_secret",
+          "totp_uri",
+          "status",
+          "recovery_secret"
+        ],
+        "title": "WindowsOwnerSetupResponse"
       },
       "ApiError": {
         "type": "object",
