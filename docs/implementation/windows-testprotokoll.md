@@ -16,6 +16,14 @@ Die manuelle Funktionsmeldung ist eine Nutzerangabe und ersetzt keine
 vollständige technische Sicherheits- oder Release-Abnahme. Windows-Version,
 Testgerät und exakte manuelle Einzelmetadaten wurden nicht mitgeteilt.
 
+Der Sprint-03-Windows-Testclient ist als unsigniertes Actions-Artefakt
+[`LifeLedger-windows-internal-test`](https://github.com/northpower25/LifeLedger/actions/runs/47345843193/artifacts/15848859504)
+verfügbar; es wurde aus Commit `01691dc5a72bba97f55c049b0044d70fb6abc6fb`
+gebaut. Windows-CI bestand Installer-Build und MSI-Start/Shutdown-Smoke-Test.
+Das Artefakt läuft am 04.03.2027 ab und ist ausschließlich für synthetische
+Daten bestimmt. W19-W21 müssen weiterhin manuell mit einem echten Windows-
+Hello-Gerät durchgeführt werden.
+
 W12 sowie Prozessabbruch während Schreibvorgang und Backup,
 anschließende Integritätsprüfung, Loopback-Bindung und Offline-Verfügbarkeit
 der paketierten Abhängigkeiten wurden nicht nachgewiesen. Zu W11 und

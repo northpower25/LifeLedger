@@ -1,12 +1,19 @@
 # Sprint 03 – Security & Identity
 
-**Status: Windows-Testclient-End-to-End-Integration implementiert; Windows-
-Installer-Build und Hardware-Abnahme stehen noch aus. Sprint 03 ist nicht
+**Status: Windows-Testclient gebaut und MSI-Smoke-Test bestanden; manuelle
+Hello/TOTP-Hardwareabnahme steht noch aus. Sprint 03 ist nicht vollständig
 abgenommen.** API, UI, Identity Store, Windows-Wrapper und nativer CNG-
-Challenge-Pfad sind verbunden. Windows-Hardwareverhalten, DPAPI/CNG-Laufzeit,
-Installer und manuelle Login-Journey sind erst nach erfolgreichem Windows-CI-
-Build nachzuweisen. Recovery, Mehrgeräteunterstützung und weitere spätere
-Sprint-Arbeiten sind ausdrücklich kein Gate für diese Testclient-Abnahme. Die
+Challenge-Pfad sind verbunden. Windows-CI-Run
+[47345843193](https://github.com/northpower25/LifeLedger/actions/runs/47345843193)
+baute am Commit `01691dc5a72bba97f55c049b0044d70fb6abc6fb` den Sidecar und
+Installer, bestand Backend-, TLS- und MSI-Start/Shutdown-Tests und lud das
+unsignierte Artefakt
+[`LifeLedger-windows-internal-test`](https://github.com/northpower25/LifeLedger/actions/runs/47345843193/artifacts/15848859504)
+hoch. Es ist bis 04.03.2027 verfügbar und ausschließlich für synthetische
+Daten bestimmt. Der interaktive Hello-Prompt und die Login-Journey auf echter
+Hardware sind noch nachzuweisen. Recovery, Mehrgeräteunterstützung und weitere
+spätere Sprint-Arbeiten sind ausdrücklich kein Gate für diese Testclient-
+Abnahme. Die
 [Sprint-02.5-Architekturgrundlage](sprint_02_5_client_owned_encrypted_storage.md)
 ist freigegeben; die dort dokumentierten offenen Gates gelten weiterhin für
 die betroffenen Arbeiten und Releases.
@@ -208,10 +215,11 @@ Die Änderung ergänzt einen testbaren Login-Pfad für ausschließlich
 synthetische Daten. Das initiale Owner-Setup verwendet weiterhin LifeLedger-
 Passwort und TOTP; Windows Hello wird anschließend aus einer angemeldeten
 Session registriert. Die Login-Oberfläche bietet danach die Auswahl zwischen
-LifeLedger-Passwort/TOTP und Windows Hello/TOTP. Der installierte Windows-
-Build und der interaktive Test auf echter Hardware sind noch nicht erfolgt;
-bis dahin ist die technische Integration kein Nachweis für funktionierendes
-Hello auf einem konkreten Gerät.
+LifeLedger-Passwort/TOTP und Windows Hello/TOTP. Das Windows-Actions-Artefakt
+ist gebaut; der CI-Smoke-Test installierte und startete die MSI erfolgreich.
+Der interaktive Test auf echter Hardware ist noch nicht erfolgt und bleibt
+der Nachweis, dass Hello auf dem konkreten Gerät den erwarteten PIN- oder
+Biometrie-Prompt zeigt.
 
 - **Implementiert, Laufzeitnachweis offen:** Der native Host legt einen RSA-
   Schlüssel im Microsoft Passport Key Storage Provider an und signiert
@@ -244,11 +252,14 @@ Hello auf einem konkreten Gerät.
   zusätzlicher Schritt nach dem initialen LifeLedger-Login; eine Auswahl der
   Methode bereits im initialen Owner-Setup ist nicht Teil dieses begrenzten
   Testclient-Schritts.
-- **Windows-Installer noch nicht geliefert:** Der aktuelle Windows-CI-Lauf
-  muss den nativen Host, Sidecar, Installer und Smoke-Test für denselben
-  Commit erfolgreich bauen. Erst dann kann das Actions-Artefakt
-  `LifeLedger-windows-internal-test` als unsigned Testbuild bereitgestellt
-  werden. Der Installer ist ausschließlich für synthetische Daten bestimmt.
+- **Windows-Installer bereitgestellt:** Der erfolgreiche Windows-CI-Lauf
+  baute den nativen Host, Sidecar, MSI/NSIS-Installer und bestand den
+  MSI-Start/Shutdown-Smoke-Test. Das unsignierte
+  [`LifeLedger-windows-internal-test`](https://github.com/northpower25/LifeLedger/actions/runs/47345843193/artifacts/15848859504)
+  gehört zu Commit `01691dc5a72bba97f55c049b0044d70fb6abc6fb` und läuft am
+  04.03.2027 ab. Es ist ausschließlich für synthetische Daten bestimmt.
+  Windows-Hello-Hardwareprompt und manuelle Ende-zu-Ende-Anmeldung bleiben
+  lokal zu prüfen.
 - **Nicht Bestandteil dieser Testclient-Abnahme:** zehn Recovery-Codes,
   Backup Recovery Secret, geräteunabhängiger Recovery-Flow, vollständige
   Credential-Migration, mehrere Windows-Geräte, Zero-Knowledge-Sync, NOSTR

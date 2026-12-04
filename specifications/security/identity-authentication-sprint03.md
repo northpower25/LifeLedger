@@ -4,10 +4,17 @@ Version: 0.7
 
 Status: Product and architecture decisions consolidated; implementation
 and verification remain as engineering work. The bounded Windows test-client
-flow is now integrated in API, desktop UI, and the native Windows host. A
-Windows installer build and interactive Hello/TOTP hardware run are still
-required before that test-client milestone is accepted; the remaining recovery
-and multi-device scope is not a gate for the bounded client.
+flow is integrated in API, desktop UI, and the native Windows host. Windows
+CI run
+[47345843193](https://github.com/northpower25/LifeLedger/actions/runs/47345843193)
+successfully built the sidecar and installers and passed the MSI startup/
+shutdown smoke test. Its unsigned
+[`LifeLedger-windows-internal-test`](https://github.com/northpower25/LifeLedger/actions/runs/47345843193/artifacts/15848859504)
+artifact, built from commit `01691dc5a72bba97f55c049b0044d70fb6abc6fb`,
+expires 2027-03-04 and is only for synthetic data. Interactive Hello/TOTP
+hardware verification is still required before accepting the bounded
+test-client milestone; remaining recovery and multi-device scope is not a
+gate for the bounded client.
 
 The latest owner clarification supersedes earlier conflicting decisions.
 
