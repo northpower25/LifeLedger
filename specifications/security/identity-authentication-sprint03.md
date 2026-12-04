@@ -149,6 +149,18 @@ Each method that can be used to log in must provide a protected way to open
 the same DEK, without treating DEK unwrapping alone as authentication.
 There is no health-data migration.
 
+**Synthetic test client status:** A Windows-first setup currently creates an
+Owner with a generated Recovery-Secret wrapper and TOTP, then explicitly asks
+the user to register Windows Hello with a fresh TOTP code. It does not claim
+Hello registration until the identity store confirms it. If registration is
+interrupted, the Recovery-Secret and TOTP can currently open a test session so
+registration can be resumed. This temporary login fallback is not the Backup
+Recovery Secret workflow specified below and is not production recovery.
+Adding a separate LifeLedger password to a Windows-first Owner remains open.
+Older bootstrap records and restored backups may lack credential-type metadata;
+the client labels the fallback “password or recovery secret” rather than
+guessing the type.
+
 If registration, new-method verification, or storage fails, the existing
 methods remain active and no unverified method may become usable. The
 technical design must specify crash-safe commit, native-registration cleanup,

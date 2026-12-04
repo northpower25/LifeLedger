@@ -8,7 +8,7 @@ import sqlite3 as plaintext_sqlite
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
+from typing import Iterator, Literal
 
 from cryptography.exceptions import InvalidTag
 
@@ -127,12 +127,16 @@ def write_bootstrap(
     salt: bytes,
     wrapped_key: bytes,
     owner_confirmed: bool,
+    credential_kind: Literal["password", "recovery", "unknown"] = "unknown",
 ) -> None:
+    if credential_kind not in ("password", "recovery", "unknown"):
+        raise ValueError("Invalid bootstrap credential kind.")
     record = {
         "format": BOOTSTRAP_FORMAT,
         "version": BOOTSTRAP_VERSION,
         "owner_id": owner_id,
         "owner_confirmed_hint": owner_confirmed,
+        "credential_kind": credential_kind,
         "kdf": {
             "name": "Argon2id",
             "time_cost": ARGON2_TIME_COST,
@@ -216,6 +220,21 @@ def read_bootstrap_owner_id(path: str | Path) -> str:
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise DatabaseBootstrapError("invalid database bootstrap") from exc
     return record["owner_id"]
+
+
+def read_bootstrap_credential_kind(
+    path: str | Path,
+) -> Literal["password", "recovery", "unknown"]:
+    if not read_bootstrap_status(path)[0]:
+        raise DatabaseBootstrapError("database bootstrap is missing")
+    try:
+        record = json.loads(bootstrap_path(path).read_text(encoding="utf-8"))
+        kind = record.get("credential_kind", "unknown")
+        if kind not in ("password", "recovery", "unknown"):
+            raise DatabaseBootstrapError("invalid bootstrap credential kind")
+        return kind
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, AttributeError) as exc:
+        raise DatabaseBootstrapError("invalid database bootstrap") from exc
 
 
 def connect(

@@ -248,12 +248,15 @@ def test_windows_api_registration_login_and_logout_end_to_end(
         setup = setup_response.json()
         if windows_first:
             password = setup["recovery_secret"]
+        expected_kind = "recovery" if windows_first else "password"
+        assert client.get("/api/v1/owner/status").json()["credential_kind"] == expected_kind
         secret = setup["totp_secret"]
         session = client.post("/api/v1/owner/setup/confirm", json={
             "password": password,
             "code": pyotp.TOTP(secret).at(fixed_now - 30),
         })
         assert session.status_code == 200
+        assert client.get("/api/v1/owner/status").json()["credential_kind"] == expected_kind
         token = session.json()["access_token"]
         headers = {"Authorization": f"Bearer {token}"}
         patient = client.post("/api/v1/patients", headers=headers, json={
@@ -328,3 +331,8 @@ def test_windows_api_registration_login_and_logout_end_to_end(
         assert protected_data.json()[0]["id"] == patient.json()["id"]
         assert client.post("/api/v1/owner/lock", headers=windows_headers).status_code == 204
         assert client.get("/api/v1/patients", headers=windows_headers).status_code == 401
+    with TestClient(create_app(database, dev_api=True)) as restarted:
+        restarted_status = restarted.get("/api/v1/owner/status")
+        assert restarted_status.status_code == 200
+        assert restarted_status.json()["windows_registered"] is True
+        assert restarted_status.json()["credential_kind"] == expected_kind

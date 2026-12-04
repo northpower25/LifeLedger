@@ -61,6 +61,7 @@ from .database import (
     has_plaintext_sqlite_header,
     initialize as initialize_database,
     read_bootstrap_status,
+    read_bootstrap_credential_kind,
     read_bootstrap_owner_id as _bootstrap_owner_id,
     transaction as encrypted_transaction,
     unlock_database_key,
@@ -887,6 +888,7 @@ class OwnerStatusResponse(BaseModel):
     owner_confirmed: bool
     reset_required: bool = False
     windows_registered: bool = False
+    credential_kind: Literal["password", "recovery", "unknown"] = "unknown"
 
 
 class SqlcipherDiagnosticResponse(BaseModel):
@@ -1805,6 +1807,9 @@ def create_app(
             owner_confirmed=owner_confirmed,
             reset_required=reset_required,
             windows_registered=windows_registered,
+            credential_kind=(
+                read_bootstrap_credential_kind(db_path) if owner_exists else "unknown"
+            ),
         )
 
     @app.post(
@@ -2017,7 +2022,7 @@ def create_app(
         tags=["Owner"],
     )
     def setup_owner(request: OwnerSetup) -> OwnerSetupResponse:
-        return create_owner(request.display_name, request.password)
+        return create_owner(request.display_name, request.password, "password")
 
     @app.post(
         "/api/v1/owner/setup/windows",
@@ -2030,12 +2035,14 @@ def create_app(
         # Windows Hello wird nach der TOTP-Bestätigung als weiterer Wrapper registriert.
         raw = base64.b32encode(secrets.token_bytes(17)).decode().rstrip("=")
         recovery_secret = "-".join(raw[index:index + 4] for index in range(0, len(raw), 4))
-        created = create_owner(request.display_name, recovery_secret)
+        created = create_owner(request.display_name, recovery_secret, "recovery")
         return WindowsOwnerSetupResponse(
             **created.model_dump(), recovery_secret=recovery_secret
         )
 
-    def create_owner(display_name: str, password: str) -> OwnerSetupResponse:
+    def create_owner(
+        display_name: str, password: str, credential_kind: Literal["password", "recovery"]
+    ) -> OwnerSetupResponse:
         with database_state_lock:
             exists, _, reset_required = owner_status_state()
             if exists:
@@ -2135,6 +2142,7 @@ def create_app(
                 salt=salt,
                 wrapped_key=wrapped_key,
                 owner_confirmed=False,
+                credential_kind=credential_kind,
             )
             os.replace(setup_database, db_path)
             os.replace(setup_bootstrap, bootstrap_path(db_path))
@@ -2188,6 +2196,7 @@ def create_app(
                 salt=owner_salt,
                 wrapped_key=owner_wrapped_key,
                 owner_confirmed=True,
+                credential_kind=read_bootstrap_credential_kind(db_path),
             )
         return {
             "totp_secret": secret,
@@ -2271,6 +2280,7 @@ def create_app(
             salt=owner_salt,
             wrapped_key=owner_wrapped_key,
             owner_confirmed=True,
+            credential_kind=read_bootstrap_credential_kind(db_path),
         )
         if not audit_recorded:
             _report_authentication_audit_failure("OWNER_MFA_CONFIRMED")

@@ -1000,6 +1000,7 @@ def test_legacy_database_requires_explicit_reset_before_setup_or_recovery(tmp_pa
         "owner_confirmed": False,
         "reset_required": True,
         "windows_registered": False,
+        "credential_kind": "unknown",
     }
     assert client.post("/api/v1/owner/setup", json={
         "display_name": "Synthetic Owner",
@@ -1441,7 +1442,7 @@ def test_recover_backup_into_empty_database_without_owner(tmp_path):
     assert success.status_code == 204
     assert recovered.get("/api/v1/owner/status").json() == {
         "owner_exists": True, "owner_confirmed": True, "reset_required": False,
-        "windows_registered": False,
+        "windows_registered": False, "credential_kind": "unknown",
     }
     assert recovered.get("/api/v1/patients").status_code == 401
     unlock = recovered.post("/api/v1/owner/unlock", json={

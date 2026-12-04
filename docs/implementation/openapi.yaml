@@ -1923,6 +1923,14 @@ components:
           type: boolean
           title: Windows Registered
           default: false
+        credential_kind:
+          type: string
+          enum:
+          - password
+          - recovery
+          - unknown
+          title: Credential Kind
+          default: unknown
       type: object
       required:
       - owner_exists

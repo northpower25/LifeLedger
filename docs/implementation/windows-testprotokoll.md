@@ -239,15 +239,20 @@ beschreiben den verbleibenden Same-User-Vorbehalt.
 - Hardware-Ergebnis für W19–W21 mit Build 26300 steht noch aus.
 - Neu anlegen von Passwort/Backup-Passphrase erzwingt Komplexität (siehe
   Spezifikation); `12345678901112` wird abgelehnt.
-- Erst-Setup: Auf Windows-Desktop kann „Windows-Benutzer (Windows Hello +
-  Authenticator)“ gewählt werden. Statt eines Passworts erzeugt das Backend ein
-  Recovery-Secret (Endpunkt `POST /api/v1/owner/setup/windows`), das einmalig
-  angezeigt wird und den DEK als Recovery-Wrapper öffnet (Anmeldung per
-  „LifeLedger-Passwort“-Formular mit Recovery-Secret + TOTP). Windows Hello wird
-  nach der TOTP-Bestätigung über die bekannte Registrierungskarte hinzugefügt
-  (dafür ist wegen des Replay-Schutzes der nächste TOTP-Code abzuwarten).
+- Erst-Setup: Bei „Windows-Benutzer (Windows Hello + Authenticator)“ erzeugt
+  das Backend ein einmalig angezeigtes Recovery-Secret statt eines Passworts.
+  Nach der TOTP-Bestätigung folgt ausdrücklich die Registrierung von Windows
+  Hello. Erst nach erfolgreicher Registrierung ist die Einrichtung vollständig.
+  Hierfür ist wegen des Replay-Schutzes der nächste TOTP-Code abzuwarten.
+  Bei Abbruch bleibt die Anmeldung mit Recovery-Secret und TOTP möglich; nach
+  dem Entsperren kann Windows Hello registriert werden.
 - Nach dem Sperren liest der Client den Anmeldestatus erneut vom Identity Store.
   Beim Windows-Erstsetup W20 nach Registrierung und Sperren erneut testen; ob
   das den auf realer Hardware gemeldeten Fehler behebt, ist noch nicht bestätigt.
 - Eine nachträgliche LifeLedger-Passwortanmeldung für einen Windows-Erstsetup-
   Owner ist noch nicht implementiert. Das Recovery-Secret bleibt unverändert.
+- Der Bootstrap speichert für neue Konten, ob der passwortbasierte Wrapper ein
+  LifeLedger-Passwort oder ein Recovery-Secret verwendet. Bei älteren Konten
+  und nach einer Backup-Wiederherstellung ist der Typ unbekannt und wird als
+  „Passwort oder Recovery-Secret“ bezeichnet; es wird nichts geraten. Windows
+  Hello erscheint nur, wenn der Identity Store eine Registrierung meldet.

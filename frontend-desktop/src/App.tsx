@@ -14,6 +14,7 @@ type OwnerStatus = {
   owner_confirmed: boolean;
   reset_required: boolean;
   windows_registered?: boolean;
+  credential_kind?: "password" | "recovery" | "unknown";
 };
 type TimelineEntry = {
   occurred_at: string;
@@ -216,7 +217,8 @@ export default function App() {
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
   const [totp, setTotp] = useState("");
-  const [loginMethod, setLoginMethod] = useState<"password" | "windows">("password");
+  const [loginMethod, setLoginMethod] = useState<"password" | "windows" | null>(null);
+  const [windowsSetupPending, setWindowsSetupPending] = useState(false);
   const [windowsBusy, setWindowsBusy] = useState(false);
   const [totpSecret, setTotpSecret] = useState("");
   const [setupMethod, setSetupMethod] = useState<"password" | "windows">("password");
@@ -418,7 +420,7 @@ export default function App() {
       }
       setTotpSecret(result.totp_secret);
       setTotpUri(result.totp_uri);
-      setOwnerStatus({ owner_exists: true, owner_confirmed: false, reset_required: false });
+      setOwnerStatus({ owner_exists: true, owner_confirmed: false, reset_required: false, credential_kind: windowsSetup ? "recovery" : "password" });
     });
   }
 
@@ -434,7 +436,9 @@ export default function App() {
       setTotpUri("");
       setRecoverySecret("");
       setPassword("");
-      setOwnerStatus({ owner_exists: true, owner_confirmed: true, reset_required: false });
+      setTotp("");
+      setWindowsSetupPending(isTauri() && ownerStatus?.credential_kind === "recovery");
+      setOwnerStatus(await api<OwnerStatus>("/owner/status"));
       await refreshPatients(session.access_token);
     });
   }
@@ -446,7 +450,7 @@ export default function App() {
         body: JSON.stringify({ password }),
       });
       if (result.owner_confirmed) {
-        setOwnerStatus({ owner_exists: true, owner_confirmed: true, reset_required: false });
+        setOwnerStatus(await api<OwnerStatus>("/owner/status"));
         return;
       }
       setTotpSecret(result.totp_secret);
@@ -536,8 +540,13 @@ export default function App() {
       setAuthenticationAuditWarning(
         registration.security_warning === "authentication_audit_unavailable",
       );
-      setOwnerStatus(await api<OwnerStatus>("/owner/status"));
+      const currentStatus = await api<OwnerStatus>("/owner/status");
+      if (!currentStatus.windows_registered) {
+        throw new Error("windows_binding_missing_after_registration");
+      }
+      setOwnerStatus(currentStatus);
       setTotp("");
+      setWindowsSetupPending(false);
     } catch (cause) {
       setError(`${text("windowsRegistrationFailed")} (${errorCode(cause)})`);
     } finally {
@@ -1046,6 +1055,8 @@ export default function App() {
       setOwnerStatus(await api<OwnerStatus>("/owner/status"));
       setPassword("");
       setTotp("");
+      setLoginMethod(null);
+      setWindowsSetupPending(false);
       setRecoveryStatus(text("resetSyntheticSucceeded"));
     } catch {
       setError(text("resetSyntheticFailed"));
@@ -1178,7 +1189,7 @@ export default function App() {
       {!token && !ownerStatus?.reset_required && !totpSecret && ownerStatus?.owner_exists && !ownerStatus.owner_confirmed && (
         <form className="card narrow" onSubmit={resumeSetup}>
           <h2>{text("resumeSetup")}</h2>
-          <label>{text("password")}<PasswordInput normalize value={password} onChange={setPassword} errorMessage={text("passwordLengthError")} /></label>
+          <label>{text(ownerStatus.credential_kind === "recovery" ? "recoveryLogin" : ownerStatus.credential_kind === "password" ? "password" : "legacyCredentialLogin")}<PasswordInput normalize value={password} onChange={setPassword} errorMessage={text("passwordLengthError")} /></label>
           <button>{text("resumeSetup")}</button>
         </form>
       )}
@@ -1209,25 +1220,26 @@ export default function App() {
             <fieldset className="authentication-options">
               <legend>{text("loginMethod")}</legend>
               <label>
-                <input type="radio" name="login-method" checked={loginMethod === "password"}
+                <input type="radio" name="login-method" checked={(loginMethod ?? (ownerStatus.credential_kind === "recovery" ? "windows" : "password")) === "password"}
                   onChange={() => setLoginMethod("password")} />
-                {text("passwordLogin")}
+                {text(ownerStatus.credential_kind === "recovery" ? "recoveryLogin" : ownerStatus.credential_kind === "password" ? "passwordLogin" : "legacyCredentialLogin")}
               </label>
               <label>
-                <input type="radio" name="login-method" checked={loginMethod === "windows"}
+                <input type="radio" name="login-method" checked={(loginMethod ?? (ownerStatus.credential_kind === "recovery" ? "windows" : "password")) === "windows"}
                   onChange={() => setLoginMethod("windows")} />
                 {text("windowsHelloLogin")}
               </label>
             </fieldset>
           )}
-          {loginMethod === "windows" && isTauri() && ownerStatus.windows_registered ? (
+          {(loginMethod ?? (ownerStatus.credential_kind === "recovery" ? "windows" : "password")) === "windows" && isTauri() && ownerStatus.windows_registered ? (
             <form onSubmit={(event) => { event.preventDefault(); void unlockWithWindows(); }}>
               <label>{text("totp")}<input required inputMode="numeric" pattern="[0-9]{6}" value={totp} onChange={(event) => setTotp(event.target.value)} /></label>
               <button disabled={windowsBusy}>{windowsBusy ? text("windowsWorking") : text("windowsHelloLogin")}</button>
             </form>
           ) : (
             <form onSubmit={unlock}>
-              <label>{text("password")}<PasswordInput normalize value={password} onChange={setPassword} errorMessage={text("passwordLengthError")} /></label>
+              {ownerStatus.credential_kind === "recovery" && !ownerStatus.windows_registered && <p className="warning" role="note">{text("windowsSetupIncomplete")}</p>}
+              <label>{text(ownerStatus.credential_kind === "recovery" ? "recoveryLogin" : ownerStatus.credential_kind === "password" ? "password" : "legacyCredentialLogin")}<PasswordInput normalize value={password} onChange={setPassword} errorMessage={text("passwordLengthError")} /></label>
               <label>{text("totp")}<input required inputMode="numeric" pattern="[0-9]{6}" value={totp} onChange={(event) => setTotp(event.target.value)} /></label>
               <button>{text("unlock")}</button>
             </form>
@@ -1235,19 +1247,19 @@ export default function App() {
         </section>
       )}
 
-      {token && (
-        <>
-          {isTauri() && !ownerStatus?.windows_registered && (
+      {token && isTauri() && !ownerStatus?.windows_registered && (
             <form className="card narrow" onSubmit={(event) => {
               event.preventDefault();
               void registerWindowsCredential();
             }}>
               <h2>{text("registerWindowsHello")}</h2>
-              <p>{text("registerWindowsHelloHint")}</p>
+              <p>{text(windowsSetupPending ? "windowsSetupRegistrationHint" : "registerWindowsHelloHint")}</p>
               <label>{text("totp")}<input required inputMode="numeric" pattern="[0-9]{6}" value={totp} onChange={(event) => setTotp(event.target.value)} /></label>
               <button disabled={windowsBusy}>{windowsBusy ? text("windowsWorking") : text("registerWindowsHello")}</button>
             </form>
-          )}
+      )}
+      {token && !windowsSetupPending && (
+        <>
           <section className="card">
             <h2>{text("sqlcipherTestTitle")}</h2>
             <p>{text("sqlcipherTestHint")}</p>

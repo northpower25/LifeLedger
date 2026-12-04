@@ -22,7 +22,7 @@ test("desktop creates a file backup and validates the selected file", async () =
   mocks.save.mockResolvedValue("C:\\synthetic.llbackup");
   mocks.open.mockResolvedValue("C:\\synthetic.llbackup");
   mocks.api.mockImplementation(async (path: string) => {
-    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true, credential_kind: "password" };
     if (path === "/owner/unlock") return { access_token: "synthetic-token" };
     if (path === "/backup/history" || path === "/patients") return [];
     if (path === "/backup/file" || path === "/backup/file/validate") return undefined;
@@ -51,7 +51,7 @@ test("desktop creates a file backup and validates the selected file", async () =
 
 test("an audit failure during login is visible in both languages", async () => {
   mocks.api.mockImplementation(async (path: string) => {
-    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true, credential_kind: "password" };
     if (path === "/owner/unlock") return {
       access_token: "synthetic-token",
       security_warning: "authentication_audit_unavailable",
@@ -74,7 +74,7 @@ test("locking refreshes Windows login availability from the identity store", asy
   mocks.api.mockImplementation(async (path: string) => {
     if (path === "/owner/status") {
       statusRequests += 1;
-      return { owner_exists: true, owner_confirmed: true, windows_registered: statusRequests > 1 };
+      return { owner_exists: true, owner_confirmed: true, credential_kind: "password", windows_registered: statusRequests > 1 };
     }
     if (path === "/owner/unlock") return { access_token: "synthetic-token" };
     if (path === "/owner/lock") return undefined;
@@ -97,13 +97,17 @@ test("Windows-first setup offers Windows Hello after registration and logout", a
   let created = false;
   let confirmed = false;
   let registered = false;
+  let cancelRegistration = true;
   mocks.invoke.mockImplementation(async (command: string) => {
-    if (command === "windows_hello_register") return { credential_id: "id", public_key: "key" };
+    if (command === "windows_hello_register") {
+      if (cancelRegistration) throw "windows_hello_create_user_canceled";
+      return { credential_id: "id", public_key: "key" };
+    }
     if (command === "windows_hello_sign") return { signature: "signature" };
     throw new Error(`Unexpected command: ${command}`);
   });
   mocks.api.mockImplementation(async (path: string) => {
-    if (path === "/owner/status") return { owner_exists: created, owner_confirmed: confirmed, windows_registered: registered };
+    if (path === "/owner/status") return { owner_exists: created, owner_confirmed: confirmed, credential_kind: "recovery", windows_registered: registered };
     if (path === "/owner/setup/windows") {
       created = true;
       return { totp_secret: "TESTSECRET", totp_uri: "otpauth://totp/test?secret=TESTSECRET", recovery_secret: "TEST-RECOVERY-SECRET" };
@@ -117,6 +121,8 @@ test("Windows-first setup offers Windows Hello after registration and logout", a
       registered = true;
       return {};
     }
+    if (path === "/owner/windows/login/challenge") return { credential_id: "id", challenge: "challenge" };
+    if (path === "/owner/windows/login") return { access_token: "windows-token" };
     if (path === "/owner/lock") return undefined;
     if (path === "/backup/history" || path === "/patients") return [];
     throw new Error(`Unexpected request: ${path}`);
@@ -129,12 +135,42 @@ test("Windows-first setup offers Windows Hello after registration and logout", a
   fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
   fireEvent.click(screen.getByRole("button", { name: "Bestätigen" }));
   const register = await screen.findByRole("button", { name: "Windows Hello registrieren" });
+  expect(screen.getByText(/Windows Hello ist noch nicht registriert/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Verschlüsseltes Backup erstellen" })).toBeNull();
+  expect((screen.getByLabelText("Authenticator-Code") as HTMLInputElement).value).toBe("");
   fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "234567" } });
+  fireEvent.click(register);
+  expect((await screen.findByRole("alert")).textContent).toContain("windows_hello_create_user_canceled");
+  expect(screen.getByRole("button", { name: "Windows Hello registrieren" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Verschlüsseltes Backup erstellen" })).toBeNull();
+  cancelRegistration = false;
   fireEvent.click(register);
   await waitFor(() => expect(mocks.api).toHaveBeenCalledWith("/owner/status"));
   await waitFor(() => expect(screen.queryByRole("button", { name: "Windows Hello registrieren" })).toBeNull());
   fireEvent.click(screen.getByRole("button", { name: "Sperren" }));
-  expect(await screen.findByRole("radio", { name: "Windows Hello" })).toBeTruthy();
+  expect((await screen.findByRole("radio", { name: "Windows Hello" }) as HTMLInputElement).checked).toBe(true);
+  expect(screen.queryByRole("radio", { name: "LifeLedger-Passwort" })).toBeNull();
+  expect(screen.getByRole("radio", { name: "Recovery-Secret" })).toBeTruthy();
+  cleanup();
+  render(<App />);
+  expect((await screen.findByRole("radio", { name: "Windows Hello" }) as HTMLInputElement).checked).toBe(true);
+  fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "345678" } });
+  fireEvent.click(screen.getByRole("button", { name: "Windows Hello" }));
+  await waitFor(() => expect(mocks.api).toHaveBeenCalledWith(
+    "/owner/windows/login", expect.objectContaining({ method: "POST" }),
+  ));
+});
+
+test("incomplete Windows setup offers recovery, not an unregistered Hello", async () => {
+  mocks.tauri = true;
+  mocks.api.mockResolvedValue({
+    owner_exists: true, owner_confirmed: true, credential_kind: "recovery",
+    windows_registered: false,
+  });
+  render(<App />);
+  expect(await screen.findByLabelText("Recovery-Secret")).toBeTruthy();
+  expect(screen.queryByRole("radio", { name: "Windows Hello" })).toBeNull();
+  expect(screen.getByText(/Windows Hello wurde noch nicht registriert/)).toBeTruthy();
 });
 
 test("owner password validation counts NFC-normalized codepoints", async () => {
@@ -201,9 +237,13 @@ test("legacy local storage requires explicit discard before setup or recovery", 
 });
 
 test("resuming an already confirmed setup switches to unlock", async () => {
+  let resumed = false;
   mocks.api.mockImplementation(async (path: string) => {
-    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: false, reset_required: false };
-    if (path === "/owner/setup/resume") return { totp_secret: "", totp_uri: "", owner_confirmed: true };
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: resumed, reset_required: false, credential_kind: "password" };
+    if (path === "/owner/setup/resume") {
+      resumed = true;
+      return { totp_secret: "", totp_uri: "", owner_confirmed: true };
+    }
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -217,7 +257,7 @@ test("resuming an already confirmed setup switches to unlock", async () => {
 
 test("backup creation rejects thirteen supplementary Unicode codepoints", async () => {
   mocks.api.mockImplementation(async (path: string) => {
-    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true, credential_kind: "password" };
     if (path === "/owner/unlock") return { access_token: "synthetic-token" };
     if (path === "/backup/history" || path === "/patients") return [];
     throw new Error(`Unexpected request: ${path}`);
@@ -243,7 +283,7 @@ test("a new patient can immediately receive a document and medication even while
   const patientResource = { resourceType: "Patient", id: "new", name: [{ text: "Testperson" }] };
   const records = [{ occurred_at: "2026-01-01T00:00:00Z", resource_type: "Patient", resource: patientResource }];
   mocks.api.mockImplementation(async (path: string, options: RequestInit = {}) => {
-    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true, credential_kind: "password" };
     if (path === "/owner/unlock") return { access_token: "synthetic-token" };
     if (path === "/backup/history") return [];
     if (path === "/patients" && options.method === "POST") return patient;
@@ -333,7 +373,7 @@ test("a delayed timeline response cannot replace the newly selected patient's re
   const second = { id: "second", active: true, current_name: "Beta", previous_names: [], birth_date: "1985-03-10", gender: "unknown", telecom: [], addresses: [] };
   const secondResource = { resourceType: "Patient", id: "second", name: [{ text: "Beta" }] };
   mocks.api.mockImplementation(async (path: string) => {
-    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true, credential_kind: "password" };
     if (path === "/owner/unlock") return { access_token: "synthetic-token" };
     if (path === "/backup/history") return [];
     if (path === "/patients") return [first, second];
@@ -367,7 +407,7 @@ test("patient selection loads editable data and preserves additional contacts an
   };
   const second = { ...first, id: "second", current_name: "Beta", telecom: [], addresses: [] };
   mocks.api.mockImplementation(async (path: string, options: RequestInit = {}) => {
-    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true, credential_kind: "password" };
     if (path === "/owner/unlock") return { access_token: "synthetic-token" };
     if (path === "/backup/history") return [];
     if (path === "/patients") return [first, second];
@@ -404,7 +444,7 @@ test("patient selection loads editable data and preserves additional contacts an
 
 test("German and English country names are stored as ISO codes", async () => {
   mocks.api.mockImplementation(async (path: string, options: RequestInit = {}) => {
-    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true, credential_kind: "password" };
     if (path === "/owner/unlock") return { access_token: "synthetic-token" };
     if (path === "/backup/history" || (path === "/patients" && !options.method)) return [];
     if (path.endsWith("/coverage-dates")) return [];
@@ -463,7 +503,7 @@ test("FHIR import previews unsupported-resource warnings and requires an explici
   };
   let imported = false;
   mocks.api.mockImplementation(async (path: string, options: RequestInit = {}) => {
-    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true, credential_kind: "password" };
     if (path === "/owner/unlock") return { access_token: "synthetic-token" };
     if (path === "/backup/history") return [];
     if (path === "/patients") return imported ? [patient] : [];
@@ -516,7 +556,7 @@ test("FHIR import refreshes the selected patient's editable data immediately aft
     }],
   };
   mocks.api.mockImplementation(async (path: string, options: RequestInit = {}) => {
-    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true, credential_kind: "password" };
     if (path === "/owner/unlock") return { access_token: "synthetic-token" };
     if (path === "/backup/history") return [];
     if (path === "/patients") return [patient(imported ? "female" : "male")];
@@ -577,7 +617,7 @@ test("FHIR import requires explicit conflict and field choices", async () => {
     }],
   };
   mocks.api.mockImplementation(async (path: string, options: RequestInit = {}) => {
-    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true, credential_kind: "password" };
     if (path === "/owner/unlock") return { access_token: "synthetic-token" };
     if (path === "/backup/history" || path === "/patients") return [];
     if (path === "/import/fhir/preview") return preview;
@@ -624,7 +664,7 @@ test("a delayed coverage response cannot replace the newly selected patient's co
   const patient = (id: string) => ({ id, active: true, current_name: id, previous_names: [], birth_date: "1985-03-10", gender: "unknown", telecom: [], addresses: [] });
   const coverage = (id: string) => ({ id, resourceType: "Coverage", status: "active", identifier: [{ system: "urn:lifeledger:coverage:insurance-number", value: id }], payor: [{ display: id }] });
   mocks.api.mockImplementation(async (path: string) => {
-    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true, credential_kind: "password" };
     if (path === "/owner/unlock") return { access_token: "synthetic-token" };
     if (path === "/backup/history") return [];
     if (path === "/patients") return [patient("first"), patient("second")];
@@ -649,7 +689,7 @@ test("coverage dates display known timestamps and do not invent missing cancella
   const patient = { id: "p", active: true, current_name: "Test", previous_names: [], birth_date: "1985-03-10", gender: "unknown", telecom: [], addresses: [] };
   const coverage = { resourceType: "Coverage", id: "c", status: "cancelled", identifier: [{ system: "urn:lifeledger:coverage:insurance-number", value: "ABC" }], payor: [{ display: "Versicherung" }] };
   mocks.api.mockImplementation(async (path: string) => {
-    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true };
+    if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true, credential_kind: "password" };
     if (path === "/owner/unlock") return { access_token: "synthetic-token" };
     if (path === "/backup/history") return [];
     if (path === "/patients") return [patient];
