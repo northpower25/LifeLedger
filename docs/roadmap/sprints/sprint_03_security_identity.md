@@ -45,6 +45,15 @@ müssen identisch validieren. Für inkompatible synthetische Altinstallationen
 werden keine Migrationen gebaut; Testdaten können explizit verworfen und neu
 initialisiert werden, aber niemals stillschweigend.
 
+Der Identity Service speichert TOTP-Seeds, Recovery-Codes und Authenticator-
+Metadaten in einem getrennten lokalen Identity Store, geschützt etwa durch
+DPAPI oder TPM. Die TOTP-Prüfung benötigt keinen Zugriff auf die
+Gesundheitsdatenbank. Die Zielreihenfolge ist LifeLedger-Passwort → TOTP →
+DEK → Session beziehungsweise Windows Hello → Windows-Wrapper → TOTP →
+DEK → Session. Der Windows-Wrapper kann dazu einen separaten
+Schlüsselverschlüsselungsschlüssel schützen; erst dieser öffnet nach TOTP den
+DEK. Diese Zielabläufe sind noch nicht vollständig implementiert.
+
 Recovery ist in zwei getrennte Systeme aufgeteilt:
 
 - **Authentication Recovery:** Recovery-Codes bei Verlust des TOTP-Geräts;
@@ -213,6 +222,17 @@ den Test als erfolgreich, ohne Einzelresultate und Hardwaredaten zu
   Es gibt noch keine Registrierung, Speicherung, API, GUI oder Session-
   Anbindung für diesen Baustein. Windows-Integrationstests erfordern einen
   tatsächlichen Windows-Lauf.
+- **Identity Store vorbereitet, noch nicht integriert:** Ein separater
+  DPAPI-geschützter Baustein speichert den TOTP-Seed und Replay-Stand
+  unabhängig vom Gesundheitsdaten-DEK und aktualisiert den Replay-Stand vor
+  erfolgreicher Rückgabe atomar unter Dateisperre. Ein zweistufiger
+  Windows-Wrapper schützt einen separaten Schlüssel, der den DEK öffnet.
+  Keine dieser Funktionen stellt bereits eine Anmeldung oder Session bereit.
+  Setup, Wiederherstellung, Methodenregistrierung und alle anderen
+  TOTP-Verwendungen müssen auf denselben Zustand umgestellt werden; dabei
+  dürfen Backup-Wiederherstellung oder Dateiaustausch keine verbrauchten
+  Codes wieder aktivieren. Der Schutz von DPAPI gegen Änderungen ist kein
+  allgemeiner kryptografischer Rollback-Schutz.
 - **Nicht umgesetzt:** einzelner vollständig geschützter DEK mit
   Passwort-/Recovery-/Hello-Wrappern sowie das atomare Hinzufügen beider
   Methoden; native Registrierung, Rollback, Wrapper-Verwaltung und
@@ -226,13 +246,10 @@ den Test als erfolgreich, ohne Einzelresultate und Hardwaredaten zu
   gewählten Provider nachgewiesen werden. Ein interaktiver Test auf den
   Zielgeräten bleibt nötig; fehlende PRF-Unterstützung ist für sich genommen
   kein Ausschlussgrund.
-- **Login-Reihenfolge:** Der bestehende TOTP-Schlüssel und sein Replay-Stand
-  liegen in der mit dem DEK verschlüsselten Datenbank. Damit die gewünschte
-  Reihenfolge Hello → TOTP → Windows-Wrapper-Öffnung eingehalten wird, muss
-  ein separat geschützter, manipulations- und replaygeschützter
-  Authentifizierungszustand vor dem DEK-Zugriff integriert werden. Eine
-  erfolgreiche Schlüsselöffnung darf keine Sitzung erzeugen. Das ist noch
-  nicht implementiert.
+- **Login-Reihenfolge:** Der bestehende Login nutzt weiterhin TOTP-Schlüssel
+  und Replay-Stand in der mit dem DEK verschlüsselten Datenbank. Der separate
+  Identity Store muss erst in beide Login-Flows integriert werden; eine
+  erfolgreiche Schlüsselöffnung darf keine Sitzung erzeugen.
 - **Teilweise umgesetzt:** SQLCipher 4.17.0 verschlüsselt die lokale
   Datenbank; Windows-Build und Paketierung wurden in CI geprüft. Separate
   Dokument-Blobs und Backup v3 verwenden AES-256-GCM. Der vollständige

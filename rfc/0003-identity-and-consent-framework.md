@@ -326,6 +326,9 @@ Ersteinrichtung wird eine Methode ausgewählt; weitere Methoden können für
 dieselbe User-ID hinzugefügt und parallel verwendet werden. Die LifeLedger-
 Methode erfordert Benutzername, Passwort und TOTP. Die Windows-Methode
 erfordert den gebundenen lokalen Windows-Benutzer, Windows Hello und TOTP.
+TOTP-Seeds, Recovery-Codes und Authenticator-Metadaten gehören zum getrennt
+geschützten Identity Store und sind vor Öffnung des Gesundheitsdatenspeichers
+verfügbar. Dies ist Zielarchitektur und noch nicht vollständig umgesetzt.
 Ein bloßer Windows-Login reicht nicht. Authentication Recovery (Recovery-Codes
 für verlorenes TOTP-Gerät) und Data Recovery (Backup Recovery Secret) sind
 getrennt zu spezifizieren. Erzeugung, sichere Übergabe, Faktorbindung,

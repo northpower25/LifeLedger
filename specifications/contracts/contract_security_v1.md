@@ -209,6 +209,13 @@ components, Microsoft Accounts, Google Accounts, and external identity
 providers are outside Sprint 03 scope. Windows Hello is a local-device factor;
 recovery must not depend exclusively on one device or TPM.
 
+TOTP seeds, recovery-code verifiers and authenticator metadata are owned by
+the Identity Service and stored separately from health data. The protected
+identity state must be accessible before opening the health-data store. Login
+order is password → TOTP → DEK → session for LifeLedger and Hello → Windows
+wrapper → TOTP → DEK → session for Windows. These are target flows, not a
+claim that the current implementation supports them.
+
 The detailed product requirements are in
 [`identity-authentication-sprint03.md`](../security/identity-authentication-sprint03.md).
 The Windows protocol, DEK wrapping, recovery, and API schemas require a

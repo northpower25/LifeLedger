@@ -63,6 +63,13 @@ Authentication Recovery-Codes bleiben von beiden Data-Recovery-Credentials
 getrennt. Ein erfolgreicher DEK-Unwrap beweist weder Anmeldung noch
 Session-Berechtigung.
 
+Die Zielarchitektur führt TOTP-Seeds, Recovery-Code-Verifikatoren und
+Authenticator-Metadaten in einem getrennt geschützten Identity Store. Der
+Wiederherstellungsablauf muss neue Zugangsdaten registrieren und darf einen
+älteren TOTP-Replay-Stand nicht unbemerkt als aktuellen Zustand aktivieren.
+Die bisherige Backup-Implementierung verwendet noch die Owner-/TOTP-Daten
+aus der Gesundheitsdatenbank und ist nicht auf den neuen Store umgestellt.
+
 **Owner-Entscheidung vom 03.12.2026:** Ein verschlüsseltes Backup darf
 verschlüsselte DEK-Wrapper für die Backup-Passphrase und für das Backup
 Recovery Secret enthalten. Nicht zulässig sind Klartext-DEK, Passwörter,

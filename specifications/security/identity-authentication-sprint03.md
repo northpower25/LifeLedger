@@ -1,6 +1,6 @@
 # Sprint 03 Identity & Authentication Requirements
 
-Version: 0.6
+Version: 0.7
 
 Status: Product and architecture decisions consolidated; implementation
 designs, contract updates, and verification remain as engineering work.
@@ -70,6 +70,24 @@ Windows login or Windows Hello alone is insufficient. TOTP must be verified
 and replay-protected for both methods. This supersedes the earlier optional
 Windows TOTP decision. Password-only LifeLedger access remains prohibited.
 Core authentication must work offline.
+
+The Identity Service stores TOTP seeds, recovery-code verifiers and
+authenticator metadata separately from VitaFabric health data, protected by
+DPAPI, TPM or an equivalent local mechanism. TOTP verification and its replay
+state must be available without opening the health-data store. The existing
+implementation has not yet been migrated to this model.
+
+The target sequence is:
+
+- LifeLedger: verify password → verify TOTP → open DEK → issue session.
+- Windows: verify Hello → open the Windows wrapper → verify TOTP → open DEK →
+  issue session.
+
+For the Windows sequence, the Windows wrapper can protect an independent
+key-encryption key; only after TOTP is verified does that key open the DEK
+envelope. A key becoming available is not itself authentication. Failure to
+persist TOTP replay state prevents a session. Neither the identity store nor
+its rollback or restoration may silently re-enable a consumed TOTP code.
 
 The LifeLedger password must contain at least 14 Unicode code points after
 Unicode NFC normalization. Do not trim it. Client and API must apply the same
@@ -205,12 +223,13 @@ before an implementation is enabled:
   registered authenticator's proof in the trusted service; a frontend-supplied
   boolean or a successful OS login is not a proof. Provider cancellation,
   failure, missing capability or a repeated challenge must fail closed.
-- Independently open the registered, locally protected DEK wrapper using the
+- Independently open the registered, locally protected Windows wrapper using the
   native provider. A wrapper not cryptographically gated by Hello may be
   opened independently by the same OS user; this is a different security
   property than a Hello-protected wrapper and must be documented. Verify
   integrity and owner binding before use.
-- Verify TOTP and persist its replay state before a session is issued.
+- Verify TOTP from the separate identity store and persist its replay state
+  before opening the DEK envelope and issuing a session.
   Neither the proof nor a successful unwrap alone authorizes health-data
   access. Do not expose the unwrapped DEK to the webview or logs.
 - Register, test and atomically activate a new binding without removing
@@ -345,7 +364,10 @@ requirements must be escalated rather than silently decided.
 1. **Identity/API design:** Bind the existing single Owner to the stable
    internal ID and define the username field, uniqueness/normalization, API
    schemas, credential records, and audit/session behavior. Do not conflate
-   display name, username, and internal identity.
+   display name, username, and internal identity. Integrate the separately
+   protected Identity Store into setup, both login methods, backup, recovery,
+   reset and interrupted-transaction handling. The current backend still stores
+   TOTP in the health database.
 2. **Windows factor proof:** Select and verify native APIs/providers that
    support local accounts, the listed Hello methods, passkeys, offline use,
    and Windows 10 22H2+/11. Bind the proof to the LifeLedger user and establish

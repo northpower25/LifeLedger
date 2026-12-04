@@ -11,7 +11,10 @@ import os
 import uuid
 from ctypes import wintypes
 
+from .crypto import decrypt_bytes, encrypt_bytes, new_data_key
+
 _CONTEXT = b"LifeLedger Windows DEK wrapper v1\0"
+_ENVELOPE_CONTEXT = b"LifeLedger Windows DEK envelope v1\0"
 _CRYPTPROTECT_UI_FORBIDDEN = 0x1
 _MAX_WRAPPER_BYTES = 4096
 
@@ -96,6 +99,33 @@ def open_windows_key(wrapped: bytes, owner_id: str, credential_id: str) -> bytes
     if not isinstance(wrapped, bytes) or not 0 < len(wrapped) <= _MAX_WRAPPER_BYTES:
         raise ValueError("Invalid Windows key wrapper length.")
     data_key = _transform(wrapped, _entropy(owner_id, credential_id), protect=False)
+    if len(data_key) != 32:
+        raise WindowsKeyWrapperError("Invalid unwrapped data key length.")
+    return data_key
+
+
+def create_windows_dek_envelope(
+    data_key: bytes, owner_id: str, credential_id: str
+) -> tuple[bytes, bytes]:
+    """Protect an independent wrapping key and wrap the DEK under that key."""
+    if not isinstance(data_key, bytes) or len(data_key) != 32:
+        raise ValueError("A 256-bit data key is required.")
+    associated_data = _ENVELOPE_CONTEXT + _entropy(owner_id, credential_id)
+    wrapping_key = new_data_key()
+    protected_key = protect_windows_key(wrapping_key, owner_id, credential_id)
+    return protected_key, encrypt_bytes(wrapping_key, data_key, associated_data)
+
+
+def open_windows_dek_envelope(
+    wrapping_key: bytes, wrapped_dek: bytes, owner_id: str, credential_id: str
+) -> bytes:
+    """Open the DEK envelope; the caller must independently verify all factors."""
+    if not isinstance(wrapping_key, bytes) or len(wrapping_key) != 32:
+        raise ValueError("A 256-bit wrapping key is required.")
+    if not isinstance(wrapped_dek, bytes) or len(wrapped_dek) != 60:
+        raise ValueError("Invalid DEK envelope length.")
+    associated_data = _ENVELOPE_CONTEXT + _entropy(owner_id, credential_id)
+    data_key = decrypt_bytes(wrapping_key, wrapped_dek, associated_data)
     if len(data_key) != 32:
         raise WindowsKeyWrapperError("Invalid unwrapped data key length.")
     return data_key

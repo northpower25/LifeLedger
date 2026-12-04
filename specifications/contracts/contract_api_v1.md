@@ -260,6 +260,13 @@ Windows user and the LifeLedger password method require TOTP. API
 request/response shapes, crash-safe rollback and
 native-provider cleanup are implementation design tasks.
 
+TOTP seeds and replay state belong to a protected Identity Store separate from
+the health-data database. TOTP must be verified before opening the health
+DEK. The Windows flow opens its local wrapper after Hello and before TOTP;
+the wrapper may protect a separate key-encryption key rather than the DEK
+directly. A session requires all configured factor checks, replay persistence,
+and successful DEK opening. These flows are not yet exposed by the current API.
+
 Sprint 03 supports only local Windows accounts on Windows 10 22H2+ and
 Windows 11; Microsoft Accounts, Entra ID, Active Directory, domain and hybrid
 accounts are excluded. LifeLedger password validation is Unicode NFC, no

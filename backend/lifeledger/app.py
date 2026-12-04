@@ -88,6 +88,7 @@ from .fhir_import import (
 )
 from .sqlcipher_test import SqlcipherTestError, run_sqlcipher_test
 from .sqlcipher_driver import sqlite
+from .totp import totp_step as _totp_step
 
 PHONE_PATTERN = re.compile(r"^\+?[0-9 ()\-]{3,30}$")
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -354,17 +355,6 @@ def _open_resource(
     key: bytes, table: str, resource_id: str, payload: bytes
 ) -> dict[str, Any]:
     return _open(key, table, resource_id, payload)["resource"]
-
-
-def _totp_step(secret: str, code: str, last_step: int | None) -> int | None:
-    current_step = int(time.time() // 30)
-    totp = pyotp.TOTP(secret)
-    for candidate in range(current_step - 1, current_step + 2):
-        if (last_step is None or candidate > last_step) and hmac.compare_digest(
-            totp.at(candidate * 30), code
-        ):
-            return candidate
-    return None
 
 
 class OwnerSetup(BaseModel):
