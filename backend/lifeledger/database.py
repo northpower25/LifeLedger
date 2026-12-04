@@ -89,9 +89,13 @@ def unlock_database_key(
             or record.get("cipher") != "AES-256-GCM"
         ):
             raise DatabaseBootstrapError("unsupported database bootstrap")
-        salt = b64decode(record["salt"])
-        wrapped_key = b64decode(record["wrapped_dek"])
-        if len(salt) != 16 or len(wrapped_key) != 60:
+        wrappers = [(b64decode(record["salt"]), b64decode(record["wrapped_dek"]))]
+        additional = record.get("additional_password")
+        if additional is not None:
+            if not isinstance(additional, dict) or set(additional) != {"salt", "wrapped_dek"}:
+                raise DatabaseBootstrapError("invalid additional password wrapper")
+            wrappers.append((b64decode(additional["salt"]), b64decode(additional["wrapped_dek"])))
+        if any(len(salt) != 16 or len(wrapped) != 60 for salt, wrapped in wrappers):
             raise DatabaseBootstrapError("invalid database bootstrap")
     except FileNotFoundError as exc:
         raise DatabaseBootstrapError("database bootstrap is missing") from exc
@@ -107,17 +111,19 @@ def unlock_database_key(
             raise
         raise DatabaseBootstrapError("invalid database bootstrap") from exc
 
-    try:
-        data_key = decrypt_bytes(
-            derive_key(password, salt),
-            wrapped_key,
-            f"owner-key:{record['owner_id']}".encode(),
-        )
-    except (InvalidTag, ValueError):
-        return None
-    if len(data_key) != 32:
-        raise DatabaseBootstrapError("invalid database key length")
-    return record["owner_id"], data_key
+    for salt, wrapped_key in wrappers:
+        try:
+            data_key = decrypt_bytes(
+                derive_key(password, salt),
+                wrapped_key,
+                f"owner-key:{record['owner_id']}".encode(),
+            )
+        except (InvalidTag, ValueError):
+            continue
+        if len(data_key) != 32:
+            raise DatabaseBootstrapError("invalid database key length")
+        return record["owner_id"], data_key
+    return None
 
 
 def write_bootstrap(
@@ -128,6 +134,7 @@ def write_bootstrap(
     wrapped_key: bytes,
     owner_confirmed: bool,
     credential_kind: Literal["password", "recovery", "unknown"] = "unknown",
+    additional_password: dict[str, str] | None = None,
 ) -> None:
     if credential_kind not in ("password", "recovery", "unknown"):
         raise ValueError("Invalid bootstrap credential kind.")
@@ -147,6 +154,14 @@ def write_bootstrap(
         "salt": b64encode(salt),
         "wrapped_dek": b64encode(wrapped_key),
     }
+    if additional_password is not None:
+        if (
+            set(additional_password) != {"salt", "wrapped_dek"}
+            or len(b64decode(additional_password["salt"])) != 16
+            or len(b64decode(additional_password["wrapped_dek"])) != 60
+        ):
+            raise ValueError("Invalid additional password wrapper.")
+        record["additional_password"] = additional_password
     destination = bootstrap_path(path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(record, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -235,6 +250,24 @@ def read_bootstrap_credential_kind(
         return kind
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, AttributeError) as exc:
         raise DatabaseBootstrapError("invalid database bootstrap") from exc
+
+
+def read_additional_password_wrapper(path: str | Path) -> dict[str, str] | None:
+    if not read_bootstrap_status(path)[0]:
+        raise DatabaseBootstrapError("database bootstrap is missing")
+    try:
+        record = json.loads(bootstrap_path(path).read_text(encoding="utf-8"))
+        wrapper = record.get("additional_password")
+        if wrapper is not None and (
+            not isinstance(wrapper, dict)
+            or set(wrapper) != {"salt", "wrapped_dek"}
+            or len(b64decode(wrapper["salt"])) != 16
+            or len(b64decode(wrapper["wrapped_dek"])) != 60
+        ):
+            raise DatabaseBootstrapError("invalid additional password wrapper")
+        return wrapper
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        raise DatabaseBootstrapError("invalid additional password wrapper") from exc
 
 
 def connect(

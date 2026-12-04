@@ -173,6 +173,46 @@ test("incomplete Windows setup offers recovery, not an unregistered Hello", asyn
   expect(screen.getByText(/Windows Hello wurde noch nicht registriert/)).toBeTruthy();
 });
 
+test("adds a password to the same Windows-first owner and exposes all available methods", async () => {
+  mocks.tauri = true;
+  let added = false;
+  mocks.invoke.mockResolvedValue({ signature: "signature" });
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") return {
+      owner_exists: true, owner_confirmed: true, credential_kind: "recovery",
+      windows_registered: true, additional_password_registered: added,
+    };
+    if (path === "/owner/windows/login/challenge" || path === "/owner/password/challenge")
+      return { credential_id: "id", challenge: "challenge" };
+    if (path === "/owner/windows/login") return { access_token: "synthetic-token" };
+    if (path === "/owner/password") {
+      added = true;
+      return {};
+    }
+    if (path === "/owner/lock") return undefined;
+    if (path === "/backup/history" || path === "/patients") return [];
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Authenticator-Code"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Windows Hello" }));
+  const form = (await screen.findByRole("button", { name: "LifeLedger-Passwort hinzufügen" })).closest("form")!;
+  fireEvent.change(within(form).getByLabelText("Passwort (mindestens 14 Zeichen)"), { target: { value: "Synthetic-Password-42!" } });
+  fireEvent.change(within(form).getByLabelText("Passwort wiederholen"), { target: { value: "Synthetic-Password-42!" } });
+  fireEvent.change(within(form).getByLabelText("Authenticator-Code"), { target: { value: "234567" } });
+  fireEvent.submit(form);
+  await waitFor(() => expect(mocks.api).toHaveBeenCalledWith(
+    "/owner/password", expect.objectContaining({ method: "POST" }), "synthetic-token",
+  ));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "LifeLedger-Passwort hinzufügen" })).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Sperren" }));
+  expect(await screen.findByRole("radio", { name: "LifeLedger-Passwort" })).toBeTruthy();
+  expect(screen.getByRole("radio", { name: "Windows Hello" })).toBeTruthy();
+  expect(screen.getByRole("radio", { name: "Recovery-Secret" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("radio", { name: "LifeLedger-Passwort" }));
+  expect(screen.getByLabelText("Passwort (mindestens 14 Zeichen)")).toBeTruthy();
+});
+
 test("owner password validation counts NFC-normalized codepoints", async () => {
   mocks.api.mockResolvedValue({ owner_exists: false, owner_confirmed: false });
   render(<App />);

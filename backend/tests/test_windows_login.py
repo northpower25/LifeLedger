@@ -336,3 +336,131 @@ def test_windows_api_registration_login_and_logout_end_to_end(
         assert restarted_status.status_code == 200
         assert restarted_status.json()["windows_registered"] is True
         assert restarted_status.json()["credential_kind"] == expected_kind
+
+
+def test_add_password_preserves_windows_and_recovery_and_backup(tmp_path, monkeypatch):
+    protection_key = AESGCM.generate_key(bit_length=256)
+
+    def transform(value, entropy, *, protect):
+        if protect:
+            nonce = os.urandom(12)
+            return nonce + AESGCM(protection_key).encrypt(nonce, value, entropy)
+        return AESGCM(protection_key).decrypt(value[:12], value[12:], entropy)
+
+    monkeypatch.setattr(identity_module, "_transform", transform)
+    monkeypatch.setattr(wrapper_module, "_transform", transform)
+    clock = [1_800_000_000]
+    verify_totp = lambda secret, code, last_step, *, now=None: totp_module.totp_step(
+        secret, code, last_step, now=clock[0]
+    )
+    monkeypatch.setattr(app_module, "_totp_step", verify_totp)
+    monkeypatch.setattr(identity_module, "totp_step", verify_totp)
+    database = tmp_path / "source.sqlite3"
+    client = TestClient(create_app(database, dev_api=True))
+    setup = client.post("/api/v1/owner/setup/windows", json={"display_name": "Test"}).json()
+    recovery, seed = setup["recovery_secret"], setup["totp_secret"]
+    code = lambda: pyotp.TOTP(seed).at(clock[0])
+    confirmed = client.post("/api/v1/owner/setup/confirm", json={"password": recovery, "code": code()})
+    assert confirmed.status_code == 200
+    headers = {"Authorization": f"Bearer {confirmed.json()['access_token']}"}
+    patient = client.post("/api/v1/patients", headers=headers, json={
+        "current_name": "Synthetic", "previous_names": [], "birth_date": "1985-03-10",
+        "gender": "unknown", "telecom": [], "addresses": [], "synthetic": True,
+    }).json()
+    private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public = private.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    encode = lambda value: base64.b64encode(value).decode("ascii")
+    credential = {"credential_id": str(uuid.uuid4()), "public_key": encode(public)}
+    challenge = client.post("/api/v1/owner/windows/register/challenge", headers=headers, json=credential).json()["challenge"]
+    clock[0] += 30
+    registration = client.post("/api/v1/owner/windows/register", headers=headers, json={
+        **credential, "challenge": challenge,
+        "signature": encode(_sign(private, base64.b64decode(challenge))), "code": code(),
+    })
+    assert registration.status_code == 200
+    new_password = "Synthetic-Password-42!"
+    challenge = client.post("/api/v1/owner/password/challenge", headers=headers).json()["challenge"]
+    payload = {
+        "password": new_password, "challenge": challenge,
+        "signature": encode(_sign(private, base64.b64decode(challenge))), "code": code(),
+    }
+    assert client.post("/api/v1/owner/password", json=payload).status_code == 401
+    assert client.post("/api/v1/owner/password", headers=headers, json={**payload, "password": "12345678901112"}).status_code == 400
+    assert client.post("/api/v1/owner/password", headers=headers, json=payload).status_code == 401
+    assert client.get("/api/v1/owner/status").json()["additional_password_registered"] is False
+    challenge = client.post("/api/v1/owner/password/challenge", headers=headers).json()["challenge"]
+    clock[0] += 30
+    payload.update(challenge=challenge, signature=encode(_sign(private, b"wrong challenge")), code=code())
+    assert client.post("/api/v1/owner/password", headers=headers, json=payload).status_code == 401
+    assert client.get("/api/v1/owner/status").json()["additional_password_registered"] is False
+    challenge = client.post("/api/v1/owner/password/challenge", headers=headers).json()["challenge"]
+    payload.update(challenge=challenge, signature=encode(_sign(private, base64.b64decode(challenge))), code=code())
+    with monkeypatch.context() as patch:
+        def fail_write(*args, **kwargs):
+            raise OSError("simulated write failure")
+        patch.setattr(app_module, "write_bootstrap", fail_write)
+        assert client.post("/api/v1/owner/password", headers=headers, json=payload).status_code == 503
+    assert client.get("/api/v1/owner/status").json()["additional_password_registered"] is False
+    assert unlock_database_key(database, new_password) is None
+    assert unlock_database_key(database, recovery) is not None
+    challenge = client.post("/api/v1/owner/password/challenge", headers=headers).json()["challenge"]
+    clock[0] += 30
+    payload.update(challenge=challenge, signature=encode(_sign(private, base64.b64decode(challenge))), code=code())
+    added = client.post("/api/v1/owner/password", headers=headers, json=payload)
+    assert added.status_code == 200, added.text
+    assert client.get("/api/v1/owner/status").json()["additional_password_registered"] is True
+    assert client.post("/api/v1/owner/password", headers=headers, json=payload).status_code == 401
+    backup_password = "Synthetic-backup-42!"
+    backup = client.post("/api/v1/backup", headers=headers, json={"passphrase": backup_password})
+    assert backup.status_code == 200
+    file_path = tmp_path / "backup.llbackup"
+    file_backup = client.post("/api/v1/backup/file", headers=headers, json={"passphrase": backup_password, "path": str(file_path)})
+    assert file_backup.status_code == 204, file_backup.text
+    assert client.post("/api/v1/owner/lock", headers=headers).status_code == 204
+    clock[0] += 30
+    local = client.post("/api/v1/owner/unlock", json={"password": new_password, "code": code()})
+    assert local.status_code == 200, local.text
+    local_headers = {"Authorization": f"Bearer {local.json()['access_token']}"}
+    assert client.get("/api/v1/patients", headers=local_headers).json()[0]["id"] == patient["id"]
+    assert client.post("/api/v1/owner/lock", headers=local_headers).status_code == 204
+    clock[0] += 30
+    recovered_login = client.post("/api/v1/owner/unlock", json={"password": recovery, "code": code()})
+    assert recovered_login.status_code == 200
+    client.post("/api/v1/owner/lock", headers={"Authorization": f"Bearer {recovered_login.json()['access_token']}"})
+    restarted = TestClient(create_app(database, dev_api=True))
+    clock[0] += 30
+    wrong = restarted.post("/api/v1/owner/unlock", json={"password": "Wrong-password-42!", "code": code()})
+    assert wrong.status_code == 401
+    login_challenge = restarted.post("/api/v1/owner/windows/login/challenge").json()["challenge"]
+    hello = restarted.post("/api/v1/owner/windows/login", json={
+        "challenge": login_challenge,
+        "signature": encode(_sign(private, base64.b64decode(login_challenge))),
+        "code": code(),
+    })
+    assert hello.status_code == 200, hello.text
+    assert restarted.get("/api/v1/patients", headers={
+        "Authorization": f"Bearer {hello.json()['access_token']}"
+    }).json()[0]["id"] == patient["id"]
+
+    for mode in ("inline", "file"):
+        restored = TestClient(create_app(tmp_path / f"restored-{mode}.sqlite3", dev_api=True))
+        if mode == "inline":
+            result = restored.post("/api/v1/backup/recover", json={
+                "passphrase": backup_password, "backup_base64": backup.json()["backup_base64"],
+            })
+        else:
+            result = restored.post("/api/v1/backup/file/recover", json={
+                "passphrase": backup_password, "path": str(file_path),
+            })
+        assert result.status_code == 204, result.text
+        assert restored.get("/api/v1/owner/status").json()["additional_password_registered"] is True
+        clock[0] += 30
+        login = restored.post("/api/v1/owner/unlock", json={"password": new_password, "code": code()})
+        assert login.status_code == 200, login.text
+        restored_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        assert restored.get("/api/v1/patients", headers=restored_headers).json()[0]["id"] == patient["id"]
+        restored.post("/api/v1/owner/lock", headers=restored_headers)
+        clock[0] += 30
+        assert restored.post("/api/v1/owner/unlock", json={"password": recovery, "code": code()}).status_code == 200

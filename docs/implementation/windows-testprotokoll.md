@@ -249,8 +249,18 @@ beschreiben den verbleibenden Same-User-Vorbehalt.
 - Nach dem Sperren liest der Client den Anmeldestatus erneut vom Identity Store.
   Beim Windows-Erstsetup W20 nach Registrierung und Sperren erneut testen; ob
   das den auf realer Hardware gemeldeten Fehler behebt, ist noch nicht bestätigt.
-- Eine nachträgliche LifeLedger-Passwortanmeldung für einen Windows-Erstsetup-
-  Owner ist noch nicht implementiert. Das Recovery-Secret bleibt unverändert.
+- Nach Windows-Erstsetup kann im entsperrten Client ein LifeLedger-Passwort
+  hinzugefügt werden. Dazu sind ein neuer TOTP-Code und eine erneute Windows-
+  Hello-Bestätigung erforderlich. Beim nächsten Entsperren stehen Passwort,
+  Windows Hello und Recovery-Secret getrennt zur Auswahl; TOTP bleibt Pflicht.
+  Das Passwort öffnet dieselbe Owner-ID und denselben DEK. Das Recovery-Secret
+  bleibt erhalten. Ein anschließend erstelltes Backup enthält den zusätzlichen
+  Wrapper; ältere Backups enthalten ihn nicht.
+- Der zusätzliche Argon2id-Wrapper kann Passwortanmeldungen verlängern. Bei
+  fehlgeschlagener Einrichtung bleibt der bisherige Zugang erhalten; wegen
+  TOTP-Replay-Schutz ist für einen erneuten Versuch ggf. ein neuer Code nötig.
+- Ein Passkey als Alternative zu TOTP ist noch nicht implementiert. Windows
+  Hello ist nicht automatisch ein unabhängiger zweiter Faktor.
 - Der Bootstrap speichert für neue Konten, ob der passwortbasierte Wrapper ein
   LifeLedger-Passwort oder ein Recovery-Secret verwendet. Bei älteren Konten
   und nach einer Backup-Wiederherstellung ist der Typ unbekannt und wird als

@@ -62,6 +62,7 @@ from .database import (
     initialize as initialize_database,
     read_bootstrap_status,
     read_bootstrap_credential_kind,
+    read_additional_password_wrapper,
     read_bootstrap_owner_id as _bootstrap_owner_id,
     transaction as encrypted_transaction,
     unlock_database_key,
@@ -302,6 +303,7 @@ BACKUP_AAD = b"LifeLedger backup envelope v2"
 LOGGER = logging.getLogger(__name__)
 MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 MAX_BACKUP_DATABASE_BYTES = 64 * 1024 * 1024
+BACKUP_PASSWORD_WRAPPER_KEY = "backup_additional_password_wrapper_v1"
 SESSION_LIFETIME = timedelta(minutes=30)
 CAPABILITIES = {
     "Patient": {"read": "READ_PATIENT", "write": "WRITE_PATIENT"},
@@ -421,6 +423,10 @@ class WindowsLoginRequest(BaseModel):
     challenge: Annotated[str, StringConstraints(min_length=32, max_length=512)]
     signature: Annotated[str, StringConstraints(min_length=256, max_length=1024)]
     code: Annotated[str, StringConstraints(pattern=r"^\d{6}$")]
+
+
+class AdditionalPasswordRegistration(WindowsLoginRequest):
+    password: NEW_PASSWORD
 
 
 class SetupResume(BaseModel):
@@ -840,7 +846,12 @@ def copy_backup_tables(
         if table == "identity_owner" and not include_owner:
             continue
         order = " ORDER BY rowid" if table == "audit" else ""
-        cursor = source.execute(f'SELECT * FROM "{table}"{order}')
+        if table == "metadata" and not include_owner:
+            cursor = source.execute(
+                'SELECT * FROM metadata WHERE key != ?', (BACKUP_PASSWORD_WRAPPER_KEY,)
+            )
+        else:
+            cursor = source.execute(f'SELECT * FROM "{table}"{order}')
         placeholders = ", ".join("?" for _ in cursor.description)
         while rows := cursor.fetchmany(128):
             target.executemany(f'INSERT INTO "{table}" VALUES ({placeholders})', rows)
@@ -889,6 +900,7 @@ class OwnerStatusResponse(BaseModel):
     reset_required: bool = False
     windows_registered: bool = False
     credential_kind: Literal["password", "recovery", "unknown"] = "unknown"
+    additional_password_registered: bool = False
 
 
 class SqlcipherDiagnosticResponse(BaseModel):
@@ -1666,6 +1678,50 @@ def create_app(
         with database_state_lock, encrypted_transaction(path, selected_key) as opened:
             yield opened
 
+    def unlock_owner_credential(owner: sqlite.Row, password: str, data_key: bytes) -> bytes | None:
+        if _unlock_key(owner, password, data_key) is not None:
+            return data_key
+        wrapper = read_additional_password_wrapper(db_path)
+        if wrapper is None:
+            return None
+        try:
+            candidate = decrypt_bytes(
+                derive_key(password, b64decode(wrapper["salt"])),
+                b64decode(wrapper["wrapped_dek"]),
+                f"owner-key:{owner['owner_id']}".encode(),
+            )
+        except (InvalidTag, ValueError):
+            return None
+        return data_key if hmac.compare_digest(candidate, data_key) else None
+
+    def snapshot_password_wrapper(snapshot: sqlite.Connection) -> None:
+        wrapper = read_additional_password_wrapper(db_path)
+        if wrapper is not None:
+            snapshot.execute(
+                "INSERT OR REPLACE INTO metadata(key, value) VALUES (?, ?)",
+                (BACKUP_PASSWORD_WRAPPER_KEY, json.dumps(wrapper, sort_keys=True)),
+            )
+
+    def extract_snapshot_password_wrapper(snapshot: sqlite.Connection) -> dict[str, str] | None:
+        row = snapshot.execute(
+            "SELECT value FROM metadata WHERE key = ?", (BACKUP_PASSWORD_WRAPPER_KEY,)
+        ).fetchone()
+        if row is None:
+            return None
+        try:
+            wrapper = json.loads(row["value"])
+            if (
+                not isinstance(wrapper, dict)
+                or set(wrapper) != {"salt", "wrapped_dek"}
+                or len(b64decode(wrapper["salt"])) != 16
+                or len(b64decode(wrapper["wrapped_dek"])) != 60
+            ):
+                raise ValueError("Invalid backup password wrapper.")
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+            raise ValueError("Invalid backup password wrapper.") from exc
+        snapshot.execute("DELETE FROM metadata WHERE key = ?", (BACKUP_PASSWORD_WRAPPER_KEY,))
+        return wrapper
+
     @app.exception_handler(HTTPException)
     async def api_http_error(request: Request, exc: HTTPException) -> JSONResponse:
         code = str(exc.detail) if isinstance(exc.detail, str) else "request_failed"
@@ -1809,6 +1865,9 @@ def create_app(
             windows_registered=windows_registered,
             credential_kind=(
                 read_bootstrap_credential_kind(db_path) if owner_exists else "unknown"
+            ),
+            additional_password_registered=(
+                read_additional_password_wrapper(db_path) is not None if owner_exists else False
             ),
         )
 
@@ -2015,6 +2074,78 @@ def create_app(
             security_warning=None if audit_recorded else "authentication_audit_unavailable",
         )
 
+    @app.post("/api/v1/owner/password/challenge", tags=["Owner"])
+    @serialized_database_state
+    def additional_password_challenge(session: SessionDependency) -> dict[str, str]:
+        try:
+            identity = IdentityStore(identity_path, session.owner_id)
+            binding = identity.windows_binding()
+            challenge = hello_challenges.issue(
+                session.owner_id, binding["credential_id"], "reauthenticate",
+                binding["public_key"], binding["algorithm"],
+            )
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "windows_authenticator_not_registered"
+            ) from exc
+        return {"credential_id": binding["credential_id"], "challenge": b64encode(challenge)}
+
+    @app.post("/api/v1/owner/password", tags=["Owner"])
+    @serialized_database_state
+    def add_owner_password(
+        request: AdditionalPasswordRegistration, session: SessionDependency
+    ) -> dict[str, str | None]:
+        try:
+            identity = IdentityStore(identity_path, session.owner_id)
+            binding = identity.windows_binding()
+            challenge = b64decode(request.challenge)
+            signature = b64decode(request.signature)
+            if not hello_challenges.verify(
+                challenge, signature, session.owner_id, binding["credential_id"],
+                "reauthenticate", binding["public_key"],
+            ):
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "windows_authentication_failed")
+            if not identity.verify_and_consume(request.code):
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code")
+            if read_bootstrap_credential_kind(db_path) != "recovery":
+                raise HTTPException(status.HTTP_409_CONFLICT, "password_setup_not_available")
+            if read_additional_password_wrapper(db_path) is not None:
+                raise HTTPException(status.HTTP_409_CONFLICT, "password_already_registered")
+            if unlock_database_key(db_path, request.password) is not None:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "password_matches_recovery")
+            with transaction(db_path, session.key) as connection:
+                owner = _owner_row(connection)
+                if owner is None or not owner["confirmed"] or owner["owner_id"] != session.owner_id:
+                    raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
+                owner_salt = bytes(owner["kdf_salt"])
+                owner_wrapped = bytes(owner["wrapped_key"])
+            salt, wrapped = create_database_key_wrapper(session.owner_id, request.password, session.key)
+            opened = decrypt_bytes(
+                derive_key(request.password, salt), wrapped,
+                f"owner-key:{session.owner_id}".encode(),
+            )
+            if not hmac.compare_digest(opened, session.key):
+                raise RuntimeError("New password wrapper verification failed.")
+            write_bootstrap(
+                db_path, owner_id=session.owner_id, salt=owner_salt,
+                wrapped_key=owner_wrapped, owner_confirmed=True,
+                credential_kind="recovery",
+                additional_password={"salt": b64encode(salt), "wrapped_dek": b64encode(wrapped)},
+            )
+            with transaction(db_path, session.key) as connection:
+                audit_recorded = _authentication_audit(
+                    connection, session.owner_id, session.key, "OWNER_PASSWORD_ADDED"
+                )
+        except HTTPException:
+            raise
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE, "password_registration_failed"
+            ) from exc
+        if not audit_recorded:
+            _report_authentication_audit_failure("OWNER_PASSWORD_ADDED")
+        return {"security_warning": None if audit_recorded else "authentication_audit_unavailable"}
+
     @app.post(
         "/api/v1/owner/setup",
         status_code=status.HTTP_201_CREATED,
@@ -2197,6 +2328,7 @@ def create_app(
                 wrapped_key=owner_wrapped_key,
                 owner_confirmed=True,
                 credential_kind=read_bootstrap_credential_kind(db_path),
+                additional_password=read_additional_password_wrapper(db_path),
             )
         return {
             "totp_secret": secret,
@@ -2329,7 +2461,7 @@ def create_app(
                 or owner["owner_id"] != bootstrap_owner_id
             ):
                 raise HTTPException(status.HTTP_409_CONFLICT, "owner_setup_required")
-            if _unlock_key(owner, request.password, data_key) is None:
+            if unlock_owner_credential(owner, request.password, data_key) is None:
                 raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
             secret = decrypt_bytes(
                 data_key,
@@ -3558,6 +3690,7 @@ def create_app(
         response_model=BackupResponse,
         tags=["Backup"],
     )
+    @serialized_database_state
     def create_backup(
         request: BackupCreate, session: SessionDependency
     ) -> dict[str, str]:
@@ -3588,6 +3721,7 @@ def create_app(
                 )
                 try:
                     source.backup(destination)
+                    snapshot_password_wrapper(destination)
                     destination.commit()
                     verify_integrity(destination)
                 finally:
@@ -3648,6 +3782,7 @@ def create_app(
                     copy = connect_encrypted(snapshot, session.key, create=True)
                     try:
                         source.backup(copy)
+                        snapshot_password_wrapper(copy)
                         copy.commit()
                         verify_integrity(copy)
                         verify_backup_blob_set(copy, session.key, blobs)
@@ -3713,6 +3848,7 @@ def create_app(
             for table in reversed(BACKUP_TABLES):
                 staged.execute(f'DELETE FROM "{table}"')
             copy_backup_tables(source, staged)
+            additional_password = extract_snapshot_password_wrapper(staged)
             owner = _owner_row(staged)
             if owner is None or not owner["confirmed"] or len(owner["kdf_salt"]) != 16 or len(owner["wrapped_key"]) != 60:
                 raise BackupIntegrityError("Invalid backup owner credentials.")
@@ -3726,6 +3862,8 @@ def create_app(
             write_bootstrap(
                 staging, owner_id=owner["owner_id"], salt=bytes(owner["kdf_salt"]),
                 wrapped_key=bytes(owner["wrapped_key"]), owner_confirmed=True,
+                credential_kind="recovery" if additional_password else "unknown",
+                additional_password=additional_password,
             )
         finally:
             staged.close()
@@ -3781,7 +3919,7 @@ def create_app(
                     owner = _owner_row(target)
                     if owner is None or owner["owner_id"] != session.owner_id or not owner["confirmed"]:
                         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
-                    if _unlock_key(owner, request.password, session.key) is None:
+                    if unlock_owner_credential(owner, request.password, session.key) is None:
                         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
                     secret = decrypt_bytes(session.key, owner["totp_ciphertext"], f"owner-totp:{owner['owner_id']}".encode()).decode()
                     step = _totp_step(secret, request.code, owner["last_totp_step"])
@@ -3903,6 +4041,7 @@ def create_app(
                         for table in reversed(BACKUP_TABLES):
                             staged.execute(f'DELETE FROM "{table}"')
                         copy_backup_tables(source, staged)
+                        additional_password = extract_snapshot_password_wrapper(staged)
                         restored_owner = _owner_row(staged)
                         if (
                             restored_owner is None
@@ -3926,6 +4065,8 @@ def create_app(
                         salt=owner_salt,
                         wrapped_key=owner_wrapped_key,
                         owner_confirmed=True,
+                        credential_kind="recovery" if additional_password else "unknown",
+                        additional_password=additional_password,
                     )
                     db_path.parent.mkdir(parents=True, exist_ok=True)
                     recovery_marker = Path(f"{db_path}.recovery-in-progress")
@@ -4007,7 +4148,7 @@ def create_app(
                         raise HTTPException(
                             status.HTTP_401_UNAUTHORIZED, "invalid_credentials"
                         )
-                    current_key = _unlock_key(
+                    current_key = unlock_owner_credential(
                         current_owner, request.password, session.key
                     )
                     if current_key is None:
@@ -4034,6 +4175,7 @@ def create_app(
                         for table in reversed(BACKUP_TABLES):
                             staged.execute(f'DELETE FROM "{table}"')
                         copy_backup_tables(source, staged)
+                        additional_password = extract_snapshot_password_wrapper(staged)
                         restored_owner = _owner_row(staged)
                         if restored_owner is None or not restored_owner["confirmed"]:
                             raise HTTPException(
@@ -4063,6 +4205,8 @@ def create_app(
                         salt=restored_salt,
                         wrapped_key=restored_wrapped_key,
                         owner_confirmed=True,
+                        credential_kind="recovery" if additional_password else "unknown",
+                        additional_password=additional_password,
                     )
                 except (OSError, sqlite.Error, ValueError) as exc:
                     LOGGER.exception("Backup replacement staging failed.")

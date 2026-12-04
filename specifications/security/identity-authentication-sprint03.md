@@ -56,6 +56,15 @@ APIs; those must be selected and verified against these requirements.
 
 ## 2. Authentication methods
 
+**New product decision, not yet implemented:** A registered passkey may be
+selected instead of TOTP as the additional authentication factor, including
+device-bound and synchronized passkeys. The client must warn that a passkey
+unlocked by the same Windows Hello gesture as the primary Windows login is
+not an independent second factor. TOTP remains available. The flows and
+requirements below describe the current TOTP implementation until passkey
+registration, verification and recovery have been implemented and verified;
+do not expose a passkey choice before then.
+
 Both methods are supported for the same internal user:
 
 | Method | Required authentication |
@@ -156,7 +165,12 @@ Hello registration until the identity store confirms it. If registration is
 interrupted, the Recovery-Secret and TOTP can currently open a test session so
 registration can be resumed. This temporary login fallback is not the Backup
 Recovery Secret workflow specified below and is not production recovery.
-Adding a separate LifeLedger password to a Windows-first Owner remains open.
+For Windows-first Owners with a known recovery wrapper, a separate LifeLedger
+password can be added after a fresh Windows Hello proof and TOTP. It wraps the
+same DEK and leaves the recovery wrapper and Windows binding unchanged.
+The existing, reauthenticated session remains active; this client supports
+only one active session. New backups contain the extra encrypted wrapper;
+restoring an older backup restores only credentials present in that snapshot.
 Older bootstrap records and restored backups may lack credential-type metadata;
 the client labels the fallback “password or recovery secret” rather than
 guessing the type.
