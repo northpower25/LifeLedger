@@ -204,6 +204,15 @@ den Test als erfolgreich, ohne Einzelresultate und Hardwaredaten zu
   Registrierung neuer Zugangsdaten. Das Format ist deshalb noch keine
   vollständige Recovery-Funktion; vor Freigabe müssen Format, Schlüssel-
   Rotation und Crash-Verhalten sicherheitsgeprüft werden.
+- **Windows-Wrapper als interner Baustein vorbereitet:** Die Backend-Funktionen
+  `protect_windows_key` und `open_windows_key` schützen einen vorhandenen
+  256-Bit-DEK mit benutzerbezogener Windows-DPAPI. Die IDs des Owners und des
+  Credentials werden als Kontext gebunden. DPAPI ist weder ein Hello-Nachweis
+  noch eine Zusicherung von TPM-Schutz; im Kontext desselben angemeldeten
+  Windows-Benutzers kann der Wrapper unabhängig von Hello geöffnet werden.
+  Es gibt noch keine Registrierung, Speicherung, API, GUI oder Session-
+  Anbindung für diesen Baustein. Windows-Integrationstests erfordern einen
+  tatsächlichen Windows-Lauf.
 - **Nicht umgesetzt:** einzelner vollständig geschützter DEK mit
   Passwort-/Recovery-/Hello-Wrappern sowie das atomare Hinzufügen beider
   Methoden; native Registrierung, Rollback, Wrapper-Verwaltung und
@@ -217,6 +226,13 @@ den Test als erfolgreich, ohne Einzelresultate und Hardwaredaten zu
   gewählten Provider nachgewiesen werden. Ein interaktiver Test auf den
   Zielgeräten bleibt nötig; fehlende PRF-Unterstützung ist für sich genommen
   kein Ausschlussgrund.
+- **Login-Reihenfolge:** Der bestehende TOTP-Schlüssel und sein Replay-Stand
+  liegen in der mit dem DEK verschlüsselten Datenbank. Damit die gewünschte
+  Reihenfolge Hello → TOTP → Windows-Wrapper-Öffnung eingehalten wird, muss
+  ein separat geschützter, manipulations- und replaygeschützter
+  Authentifizierungszustand vor dem DEK-Zugriff integriert werden. Eine
+  erfolgreiche Schlüsselöffnung darf keine Sitzung erzeugen. Das ist noch
+  nicht implementiert.
 - **Teilweise umgesetzt:** SQLCipher 4.17.0 verschlüsselt die lokale
   Datenbank; Windows-Build und Paketierung wurden in CI geprüft. Separate
   Dokument-Blobs und Backup v3 verwenden AES-256-GCM. Der vollständige
