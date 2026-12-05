@@ -3,10 +3,12 @@ import { act, fireEvent, render, screen, waitFor, within, cleanup } from "@testi
 import { afterEach, expect, test, vi } from "vitest";
 import App from "../src/App";
 
-const mocks = vi.hoisted(() => ({ api: vi.fn(), invoke: vi.fn(), open: vi.fn(), save: vi.fn(), tauri: false }));
+const mocks = vi.hoisted(() => ({ api: vi.fn(), invoke: vi.fn(), open: vi.fn(), save: vi.fn(), remove: vi.fn(), tauri: false }));
 vi.mock("../src/api", () => ({ api: mocks.api }));
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => mocks.tauri, invoke: mocks.invoke }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: mocks.open, save: mocks.save }));
+vi.mock("@tauri-apps/plugin-fs", () => ({ writeTextFile: vi.fn(), remove: mocks.remove }));
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ close: vi.fn() }) }));
 
 afterEach(() => {
   cleanup();
@@ -14,8 +16,15 @@ afterEach(() => {
   mocks.invoke.mockReset();
   mocks.open.mockReset();
   mocks.save.mockReset();
+  mocks.remove.mockReset();
   mocks.tauri = false;
 });
+
+async function openSetupWizard() {
+  fireEvent.click(await screen.findByRole("button", {
+    name: "Datenbank-/Benutzeranlage starten",
+  }));
+}
 
 test("desktop creates a file backup and validates the selected file", async () => {
   mocks.tauri = true;
@@ -76,12 +85,15 @@ test("setup registers the selected passkey policy without asking for TOTP", asyn
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
-  fireEvent.click(await screen.findByRole("radio", { name: "Passkey statt TOTP" }));
+  await openSetupWizard();
+  fireEvent.click(screen.getByRole("button", { name: "Weiter" }));
   fireEvent.change(screen.getByLabelText("Anzeigename"), { target: { value: "Test" } });
   fireEvent.change(screen.getByLabelText("Passwort (mindestens 14 Zeichen)"), {
     target: { value: "Synthetic-owner-password1" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Lokalen Owner anlegen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Weiter" }));
+  fireEvent.change(screen.getByLabelText("Zweiter Faktor"), { target: { value: "passkey" } });
+  fireEvent.click(screen.getByRole("button", { name: "Geschützte Datenbank anlegen" }));
   fireEvent.click(await screen.findByRole("button", { name: "Passkey registrieren" }));
   await waitFor(() => expect(mocks.api).toHaveBeenCalledWith(
     "/owner/setup/passkey/confirm",
@@ -116,6 +128,7 @@ test("passkey login requests a Windows assertion and uses TOTP only for combined
     if (path === "/backup/history" || path === "/patients") return [];
     throw new Error(`Unexpected request: ${path}`);
   });
+
   render(<App />);
   fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), {
     target: { value: "Synthetic-owner-password1" },
@@ -138,6 +151,38 @@ test("passkey login requests a Windows assertion and uses TOTP only for combined
     "passkey_authenticate",
     { credentialId: "credential", challenge: "login-challenge" },
   );
+});
+
+test("burger menu separates patient view and guided security settings", async () => {
+  mocks.tauri = true;
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") return {
+      owner_exists: true,
+      owner_confirmed: true,
+      credential_kind: "password",
+      windows_registered: false,
+      mfa_policy: "totp",
+      passkeys: [],
+      totps: [{ id: "totp-1", label: "Primary", created_at: "2026-01-01T00:00:00Z" }],
+    };
+    if (path === "/owner/unlock") return { access_token: "token" };
+    if (path === "/backup/history" || path === "/patients") return [];
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), {
+    target: { value: "synthetic-password" },
+  });
+  fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Anwendungsmenü öffnen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Einstellungen" }));
+  expect(screen.getByText("LifeLedger-Benutzer")).toBeTruthy();
+  expect(screen.getByText("Windows-Hello-Benutzer")).toBeTruthy();
+  expect(screen.getByText("Backup und Wiederherstellung")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "TOTP-Authenticator hinzufügen" }));
+  expect(screen.getByRole("dialog")).toBeTruthy();
+  expect(screen.getByText(/Primäre Anmeldung/)).toBeTruthy();
 });
 
 test("Windows login reauthenticates replacement with Hello and TOTP, not a password", async () => {
@@ -217,7 +262,8 @@ test("locking refreshes Windows login availability from the identity store", asy
   fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), { target: { value: "synthetic-password" } });
   fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
   fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Sperren" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Anwendungsmenü öffnen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Abmelden" }));
   const choice = await screen.findByRole("radio", { name: "Windows Hello" });
   fireEvent.click(choice);
   expect(screen.getByRole("button", { name: "Windows Hello" })).toBeTruthy();
@@ -260,9 +306,12 @@ test("Windows-first setup offers Windows Hello after registration and logout", a
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
-  fireEvent.click(await screen.findByRole("radio", { name: /Windows-Benutzer/ }));
+  await openSetupWizard();
+  fireEvent.change(screen.getByLabelText("Anmeldemethode"), { target: { value: "windows" } });
+  fireEvent.click(screen.getByRole("button", { name: "Weiter" }));
   fireEvent.change(screen.getByLabelText("Anzeigename"), { target: { value: "Test" } });
-  fireEvent.click(screen.getByRole("button", { name: "Lokalen Owner anlegen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Weiter" }));
+  fireEvent.click(screen.getByRole("button", { name: "Geschützte Datenbank anlegen" }));
   fireEvent.click(await screen.findByRole("checkbox", { name: /Recovery-Secret sicher gespeichert/ }));
   fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
   fireEvent.click(screen.getByRole("button", { name: "Bestätigen" }));
@@ -279,7 +328,8 @@ test("Windows-first setup offers Windows Hello after registration and logout", a
   fireEvent.click(register);
   await waitFor(() => expect(mocks.api).toHaveBeenCalledWith("/owner/status"));
   await waitFor(() => expect(screen.queryByRole("button", { name: "Windows Hello registrieren" })).toBeNull());
-  fireEvent.click(screen.getByRole("button", { name: "Sperren" }));
+  fireEvent.click(screen.getByRole("button", { name: "Anwendungsmenü öffnen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Abmelden" }));
   expect((await screen.findByRole("radio", { name: "Windows Hello" }) as HTMLInputElement).checked).toBe(true);
   expect(screen.queryByRole("radio", { name: "LifeLedger-Passwort" })).toBeNull();
   expect(screen.getByRole("radio", { name: "Recovery-Secret" })).toBeTruthy();
@@ -337,7 +387,8 @@ test("adds a password to the same Windows-first owner and exposes all available 
     "/owner/password", expect.objectContaining({ method: "POST" }), "synthetic-token",
   ));
   await waitFor(() => expect(screen.queryByRole("button", { name: "LifeLedger-Passwort hinzufügen" })).toBeNull());
-  fireEvent.click(screen.getByRole("button", { name: "Sperren" }));
+  fireEvent.click(screen.getByRole("button", { name: "Anwendungsmenü öffnen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Abmelden" }));
   expect(await screen.findByRole("radio", { name: "LifeLedger-Passwort" })).toBeTruthy();
   expect(screen.getByRole("radio", { name: "Windows Hello" })).toBeTruthy();
   expect(screen.getByRole("radio", { name: "Recovery-Secret" })).toBeTruthy();
@@ -348,6 +399,8 @@ test("adds a password to the same Windows-first owner and exposes all available 
 test("owner password validation counts NFC-normalized codepoints", async () => {
   mocks.api.mockResolvedValue({ owner_exists: false, owner_confirmed: false });
   render(<App />);
+  await openSetupWizard();
+  fireEvent.click(screen.getByRole("button", { name: "Weiter" }));
   const input = await screen.findByLabelText("Passwort (mindestens 14 Zeichen)") as HTMLInputElement;
 
   fireEvent.change(input, { target: { value: "Ab1!".repeat(3) + "e\u0301" } });
@@ -492,7 +545,9 @@ test("legacy local storage requires explicit discard before setup or recovery", 
   expect(screen.queryByRole("heading", { name: "Aus Backup wiederherstellen" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Synthetische Datenbank verwerfen" }));
   expect(confirm).toHaveBeenCalledOnce();
-  expect(await screen.findByRole("heading", { name: "Lokalen Owner anlegen" })).toBeTruthy();
+  expect(await screen.findByRole("heading", {
+    name: "Datenbank und lokalen Benutzer anlegen",
+  })).toBeTruthy();
 });
 
 test("resuming an already confirmed setup switches to unlock", async () => {

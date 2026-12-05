@@ -1,7 +1,8 @@
 import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { writeTextFile } from "@tauri-apps/plugin-fs";
+import { remove, writeTextFile } from "@tauri-apps/plugin-fs";
 import { QRCodeSVG } from "qrcode.react";
 import { api, FhirResource } from "./api";
 import { backupAge, backupFilename, backupOverdue, BackupEntry } from "./backup";
@@ -217,6 +218,16 @@ function DocumentViewer({
 }
 
 export default function App() {
+  const [workspace, setWorkspace] = useState<"main" | "settings">("main");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [setupWizardOpen, setSetupWizardOpen] = useState(false);
+  const [setupStep, setSetupStep] = useState(0);
+  const [credentialDialog, setCredentialDialog] = useState<
+    "passkey" | "totp" | "remove" | "password" | "changePassword" | "hello" | null
+  >(null);
+  const [backupDialog, setBackupDialog] = useState<"create" | "restore" | null>(null);
+  const [selectedBackup, setSelectedBackup] = useState<BackupEntry | null>(null);
+  const [pendingRemoval, setPendingRemoval] = useState<{ kind: "passkey" | "totp"; id: string; label: string } | null>(null);
   const [locale, setLocale] = useState<Locale>("de");
   const [ownerStatus, setOwnerStatus] = useState<OwnerStatus>();
   const [displayName, setDisplayName] = useState("");
@@ -318,6 +329,15 @@ export default function App() {
       .then(setOwnerStatus)
       .catch(() => setError(text("error")));
   }, [text]);
+
+  useEffect(() => {
+    for (const dialog of document.querySelectorAll<HTMLDialogElement>("dialog[open]")) {
+      if (typeof dialog.showModal === "function") {
+        dialog.close();
+        dialog.showModal();
+      }
+    }
+  }, [setupWizardOpen, credentialDialog, backupDialog]);
 
   useEffect(() => {
     if (
@@ -739,6 +759,7 @@ export default function App() {
       setOwnerStatus(currentStatus);
       setTotp("");
       setWindowsSetupPending(false);
+      setCredentialDialog(null);
     } catch (cause) {
       setError(`${text("windowsRegistrationFailed")} (${errorCode(cause)})`);
     } finally {
@@ -806,6 +827,7 @@ export default function App() {
       setNewLocalPassword("");
       setConfirmLocalPassword("");
       setPasswordRegistrationCode("");
+      setCredentialDialog(null);
     } catch (cause) {
       setError(`${text("addPasswordFailed")} (${errorCode(cause)})`);
     } finally {
@@ -887,6 +909,7 @@ export default function App() {
       setSecurityCode("");
       setOwnerStatus(await api<OwnerStatus>("/owner/status"));
       setToken("");
+      setCredentialDialog(null);
     } catch (cause) {
       setError(`${text("credentialChangeFailed")} (${errorCode(cause)})`);
     } finally {
@@ -934,6 +957,7 @@ export default function App() {
       setSecurityCode("");
       setOwnerStatus(await api<OwnerStatus>("/owner/status"));
       setToken("");
+      setCredentialDialog(null);
     } catch (cause) {
       setError(`${text("credentialChangeFailed")} (${errorCode(cause)})`);
     } finally {
@@ -954,6 +978,8 @@ export default function App() {
       setSecurityCode("");
       setOwnerStatus(await api<OwnerStatus>("/owner/status"));
       setToken("");
+      setCredentialDialog(null);
+      setPendingRemoval(null);
     } catch (cause) {
       setError(`${text("credentialChangeFailed")} (${errorCode(cause)})`);
     } finally {
@@ -1605,6 +1631,35 @@ export default function App() {
     }
   }
 
+  async function exitApplication() {
+    setMenuOpen(false);
+    if (isTauri()) {
+      await getCurrentWindow().close();
+    }
+  }
+
+  async function deleteBackup(entry: BackupEntry) {
+    if (!window.confirm(text("deleteBackupConfirm").replace("{name}", entry.path))) return;
+    try {
+      await remove(entry.path);
+      await api("/backup/history", {
+        method: "DELETE",
+        body: JSON.stringify({ path: entry.path }),
+      }, token);
+      const entries = await api<BackupEntry[]>("/backup/history", {}, token);
+      setBackupHistory(entries);
+      ++historyVersion.current;
+    } catch {
+      setBackupError(text("deleteBackupFailed"));
+    }
+  }
+
+  function selectRestoreBackup(entry: BackupEntry) {
+    setSelectedBackup(entry);
+    setBackupFilePath(entry.path);
+    setBackupDialog("restore");
+  }
+
   useEffect(() => {
     if (token && selectedPatient) {
       refreshTimeline().catch(() => setError(text("error")));
@@ -1624,7 +1679,7 @@ export default function App() {
   );
 
   return (
-    <main>
+    <main className={`workspace-${workspace}`}>
       <header className="topbar">
         <div>
           <h1>{text("title")}</h1>
@@ -1636,7 +1691,31 @@ export default function App() {
             <option value="de">Deutsch</option>
             <option value="en">English</option>
           </select>
-          {token && <button className="secondary" disabled={savingBackup || replacementBusy} onClick={lock}>{text("lock")}</button>}
+          {token && <div className="menu-wrap">
+            <button
+              type="button"
+              className="icon-button"
+              aria-label={text("menu")}
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((value) => !value)}
+            >
+              ☰
+            </button>
+            {menuOpen && <nav className="app-menu" aria-label={text("mainNavigation")}>
+              <button type="button" onClick={() => { setWorkspace("main"); setMenuOpen(false); }}>
+                {text("patientHome")}
+              </button>
+              <button type="button" onClick={() => { setWorkspace("settings"); setMenuOpen(false); }}>
+                {text("settings")}
+              </button>
+              <button type="button" onClick={() => { setMenuOpen(false); void lock(); }}>
+                {text("logout")}
+              </button>
+              <button type="button" onClick={() => void exitApplication()}>
+                {text("exit")}
+              </button>
+            </nav>}
+          </div>}
         </div>
       </header>
 
@@ -1663,53 +1742,18 @@ export default function App() {
 
       {!token && !ownerStatus?.reset_required && !totpSecret && ownerStatus?.owner_exists === false && (
         <>
-          <form className="card narrow" onSubmit={setup}>
-            <h2>{text("setup")}</h2>
-            <label>{text("displayName")}<input required value={displayName} onChange={(event) => setDisplayName(event.target.value)} /></label>
-            {isTauri() && (
-              <fieldset className="authentication-options">
-                <legend>{text("setupMethod")}</legend>
-                <label>
-                  <input type="radio" name="setup-method" checked={setupMethod === "password"}
-                    onChange={() => setSetupMethod("password")} />
-                  {text("setupMethodPassword")}
-                </label>
-                <label>
-                  <input type="radio" name="setup-method" checked={setupMethod === "windows"}
-                    onChange={() => setSetupMethod("windows")} />
-                  {text("setupMethodWindows")}
-                </label>
-              </fieldset>
-            )}
-            {setupMethod === "windows" && isTauri()
-              ? <p>{text("setupMethodWindowsHint")}</p>
-              : <label>{text("password")}<PasswordInput normalize strong value={password} onChange={setPassword} errorMessage={text("passwordStrengthError")} /></label>}
-            <fieldset className="authentication-options">
-              <legend>{text("mfaMethod")}</legend>
-              <label>
-                <input type="radio" name="setup-mfa" checked={setupMfaPolicy === "totp"}
-                  onChange={() => setSetupMfaPolicy("totp")} />
-                {text("mfaTotp")}
-              </label>
-              <label>
-                <input type="radio" name="setup-mfa" checked={setupMfaPolicy === "passkey"}
-                  onChange={() => setSetupMfaPolicy("passkey")} />
-                {text("mfaPasskey")}
-              </label>
-              <label>
-                <input type="radio" name="setup-mfa" checked={setupMfaPolicy === "passkey_totp_any"}
-                  onChange={() => setSetupMfaPolicy("passkey_totp_any")} />
-                {text("mfaPasskeyOrTotp")}
-              </label>
-              <label>
-                <input type="radio" name="setup-mfa" checked={setupMfaPolicy === "passkey_totp"}
-                  onChange={() => setSetupMfaPolicy("passkey_totp")} />
-                {text("mfaPasskeyTotp")}
-              </label>
-              <p className="warning" role="note">{text("passkeyOnlineHint")}</p>
-            </fieldset>
-            <button disabled={recovering}>{text("setup")}</button>
-          </form>
+          <section className="card narrow welcome-card">
+            <h2>{text("createOwnerTitle")}</h2>
+            <p>{text("createOwnerIntro")}</p>
+            <ol className="step-list">
+              <li>{text("createOwnerStep1")}</li>
+              <li>{text("createOwnerStep2")}</li>
+              <li>{text("createOwnerStep3")}</li>
+            </ol>
+            <button type="button" onClick={() => { setSetupStep(0); setSetupWizardOpen(true); }}>
+              {text("startSetup")}
+            </button>
+          </section>
           <form className="card narrow" onSubmit={recoverBackup}>
             <h2>{text("recover")}</h2>
             <p>{text("recoveryHint")}</p>
@@ -1863,8 +1907,115 @@ export default function App() {
       )}
       {token && !windowsSetupPending && (
         <>
+          {workspace === "settings" && (
+            <div className="settings-workspace">
+              <header className="workspace-header">
+                <div>
+                  <p className="eyebrow">{text("securityArea")}</p>
+                  <h2>{text("settings")}</h2>
+                  <p>{text("settingsIntro")}</p>
+                </div>
+              </header>
+
+              <details className="settings-group" open>
+                <summary>{text("lifeledgerUser")}</summary>
+                <p>{text("lifeledgerUserExplain")}</p>
+                {(ownerStatus?.credential_kind === "recovery" && !ownerStatus.additional_password_registered)
+                  ? <p className="warning" role="note">{text("noLocalPassword")}</p>
+                  : <p className="success-note">{text("localPasswordAvailable")}</p>}
+                {ownerStatus?.credential_kind === "recovery" && !ownerStatus.additional_password_registered
+                  ? <button type="button" onClick={() => setCredentialDialog("password")}>{text("addPassword")}</button>
+                  : <button type="button" onClick={() => setCredentialDialog("changePassword")}>{text("changePassword")}</button>}
+              </details>
+
+              <details className="settings-group">
+                <summary>{text("windowsHelloUser")}</summary>
+                <p>{text("windowsHelloExplain")}</p>
+                <p className={ownerStatus?.windows_registered ? "success-note" : "warning"}>
+                  {text(ownerStatus?.windows_registered ? "windowsHelloAvailable" : "windowsHelloMissing")}
+                </p>
+                {!ownerStatus?.windows_registered && (
+                  <button type="button" disabled={windowsBusy}
+                    onClick={() => setCredentialDialog("hello")}>
+                    {text("registerWindowsHello")}
+                  </button>
+                )}
+              </details>
+
+              {ownerStatus?.mfa_policy !== "passkey" && (
+                <details className="settings-group">
+                  <summary>
+                    <span>{text("totpAuthenticators")}</span>
+                    <button type="button" className="icon-button add-button" aria-label={text("addTotp")}
+                      onClick={(event) => { event.preventDefault(); setCredentialDialog("totp"); }}>+</button>
+                  </summary>
+                  <p>{text("totpSettingsExplain")}</p>
+                  <div className="settings-list">
+                    {ownerStatus?.totps?.map((item) => (
+                      <div key={item.id} className="settings-row">
+                        <div><strong>{item.label}</strong><small>{new Date(item.created_at).toLocaleString(locale)}</small></div>
+                        <button type="button" className="icon-button danger" aria-label={`${text("remove")} ${item.label}`}
+                          onClick={() => { setPendingRemoval({ kind: "totp", id: item.id, label: item.label }); setCredentialDialog("remove"); }}>🗑</button>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
+
+              {ownerStatus?.mfa_policy !== "totp" && (
+                <details className="settings-group">
+                  <summary>
+                    <span>{text("passkeys")}</span>
+                    <button type="button" className="icon-button add-button" aria-label={text("addPasskey")}
+                      onClick={(event) => { event.preventDefault(); setCredentialDialog("passkey"); }}>+</button>
+                  </summary>
+                  <p>{text("passkeySettingsExplain")}</p>
+                  <div className="settings-list">
+                    {ownerStatus?.passkeys?.map((item) => (
+                      <div key={item.id} className="settings-row">
+                        <div><strong>{item.label}</strong><small>{new Date(item.created_at).toLocaleString(locale)}</small></div>
+                        <button type="button" className="icon-button danger" aria-label={`${text("remove")} ${item.label}`}
+                          onClick={() => { setPendingRemoval({ kind: "passkey", id: item.id, label: item.label }); setCredentialDialog("remove"); }}>🗑</button>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
+
+              <details className="settings-group" open>
+                <summary>
+                  <span>{text("backupRestore")}</span>
+                  <button type="button" className="icon-button add-button" aria-label={text("createBackup")}
+                    onClick={(event) => { event.preventDefault(); setBackupDialog("create"); }}>+</button>
+                </summary>
+                <p>{text("backupSettingsExplain")}</p>
+                <div className="settings-list">
+                  {backupHistory?.map((entry) => {
+                    const parts = entry.path.split(/[/\\]/);
+                    const filename = parts.pop() || entry.path;
+                    return <div key={`${entry.path}-${entry.saved_at}`} className="backup-row">
+                      <div>
+                        <strong>{filename}</strong>
+                        <small>{new Date(entry.saved_at).toLocaleString(locale)}</small>
+                        <span>{parts.join("\\")}</span>
+                      </div>
+                      <div className="row-actions">
+                        <button type="button" className="secondary" onClick={() => selectRestoreBackup(entry)}>
+                          {text("restore")}
+                        </button>
+                        <button type="button" className="icon-button danger" aria-label={`${text("deleteBackup")} ${filename}`}
+                          onClick={() => void deleteBackup(entry)}>🗑</button>
+                      </div>
+                    </div>;
+                  })}
+                  {!backupHistory?.length && <p>{text("backupNoEntries")}</p>}
+                </div>
+              </details>
+            </div>
+          )}
+          <div className="legacy-workspace">
           {ownerStatus?.mfa_policy === "passkey_totp_any" && ownerStatus.passkey_registered && (
-            <fieldset className="card narrow authentication-options">
+            <fieldset className="card narrow authentication-options legacy-security">
               <legend>{text("reauthSecondFactor")}</legend>
               <label>
                 <input type="radio" name="reauth-second-factor"
@@ -1880,7 +2031,7 @@ export default function App() {
               </label>
             </fieldset>
           )}
-          <section className="card">
+          <section className="card legacy-security">
             <h2>{text("securityCredentials")}</h2>
             <p className="warning" role="note">{text("securityCredentialsHint")}</p>
             {sessionMethod !== "windows" && (
@@ -1891,7 +2042,10 @@ export default function App() {
               || ownerStatus?.mfa_policy === "passkey_totp"
               || (ownerStatus?.mfa_policy === "passkey_totp_any" && loginSecondFactor === "totp")) && (
               <label>{text("freshTotp")}<input required inputMode="numeric" pattern="[0-9]{6}"
-                value={securityCode} onChange={(event) => setSecurityCode(event.target.value)} /></label>
+                value={credentialDialog === "password" ? passwordRegistrationCode : securityCode}
+                onChange={(event) => credentialDialog === "password"
+                  ? setPasswordRegistrationCode(event.target.value)
+                  : setSecurityCode(event.target.value)} /></label>
             )}
             {ownerStatus?.passkeys?.length ? (
               <label>{text("selectPasskey")}<select value={selectedPasskeyId}
@@ -1967,7 +2121,7 @@ export default function App() {
             )}
           </section>
           {isTauri() && ownerStatus?.windows_registered && ownerStatus.credential_kind === "recovery" && !ownerStatus.additional_password_registered && (
-            <form className="card narrow" onSubmit={(event) => void addLocalPassword(event)}>
+            <form className="card narrow legacy-security" onSubmit={(event) => void addLocalPassword(event)}>
               <h2>{text("addPassword")}</h2>
               <p>{text("addPasswordHint")}</p>
               <label>{text("password")}<PasswordInput strong normalize value={newLocalPassword} onChange={setNewLocalPassword} errorMessage={text("passwordStrengthError")} /></label>
@@ -2278,7 +2432,7 @@ export default function App() {
             </ol>
           </section>
 
-          <section className="card">
+          <section className="card backup-legacy">
             <h2>Backup</h2>
             <p className="warning" role="note">{text("backupSecretWarning")}</p>
             {ownerStatus?.credential_kind === "recovery" && !ownerStatus.additional_password_registered && (
@@ -2349,6 +2503,7 @@ export default function App() {
               </div>
             </form>}
           </section>
+          </div>
         </>
       )}
       {selectedDocument && (
@@ -2359,6 +2514,322 @@ export default function App() {
           onClose={() => setSelectedDocument(undefined)}
           pdfLabel={text("documentPdfViewer")}
         />
+      )}
+      {setupWizardOpen && (
+        <dialog open className="wizard-dialog" aria-labelledby="setup-dialog-title">
+          <form
+            method="dialog"
+            onSubmit={async (event) => {
+              await setup(event);
+              if (!error) setSetupWizardOpen(false);
+            }}
+          >
+            <header className="dialog-header">
+              <div>
+                <p className="eyebrow">{text("setupStepOf").replace("{step}", String(setupStep + 1))}</p>
+                <h2 id="setup-dialog-title">{text("setupWizardTitle")}</h2>
+              </div>
+              <button type="button" className="icon-button" aria-label={text("cancel")}
+                onClick={() => setSetupWizardOpen(false)}>×</button>
+            </header>
+            {setupStep === 0 && (
+              <>
+                <p>{text("setupMethodExplain")}</p>
+                <label>{text("setupMethod")}
+                  <select value={setupMethod} onChange={(event) =>
+                    setSetupMethod(event.target.value as "password" | "windows")}>
+                    <option value="password">{text("setupMethodPassword")}</option>
+                    {isTauri() && <option value="windows">{text("setupMethodWindows")}</option>}
+                  </select>
+                </label>
+                <div className="option-explanation">
+                  <strong>{setupMethod === "password" ? text("recommendedSimple") : text("advancedOption")}</strong>
+                  <p>{setupMethod === "password"
+                    ? text("setupMethodPasswordExplain")
+                    : text("setupMethodWindowsExplain")}</p>
+                </div>
+              </>
+            )}
+            {setupStep === 1 && (
+              <>
+                <p>{text("setupIdentityExplain")}</p>
+                <label>{text("displayName")}<input required value={displayName}
+                  onChange={(event) => setDisplayName(event.target.value)} /></label>
+                {setupMethod === "windows" && isTauri()
+                  ? <p className="warning" role="note">{text("setupMethodWindowsHint")}</p>
+                  : <label>{text("password")}<PasswordInput normalize strong value={password}
+                      onChange={setPassword} errorMessage={text("passwordStrengthError")} /></label>}
+              </>
+            )}
+            {setupStep === 2 && (
+              <>
+                <p>{text("mfaChoiceExplain")}</p>
+                <label>{text("mfaMethod")}
+                  <select value={setupMfaPolicy} onChange={(event) =>
+                    setSetupMfaPolicy(event.target.value as typeof setupMfaPolicy)}>
+                    <option value="totp">{text("mfaTotp")}</option>
+                    <option value="passkey">{text("mfaPasskey")}</option>
+                    <option value="passkey_totp_any">{text("mfaPasskeyOrTotp")}</option>
+                    <option value="passkey_totp">{text("mfaPasskeyTotp")}</option>
+                  </select>
+                </label>
+                <div className="option-explanation">
+                  <strong>{text(
+                    setupMfaPolicy === "totp" ? "mfaExplainTotpTitle"
+                      : setupMfaPolicy === "passkey" ? "mfaExplainPasskeyTitle"
+                        : setupMfaPolicy === "passkey_totp_any" ? "mfaExplainOrTitle"
+                          : "mfaExplainAndTitle"
+                  )}</strong>
+                  <p>{text(
+                    setupMfaPolicy === "totp" ? "mfaExplainTotp"
+                      : setupMfaPolicy === "passkey" ? "mfaExplainPasskey"
+                        : setupMfaPolicy === "passkey_totp_any" ? "mfaExplainOr"
+                          : "mfaExplainAnd"
+                  )}</p>
+                </div>
+                <p className="warning" role="note">{text("passkeyOnlineHint")}</p>
+              </>
+            )}
+            <footer className="dialog-actions">
+              <button type="button" className="secondary" disabled={setupStep === 0}
+                onClick={() => setSetupStep((step) => Math.max(0, step - 1))}>
+                {text("back")}
+              </button>
+              {setupStep < 2
+                ? <button type="button" onClick={() => {
+                    if (setupStep === 1 && (!displayName || (setupMethod === "password" && !strongPassword(password, true)))) return;
+                    setSetupStep((step) => step + 1);
+                  }}>{text("next")}</button>
+                : <button type="submit" disabled={recovering}>{text("finishSetup")}</button>}
+            </footer>
+          </form>
+        </dialog>
+      )}
+      {credentialDialog && (
+        <dialog open className="wizard-dialog" aria-labelledby="credential-dialog-title">
+          <header className="dialog-header">
+            <div>
+              <p className="eyebrow">{text("securityStep")}</p>
+              <h2 id="credential-dialog-title">
+                {text(credentialDialog === "passkey" ? "addPasskey"
+                  : credentialDialog === "totp" ? "addTotp"
+                    : credentialDialog === "password" ? "addPassword"
+                      : credentialDialog === "changePassword" ? "changePassword"
+                      : credentialDialog === "hello" ? "registerWindowsHello"
+                        : "removeCredential")}
+              </h2>
+            </div>
+            <button type="button" className="icon-button" aria-label={text("cancel")}
+              onClick={() => { setCredentialDialog(null); setPendingRemoval(null); }}>×</button>
+          </header>
+          <div className="dialog-body">
+            <p className="wizard-intro">{text("credentialDialogExplain")}</p>
+            {credentialDialog !== "remove" && (
+              <ol className="step-list">
+                <li>{text("credentialDialogStep1")}</li>
+                <li>{text(credentialDialog === "passkey" ? "credentialDialogStepPasskey" : "credentialDialogStepTotp")}</li>
+                <li>{text("credentialDialogStep3")}</li>
+              </ol>
+            )}
+            {credentialDialog === "password" && (
+              <div className="option-explanation">
+                <p>{text("addPasswordHint")}</p>
+              </div>
+            )}
+            {credentialDialog === "hello" && (
+              <ol className="step-list">
+                <li>{text("helloDialogStep1")}</li>
+                <li>{text("helloDialogStep2")}</li>
+                <li>{text("helloDialogStep3")}</li>
+              </ol>
+            )}
+            {sessionMethod !== "windows" && (
+              <label>{text("currentPassword")}<PasswordInput normalize value={securityPassword}
+                onChange={setSecurityPassword} errorMessage={text("passwordLengthError")} /></label>
+            )}
+            {ownerStatus?.passkeys?.length ? <label>{text("selectPasskey")}<select
+              value={selectedPasskeyId} onChange={(event) => setSelectedPasskeyId(event.target.value)}>
+              {ownerStatus.passkeys.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+            </select></label> : null}
+            {ownerStatus?.totps?.length ? <label>{text("selectTotp")}<select
+              value={selectedTotpId} onChange={(event) => setSelectedTotpId(event.target.value)}>
+              {ownerStatus.totps.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+            </select></label> : null}
+            {(ownerStatus?.mfa_policy === "totp"
+              || ownerStatus?.mfa_policy === "passkey_totp"
+              || (ownerStatus?.mfa_policy === "passkey_totp_any" && loginSecondFactor === "totp")) && (
+              <label>{text("freshTotp")}<input required inputMode="numeric" pattern="[0-9]{6}"
+                value={securityCode} onChange={(event) => setSecurityCode(event.target.value)} /></label>
+            )}
+            {ownerStatus?.mfa_policy === "passkey_totp_any" && (
+              <label>{text("reauthSecondFactor")}<select
+                value={loginSecondFactor}
+                onChange={(event) => setLoginSecondFactor(event.target.value as "passkey" | "totp")}>
+                <option value="passkey">{text("factorPasskey")}</option>
+                <option value="totp">{text("factorTotp")}</option>
+              </select></label>
+            )}
+            {credentialDialog === "passkey" && (
+              <label>{text("newPasskeyLabel")}<input value={newPasskeyLabel}
+                onChange={(event) => setNewPasskeyLabel(event.target.value)} /></label>
+            )}
+            {credentialDialog === "totp" && !newTotpSecret && (
+              <>
+                <label>{text("newTotpLabel")}<input value={newTotpLabel}
+                  onChange={(event) => setNewTotpLabel(event.target.value)} /></label>
+                <button type="button" disabled={securityBusy || !newTotpLabel.trim()}
+                  onClick={() => void prepareAdditionalTotp()}>{text("prepareTotp")}</button>
+              </>
+            )}
+            {credentialDialog === "totp" && newTotpSecret && (
+              <>
+                <p>{text("totpNewDeviceExplain")}</p>
+                {newTotpUri && <QRCodeSVG value={newTotpUri} size={190} title={text("totpQr")} />}
+                <code className="secret">{newTotpSecret}</code>
+                <label>{text("confirmNewTotp")}<input inputMode="numeric" pattern="[0-9]{6}"
+                  value={newTotpCode} onChange={(event) => setNewTotpCode(event.target.value)} /></label>
+              </>
+            )}
+            {credentialDialog === "remove" && pendingRemoval && (
+              <div className="warning" role="alert">
+                <strong>{pendingRemoval.label}</strong>
+                <p>{text("removeCredentialWarning")}</p>
+              </div>
+            )}
+            {credentialDialog === "password" && (
+              <>
+                <label>{text("newPassword")}<PasswordInput strong normalize
+                  value={newLocalPassword} onChange={setNewLocalPassword}
+                  errorMessage={text("passwordStrengthError")} /></label>
+                <label>{text("confirmPassword")}<PasswordInput strong normalize
+                  value={confirmLocalPassword} onChange={setConfirmLocalPassword}
+                  errorMessage={text("passwordStrengthError")} /></label>
+              </>
+            )}
+            {credentialDialog === "changePassword" && (
+              <label>{text("newPassword")}<PasswordInput strong normalize
+                value={changedPassword} onChange={setChangedPassword}
+                errorMessage={text("passwordStrengthError")} /></label>
+            )}
+          </div>
+          <footer className="dialog-actions">
+            <button type="button" className="secondary"
+              onClick={() => { setCredentialDialog(null); setPendingRemoval(null); }}>
+              {text("cancel")}
+            </button>
+            {credentialDialog === "passkey" && (
+              <button type="button" disabled={securityBusy || !newPasskeyLabel.trim()}
+                onClick={() => void registerAdditionalPasskey()}>{text("addPasskey")}</button>
+            )}
+            {credentialDialog === "totp" && newTotpSecret && (
+              <button type="button" disabled={securityBusy || !newTotpCode}
+                onClick={() => void registerAdditionalTotp()}>{text("addTotp")}</button>
+            )}
+            {credentialDialog === "remove" && pendingRemoval && (
+              <button type="button" className="danger-button" disabled={securityBusy}
+                onClick={() => void removeCredential(pendingRemoval.kind, pendingRemoval.id)}>
+                {text("confirmRemove")}
+              </button>
+            )}
+            {credentialDialog === "hello" && (
+              <button type="button" disabled={windowsBusy}
+                onClick={() => void registerWindowsCredential()}>
+                {text("registerWindowsHello")}
+              </button>
+            )}
+            {credentialDialog === "password" && (
+              <button type="button" disabled={passwordRegistrationBusy}
+                onClick={(event) => void addLocalPassword(event)}>
+                {text("addPassword")}
+              </button>
+            )}
+            {credentialDialog === "changePassword" && (
+              <button type="button" disabled={securityBusy || !changedPassword}
+                onClick={(event) => void rotatePassword(event)}>
+                {text("changePassword")}
+              </button>
+            )}
+          </footer>
+        </dialog>
+      )}
+      {backupDialog && (
+        <dialog open className="wizard-dialog" aria-labelledby="backup-dialog-title">
+          <header className="dialog-header">
+            <div>
+              <p className="eyebrow">{text("backupRestore")}</p>
+              <h2 id="backup-dialog-title">{text(
+                backupDialog === "create" ? "createBackup" : "restoreBackup"
+              )}</h2>
+            </div>
+            <button type="button" className="icon-button" aria-label={text("cancel")}
+              onClick={() => { setBackupDialog(null); setSelectedBackup(null); }}>×</button>
+          </header>
+          {backupDialog === "create" ? (
+            <form onSubmit={createBackup}>
+              <div className="dialog-body">
+                <ol className="step-list">
+                  <li>{text("backupDialogStep1")}</li>
+                  <li>{text("backupDialogStep2")}</li>
+                  <li>{text("backupDialogStep3")}</li>
+                </ol>
+                <p className="warning" role="note">{text("backupSecretWarning")}</p>
+                {ownerStatus?.credential_kind === "recovery" && !ownerStatus.additional_password_registered && (
+                  <>
+                    <p className="warning">{text("backupRecoveryWarning")}</p>
+                    <label className="authentication-choice">
+                      <input required type="checkbox" checked={backupRecoveryAcknowledged}
+                        onChange={(event) => setBackupRecoveryAcknowledged(event.target.checked)} />
+                      {text("backupRecoveryConfirmed")}
+                    </label>
+                  </>
+                )}
+                <label>{text("backupPassword")}<PasswordInput strong value={backupPassword}
+                  onChange={setBackupPassword} errorMessage={text("passwordStrengthError")} /></label>
+              </div>
+              <footer className="dialog-actions">
+                <button type="button" className="secondary" onClick={() => setBackupDialog(null)}>{text("cancel")}</button>
+                <button disabled={savingBackup}>{text("chooseSaveLocation")}</button>
+              </footer>
+            </form>
+          ) : (
+            <form onSubmit={replacementBackup ? replaceBackup : (event) => void restoreBackup(event)}>
+              <div className="dialog-body">
+                <ol className="step-list">
+                  <li>{text("restoreDialogStep1")}</li>
+                  <li>{text("restoreDialogStep2")}</li>
+                  <li>{text("restoreDialogStep3")}</li>
+                </ol>
+                <p className="warning" role="alert">{text("replacementWarning")}</p>
+                {!selectedBackup && <button type="button" onClick={() => void chooseBackupFile()}>{text("chooseBackupFile")}</button>}
+                {(selectedBackup || backupFilePath) && <code className="secret">{selectedBackup?.path ?? backupFilePath}</code>}
+                <label>{text("backupPassword")}<PasswordInput value={restorePassword}
+                  onChange={setRestorePassword} errorMessage={text("passwordLengthError")} /></label>
+                {replacementBackup && (
+                  <>
+                    {sessionMethod !== "windows" && <label>{text("currentPassword")}<PasswordInput normalize
+                      value={replacementPassword} onChange={setReplacementPassword}
+                      errorMessage={text("passwordLengthError")} /></label>}
+                    {ownerStatus?.mfa_policy !== "passkey" && (
+                      <label>{text("freshTotp")}<input inputMode="numeric" pattern="[0-9]{6}"
+                        value={replacementCode} onChange={(event) => setReplacementCode(event.target.value)} /></label>
+                    )}
+                    <label className="authentication-choice">
+                      <input type="checkbox" checked={replacementConfirmed}
+                        onChange={(event) => setReplacementConfirmed(event.target.checked)} />
+                      {text("replacementConfirm")}
+                    </label>
+                  </>
+                )}
+              </div>
+              <footer className="dialog-actions">
+                <button type="button" className="secondary" onClick={() => setBackupDialog(null)}>{text("cancel")}</button>
+                <button disabled={replacementBusy || (replacementBackup !== "" && !replacementConfirmed)}>
+                  {text(replacementBackup ? "replacementAction" : "validateBackup")}
+                </button>
+              </footer>
+            </form>
+          )}
+        </dialog>
       )}
     </main>
   );

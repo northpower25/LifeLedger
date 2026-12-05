@@ -1585,6 +1585,9 @@ def test_backup_history_is_authorized_encrypted_and_part_of_the_snapshot(tmp_pat
 
     second = client.post("/api/v1/backup/saved", json={"path": "second.llbackup"}).json()
     assert client.get("/api/v1/backup/history").json() == [second, saved.json()]
+    deleted = client.request("DELETE", "/api/v1/backup/history", json={"path": path})
+    assert deleted.status_code == 204
+    assert client.get("/api/v1/backup/history").json() == [second]
     backup = client.post("/api/v1/backup", json={"passphrase": BACKUP_PASSWORD}).json()["backup_base64"]
     client.post("/api/v1/backup/saved", json={"path": "third.llbackup"})
 
@@ -1600,7 +1603,7 @@ def test_backup_history_is_authorized_encrypted_and_part_of_the_snapshot(tmp_pat
     })
     assert unlocked.status_code == 200
     recovered.headers["Authorization"] = f"Bearer {unlocked.json()['access_token']}"
-    assert recovered.get("/api/v1/backup/history").json() == [second, saved.json()]
+    assert recovered.get("/api/v1/backup/history").json() == [second]
     assert recovered.post("/api/v1/consent/revoke").status_code == 204
     assert recovered.get("/api/v1/backup/history").status_code == 403
     assert recovered.post("/api/v1/backup/saved", json={"path": path}).status_code == 403

@@ -5099,16 +5099,38 @@ def create_app(
         with transaction(db_path) as db:
             _authorize(db, session, "Backup", "create")
             rows = db.execute(
-                "SELECT event_id, occurred_at, payload FROM audit "
-                "WHERE owner_id = ? AND event_type = 'BACKUP_SAVED' ORDER BY rowid DESC LIMIT 100",
+                "SELECT event_id, event_type, occurred_at, payload FROM audit "
+                "WHERE owner_id = ? AND event_type IN ('BACKUP_SAVED', 'BACKUP_DELETED') "
+                "ORDER BY rowid DESC",
                 (session.owner_id,),
             ).fetchall()
-            return [
-                {"saved_at": row["occurred_at"], "path": _open(
+            current: dict[str, dict[str, str]] = {}
+            deleted: set[str] = set()
+            for row in rows:
+                path = _open(
                     session.key, "audit", row["event_id"], row["payload"]
-                )["path"]}
-                for row in rows
-            ]
+                )["path"]
+                event_type = row["event_type"]
+                if event_type == "BACKUP_DELETED":
+                    deleted.add(path)
+                elif path not in deleted and path not in current:
+                    current[path] = {"saved_at": row["occurred_at"], "path": path}
+                if len(current) >= 100:
+                    break
+            return list(current.values())
+
+    @app.delete("/api/v1/backup/history", tags=["Backup"])
+    def delete_saved_backup(request: BackupSaved, session: SessionDependency) -> Response:
+        with transaction(db_path) as db:
+            _authorize(db, session, "Backup", "create")
+            _audit(
+                db,
+                session.owner_id,
+                session.key,
+                "BACKUP_DELETED",
+                {"path": request.path},
+            )
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.post("/api/v1/backup/restore", status_code=status.HTTP_204_NO_CONTENT, tags=["Backup"])
     @serialized_database_state
