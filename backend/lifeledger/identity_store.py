@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
+import datetime
 import json
 import os
 import re
@@ -81,9 +83,139 @@ class IdentityStore:
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise IdentityStoreError("Invalid identity state.") from exc
         self._validate_record(record)
-        return record
+        return self._normalize_record(record)
+
+    @staticmethod
+    def _legacy_id(owner_id: str, kind: str) -> str:
+        return str(uuid.uuid5(uuid.UUID(owner_id), f"lifeledger:{kind}"))
+
+    def _normalize_record(self, record: dict) -> dict:
+        if record["version"] == 3:
+            return record
+        normalized = {
+            "version": 3,
+            "owner_id": self.owner_id,
+            "mfa_policy": record.get("mfa_policy", "totp"),
+            "totps": [{
+                "id": self._legacy_id(self.owner_id, "totp"),
+                "label": "Primary authenticator",
+                "secret": record["totp_secret"],
+                "last_totp_step": record["last_totp_step"],
+                "created_at": "1970-01-01T00:00:00Z",
+            }],
+            "passkeys": [],
+        }
+        if record["version"] == 2:
+            credential = AttestedCredentialData(
+                b64decode(record["passkey"]["credential_data"])
+            )
+            normalized["passkeys"] = [{
+                "id": self._legacy_id(self.owner_id, "passkey"),
+                "label": "Primary passkey",
+                "credential_data": record["passkey"]["credential_data"],
+                "sign_count": record["passkey"]["sign_count"],
+                "backup_eligible": record["passkey"]["backup_eligible"],
+                "created_at": "1970-01-01T00:00:00Z",
+                "credential_id": b64encode(credential.credential_id),
+            }]
+        if "windows" in record:
+            normalized["windows"] = record["windows"]
+        return normalized
 
     def _validate_record(self, record: object) -> None:
+        if isinstance(record, dict) and record.get("version") == 3:
+            required = {"version", "owner_id", "mfa_policy", "totps", "passkeys"}
+            if set(record) not in (required, required | {"windows"}):
+                raise IdentityStoreError("Invalid identity state.")
+            if (
+                record["owner_id"] != self.owner_id
+                or record["mfa_policy"] not in (
+                    "totp", "passkey", "passkey_totp_any", "passkey_totp"
+                )
+                or not isinstance(record["totps"], list)
+                or not isinstance(record["passkeys"], list)
+                or len(record["totps"]) > 16
+                or len(record["passkeys"]) > 16
+            ):
+                raise IdentityStoreError("Invalid identity credentials.")
+            seen_totps: set[str] = set()
+            for item in record["totps"]:
+                if (
+                    not isinstance(item, dict)
+                    or set(item) != {"id", "label", "secret", "last_totp_step", "created_at"}
+                ):
+                    raise IdentityStoreError("Invalid TOTP credential state.")
+                try:
+                    credential_id = str(uuid.UUID(item["id"]))
+                except (ValueError, TypeError, AttributeError) as exc:
+                    raise IdentityStoreError("Invalid TOTP credential ID.") from exc
+                if (
+                    credential_id in seen_totps
+                    or not isinstance(item["label"], str)
+                    or not 1 <= len(item["label"].encode()) <= 128
+                    or not isinstance(item["secret"], str)
+                    or not _TOTP_SECRET.fullmatch(item["secret"])
+                    or (
+                        item["last_totp_step"] is not None
+                        and (
+                            type(item["last_totp_step"]) is not int
+                            or item["last_totp_step"] < 0
+                        )
+                    )
+                    or not isinstance(item["created_at"], str)
+                ):
+                    raise IdentityStoreError("Invalid TOTP credential state.")
+                seen_totps.add(credential_id)
+            seen_passkeys: set[str] = set()
+            seen_hardware: set[bytes] = set()
+            for item in record["passkeys"]:
+                if (
+                    not isinstance(item, dict)
+                    or set(item) != {
+                        "id", "label", "credential_data", "sign_count",
+                        "backup_eligible", "created_at", "credential_id",
+                    }
+                ):
+                    raise IdentityStoreError("Invalid passkey credential state.")
+                try:
+                    credential_uuid = str(uuid.UUID(item["id"]))
+                    data = b64decode(item["credential_data"])
+                    credential_id = b64decode(item["credential_id"])
+                    parsed = AttestedCredentialData(data)
+                except (TypeError, ValueError, KeyError) as exc:
+                    raise IdentityStoreError("Invalid passkey credential state.") from exc
+                if (
+                    credential_uuid in seen_passkeys
+                    or credential_id in seen_hardware
+                    or parsed.credential_id != credential_id
+                    or not isinstance(item["label"], str)
+                    or not 1 <= len(item["label"].encode()) <= 128
+                    or type(item["sign_count"]) is not int
+                    or not 0 <= item["sign_count"] <= 0xFFFFFFFF
+                    or type(item["backup_eligible"]) is not bool
+                    or not isinstance(item["created_at"], str)
+                ):
+                    raise IdentityStoreError("Invalid passkey credential state.")
+                seen_passkeys.add(credential_uuid)
+                seen_hardware.add(credential_id)
+            if (
+                record["mfa_policy"] in ("totp", "passkey_totp")
+                and not record["totps"]
+            ):
+                raise IdentityStoreError("The MFA policy requires a TOTP credential.")
+            if (
+                record["mfa_policy"] in ("passkey", "passkey_totp")
+                and not record["passkeys"]
+            ):
+                raise IdentityStoreError("Passkey policy requires a passkey.")
+            if (
+                record["mfa_policy"] == "passkey_totp_any"
+                and not record["passkeys"]
+                and not record["totps"]
+            ):
+                raise IdentityStoreError("The MFA policy requires a credential.")
+            self._validate_windows(record)
+            return
         if (
             not isinstance(record, dict)
             or set(record) not in (
@@ -101,6 +233,9 @@ class IdentityStore:
                 (type(record["last_totp_step"]) is not int or record["last_totp_step"] < 0))
         ):
             raise IdentityStoreError("Invalid or unsupported identity state.")
+        self._validate_windows(record)
+
+    def _validate_windows(self, record: dict) -> None:
         if "windows" in record:
             windows = record["windows"]
             if not isinstance(windows, dict) or set(windows) != {
@@ -173,7 +308,7 @@ class IdentityStore:
         if not isinstance(record, dict):
             raise IdentityStoreError("Invalid identity backup state.")
         self._validate_record(record)
-        return record
+        return self._normalize_record(record)
 
     def restore_backup_state(
         self, record: dict, *, merge_existing: bool = False, retain_windows: bool = False,
@@ -196,39 +331,63 @@ class IdentityStore:
             raise IdentityStoreError("Invalid portable identity state.")
         portable = json.loads(json.dumps(record))
         self._validate_record(portable)
+        portable = self._normalize_record(portable)
         with self._lock:
             if self.path.exists():
                 if not merge_existing:
                     raise FileExistsError("Identity state already exists.")
                 current = self._read()
-                if (
-                    current["totp_secret"] != portable["totp_secret"]
-                    or current["version"] != portable["version"]
-                    or current.get("mfa_policy") != portable.get("mfa_policy")
-                ):
+                if current.get("mfa_policy") != portable.get("mfa_policy"):
                     raise IdentityStoreError("Backup identity does not match the current identity.")
-                if portable["version"] == 2:
-                    saved_passkey = portable["passkey"]
-                    current_passkey = current["passkey"]
+                current_totps = {item["id"]: item for item in current["totps"]}
+                for saved in portable["totps"]:
+                    existing = current_totps.get(saved["id"])
+                    if existing is None:
+                        continue
+                    if saved["secret"] != existing["secret"]:
+                        raise IdentityStoreError(
+                            "Backup TOTP does not match the current identity."
+                        )
+                    steps = (existing["last_totp_step"], saved["last_totp_step"])
+                    saved["last_totp_step"] = max(
+                        (step for step in steps if step is not None), default=None
+                    )
+                current_passkeys = {item["id"]: item for item in current["passkeys"]}
+                for saved in portable["passkeys"]:
+                    existing = current_passkeys.get(saved["id"])
+                    if existing is None:
+                        continue
                     if (
-                        saved_passkey["credential_data"] != current_passkey["credential_data"]
-                        or saved_passkey["backup_eligible"] != current_passkey["backup_eligible"]
+                        saved["credential_data"] != existing["credential_data"]
+                        or saved["backup_eligible"] != existing["backup_eligible"]
                     ):
-                        raise IdentityStoreError("Backup passkey does not match the current identity.")
-                    saved_passkey["sign_count"] = max(
-                        saved_passkey["sign_count"], current_passkey["sign_count"]
+                        raise IdentityStoreError(
+                            "Backup passkey does not match the current identity."
+                        )
+                    saved["sign_count"] = max(
+                        saved["sign_count"], existing["sign_count"]
                     )
                 if "windows" in portable and "windows" in current:
                     if portable["windows"] != current["windows"]:
                         raise IdentityStoreError(
                             "Backup Windows binding does not match the current identity."
                         )
-                steps = (current["last_totp_step"], portable["last_totp_step"])
-                portable["last_totp_step"] = max(
-                    (step for step in steps if step is not None), default=None
-                )
                 if retain_windows and "windows" in current:
                     portable["windows"] = current["windows"]
+                portable = current
+                for saved in record.get("totps", []):
+                    existing = current_totps.get(saved["id"])
+                    if existing is not None and saved.get("last_totp_step") is not None:
+                        existing["last_totp_step"] = max(
+                            existing["last_totp_step"] or 0,
+                            saved["last_totp_step"],
+                        )
+                for saved in record.get("passkeys", []):
+                    existing = current_passkeys.get(saved["id"])
+                    if existing is not None:
+                        existing["sign_count"] = max(
+                            existing["sign_count"], saved["sign_count"]
+                        )
             self._write(portable)
 
     def create(
@@ -255,18 +414,31 @@ class IdentityStore:
             self._write(record)
 
     def verify_and_consume(self, code: str, *, now: float | None = None) -> bool:
+        return self.verify_and_consume_totp(code, now=now)
+
+    def verify_and_consume_totp(
+        self, code: str, *, credential_id: str | None = None, now: float | None = None
+    ) -> bool:
+        return self.consume_totp_step(
+            code, credential_id=credential_id, now=now
+        ) is not None
+
+    def consume_totp_step(
+        self, code: str, *, credential_id: str | None = None, now: float | None = None
+    ) -> int | None:
         if not isinstance(code, str) or not _TOTP_CODE.fullmatch(code):
-            return False
+            return None
         with self._lock:
             record = self._read()
-            if record["version"] != 1:
+            if record["mfa_policy"] != "totp" and credential_id is None:
                 raise IdentityStoreError("Passkey verification is required.")
-            step = totp_step(record["totp_secret"], code, record["last_totp_step"], now=now)
+            item = self._select_totp(record, credential_id)
+            step = totp_step(item["secret"], code, item["last_totp_step"], now=now)
             if step is None:
-                return False
-            record["last_totp_step"] = step
+                return None
+            item["last_totp_step"] = step
             self._write(record)
-            return True
+            return step
 
     def install_passkey(self, credential: PasskeyCredential, policy: str) -> None:
         if policy not in ("passkey", "passkey_totp_any", "passkey_totp"):
@@ -285,36 +457,170 @@ class IdentityStore:
             raise ValueError("Invalid credential ID.")
         with self._lock:
             record = self._read()
-            if record["version"] != 1:
-                raise FileExistsError("Passkey already registered.")
-            record["version"] = 2
             record["mfa_policy"] = policy
-            record["passkey"] = {
-                "credential_data": b64encode(credential.data),
-                "sign_count": credential.sign_count,
-                "backup_eligible": credential.backup_eligible,
-            }
+            if any(
+                b64decode(item["credential_id"]) == parsed.credential_id
+                for item in record["passkeys"]
+            ):
+                raise FileExistsError("Passkey already registered.")
+            if len(record["passkeys"]) >= 16:
+                raise ValueError("Too many passkeys.")
+            record["passkeys"].append(self._passkey_record(
+                credential, "Primary passkey" if not record["passkeys"] else "Passkey"
+            ))
             self._write(record)
+
+    @staticmethod
+    def _passkey_record(
+        credential: PasskeyCredential, label: str, *, item_id: str | None = None
+    ) -> dict:
+        parsed = AttestedCredentialData(credential.data)
+        return {
+            "id": item_id or str(uuid.uuid4()),
+            "label": label,
+            "credential_data": b64encode(credential.data),
+            "sign_count": credential.sign_count,
+            "backup_eligible": credential.backup_eligible,
+            "created_at": datetime.datetime.now(datetime.timezone.utc)
+                .replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+            "credential_id": b64encode(parsed.credential_id),
+        }
 
     def passkey_info(self) -> tuple[str, bytes]:
         with self._lock:
             record = self._read()
-            if record["version"] != 2:
+            if not record["passkeys"]:
                 raise IdentityStoreError("Passkey is not registered.")
-            credential = AttestedCredentialData(b64decode(record["passkey"]["credential_data"]))
-            return record["mfa_policy"], credential.credential_id
+            return record["mfa_policy"], b64decode(record["passkeys"][0]["credential_id"])
+
+    def passkeys(self) -> list[dict[str, str]]:
+        with self._lock:
+            return [
+                {
+                    "id": item["id"],
+                    "label": item["label"],
+                    "credential_id": item["credential_id"],
+                    "created_at": item["created_at"],
+                }
+                for item in self._read()["passkeys"]
+            ]
+
+    def passkey_hardware_id(self, credential_id: str | None = None) -> bytes:
+        with self._lock:
+            return b64decode(
+                self._select_passkey(self._read(), credential_id)["credential_id"]
+            )
+
+    def totps(self) -> list[dict[str, str]]:
+        with self._lock:
+            return [
+                {
+                    "id": item["id"],
+                    "label": item["label"],
+                    "created_at": item["created_at"],
+                }
+                for item in self._read()["totps"]
+            ]
+
+    def add_passkey(self, credential: PasskeyCredential, label: str) -> str:
+        if not isinstance(label, str) or not 1 <= len(label.encode()) <= 128:
+            raise ValueError("Invalid credential label.")
+        parsed = AttestedCredentialData(credential.data)
+        with self._lock:
+            record = self._read()
+            if len(record["passkeys"]) >= 16:
+                raise ValueError("Too many passkeys.")
+            if any(
+                b64decode(item["credential_id"]) == parsed.credential_id
+                for item in record["passkeys"]
+            ):
+                raise FileExistsError("Passkey already registered.")
+            item = self._passkey_record(credential, label)
+            record["passkeys"].append(item)
+            self._write(record)
+            return item["id"]
+
+    def remove_passkey(self, credential_id: str) -> None:
+        with self._lock:
+            record = self._read()
+            remaining = [
+                item for item in record["passkeys"] if item["id"] != credential_id
+            ]
+            if len(remaining) == len(record["passkeys"]):
+                raise KeyError("Passkey not found.")
+            self._ensure_lockout_safe(record, passkeys=remaining)
+            record["passkeys"] = remaining
+            self._write(record)
+
+    def add_totp(
+        self, secret: str, label: str, *, credential_id: str | None = None,
+        last_totp_step: int | None = None,
+    ) -> str:
+        if (
+            not isinstance(secret, str)
+            or not _TOTP_SECRET.fullmatch(secret)
+            or not isinstance(label, str)
+            or not 1 <= len(label.encode()) <= 128
+        ):
+            raise ValueError("Invalid TOTP credential.")
+        with self._lock:
+            record = self._read()
+            if len(record["totps"]) >= 16:
+                raise ValueError("Too many TOTP credentials.")
+            if any(item["secret"] == secret for item in record["totps"]):
+                raise ValueError("TOTP credential already exists.")
+            item = {
+                "id": str(uuid.UUID(credential_id)) if credential_id else str(uuid.uuid4()),
+                "label": label,
+                "secret": secret,
+                "last_totp_step": last_totp_step,
+                "created_at": datetime.datetime.now(datetime.timezone.utc)
+                    .replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+            }
+            record["totps"].append(item)
+            self._write(record)
+            return item["id"]
+
+    def remove_totp(self, credential_id: str) -> None:
+        with self._lock:
+            record = self._read()
+            remaining = [
+                item for item in record["totps"] if item["id"] != credential_id
+            ]
+            if len(remaining) == len(record["totps"]):
+                raise KeyError("TOTP credential not found.")
+            self._ensure_lockout_safe(record, totps=remaining)
+            record["totps"] = remaining
+            self._write(record)
+
+    @staticmethod
+    def _ensure_lockout_safe(
+        record: dict, *, passkeys: list | None = None, totps: list | None = None
+    ) -> None:
+        passkeys = record["passkeys"] if passkeys is None else passkeys
+        totps = record["totps"] if totps is None else totps
+        policy = record["mfa_policy"]
+        if policy == "totp" and not totps:
+            raise ValueError("The last required TOTP credential cannot be removed.")
+        if policy in ("passkey", "passkey_totp_any", "passkey_totp") and not passkeys:
+            if policy != "passkey_totp_any" or not totps:
+                raise ValueError("The last required passkey cannot be removed.")
+        if policy == "passkey_totp" and not totps:
+            raise ValueError("The last required TOTP credential cannot be removed.")
 
     def verify_passkey_factors(
         self, response: dict, *, challenge: bytes, ceremonies: PasskeyCeremonies,
         purpose: Literal["login", "reauthenticate"],
         code: str | None = None, now: float | None = None,
+        credential_id: str | None = None,
+        totp_credential_id: str | None = None,
     ) -> bool:
         """Consume the challenge and atomically persist both replay counters."""
         with self._lock:
             record = self._read()
-            if record["version"] != 2:
+            if not record["passkeys"]:
                 raise IdentityStoreError("Passkey is not registered.")
-            saved = record["passkey"]
+            saved = self._select_passkey(record, credential_id)
             credential = PasskeyCredential(
                 b64decode(saved["credential_data"]), saved["sign_count"], saved["backup_eligible"]
             )
@@ -326,29 +632,53 @@ class IdentityStore:
             if record["mfa_policy"] == "passkey_totp":
                 if not isinstance(code, str) or not _TOTP_CODE.fullmatch(code):
                     return False
-                step = totp_step(record["totp_secret"], code, record["last_totp_step"], now=now)
+                totp = self._select_totp(record, totp_credential_id)
+                step = totp_step(totp["secret"], code, totp["last_totp_step"], now=now)
                 if step is None:
                     return False
-                record["last_totp_step"] = step
+                totp["last_totp_step"] = step
             saved["sign_count"] = counter
             self._write(record)
             return True
 
-    def verify_totp_for_any_policy(self, code: str, *, now: float | None = None) -> bool:
+    def verify_totp_for_any_policy(
+        self, code: str, *, credential_id: str | None = None, now: float | None = None
+    ) -> bool:
         with self._lock:
             record = self._read()
-            if record["version"] != 2 or record["mfa_policy"] != "passkey_totp_any":
+            if record["mfa_policy"] != "passkey_totp_any":
                 raise IdentityStoreError("TOTP alternative is not enabled.")
             if not isinstance(code, str) or not _TOTP_CODE.fullmatch(code):
                 return False
-            step = totp_step(
-                record["totp_secret"], code, record["last_totp_step"], now=now
-            )
+            item = self._select_totp(record, credential_id)
+            step = totp_step(item["secret"], code, item["last_totp_step"], now=now)
             if step is None:
                 return False
-            record["last_totp_step"] = step
+            item["last_totp_step"] = step
             self._write(record)
             return True
+
+    @staticmethod
+    def _select_totp(record: dict, credential_id: str | None) -> dict:
+        if credential_id is None:
+            if len(record["totps"]) == 1:
+                return record["totps"][0]
+            raise ValueError("A TOTP credential must be selected.")
+        for item in record["totps"]:
+            if item["id"] == credential_id:
+                return item
+        raise ValueError("TOTP credential not found.")
+
+    @staticmethod
+    def _select_passkey(record: dict, credential_id: str | None) -> dict:
+        if credential_id is None:
+            if len(record["passkeys"]) == 1:
+                return record["passkeys"][0]
+            raise ValueError("A passkey credential must be selected.")
+        for item in record["passkeys"]:
+            if item["id"] == credential_id or item["credential_id"] == credential_id:
+                return item
+        raise ValueError("Passkey credential not found.")
 
     @staticmethod
     def _encode_windows_binding(
@@ -423,4 +753,11 @@ class IdentityStore:
 
     def totp_seed(self) -> str:
         with self._lock:
-            return self._read()["totp_secret"]
+            return self._select_totp(self._read(), None)["secret"]
+
+    def contains_totp_secret(self, secret: str) -> bool:
+        with self._lock:
+            return any(
+                hmac.compare_digest(item["secret"], secret)
+                for item in self._read()["totps"]
+            )

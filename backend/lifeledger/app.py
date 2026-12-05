@@ -425,6 +425,8 @@ class PasskeyUnlockRequest(BaseModel):
     challenge: Annotated[str, StringConstraints(min_length=32, max_length=512)]
     response: dict[str, Any]
     code: Annotated[str, StringConstraints(pattern=r"^\d{6}$")] | None = None
+    passkey_credential_id: str | None = None
+    totp_credential_id: str | None = None
 
 
 class WindowsCredentialRegistration(BaseModel):
@@ -436,6 +438,8 @@ class WindowsCredentialRegistration(BaseModel):
     code: Annotated[str, StringConstraints(pattern=r"^\d{6}$")] | None = None
     passkey_challenge: Annotated[str, StringConstraints(min_length=32, max_length=512)] | None = None
     passkey_response: dict[str, Any] | None = None
+    passkey_credential_id: str | None = None
+    totp_credential_id: str | None = None
 
 
 class WindowsLoginChallengeRequest(BaseModel):
@@ -451,6 +455,8 @@ class WindowsLoginRequest(BaseModel):
     code: Annotated[str, StringConstraints(pattern=r"^\d{6}$")] | None = None
     passkey_challenge: Annotated[str, StringConstraints(min_length=32, max_length=512)] | None = None
     passkey_response: dict[str, Any] | None = None
+    passkey_credential_id: str | None = None
+    totp_credential_id: str | None = None
 
 
 class AdditionalPasswordRegistration(WindowsLoginRequest):
@@ -463,7 +469,7 @@ class SetupResume(BaseModel):
 
 
 class UnlockRequest(TotpConfirmation):
-    pass
+    totp_credential_id: str | None = None
 
 
 class PatientContactPoint(BaseModel):
@@ -684,6 +690,8 @@ class BackupReplace(BackupRestore):
     code: Annotated[str, StringConstraints(pattern=r"^\d{6}$")] | None = None
     passkey_challenge: Annotated[str, StringConstraints(min_length=32, max_length=512)] | None = None
     passkey_response: dict[str, Any] | None = None
+    passkey_credential_id: str | None = None
+    totp_credential_id: str | None = None
 
 
 class BackupFileRequest(BaseModel):
@@ -704,6 +712,47 @@ class BackupFileReplace(BackupFileRequest):
     code: Annotated[str, StringConstraints(pattern=r"^\d{6}$")] | None = None
     passkey_challenge: Annotated[str, StringConstraints(min_length=32, max_length=512)] | None = None
     passkey_response: dict[str, Any] | None = None
+    passkey_credential_id: str | None = None
+    totp_credential_id: str | None = None
+
+
+class SecurityReauthRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    password: PASSWORD | None = None
+    windows_challenge: Annotated[str, StringConstraints(min_length=32, max_length=512)] | None = None
+    windows_signature: Annotated[str, StringConstraints(min_length=256, max_length=1024)] | None = None
+    passkey_credential_id: str | None = None
+    passkey_challenge: Annotated[str, StringConstraints(min_length=32, max_length=512)] | None = None
+    passkey_response: dict[str, Any] | None = None
+    totp_credential_id: str | None = None
+    code: Annotated[str, StringConstraints(pattern=r"^\d{6}$")] | None = None
+
+
+class SecurityChallengeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    passkey_credential_id: str | None = None
+
+
+class AddPasskeyRequest(SecurityReauthRequest):
+    label: NAME
+    challenge: Annotated[str, StringConstraints(min_length=32, max_length=512)]
+    response: dict[str, Any]
+
+
+class RemoveCredentialRequest(SecurityReauthRequest):
+    credential_id: str
+
+
+class AddTotpRequest(SecurityReauthRequest):
+    label: NAME
+    credential_id: str
+    secret: str
+    confirmation_code: Annotated[str, StringConstraints(pattern=r"^\d{6}$")]
+
+
+class ChangePasswordRequest(SecurityReauthRequest):
+    current_password: PASSWORD | None = None
+    new_password: NEW_PASSWORD
 
 
 class ResetSyntheticDatabase(BaseModel):
@@ -948,6 +997,8 @@ class OwnerStatusResponse(BaseModel):
     additional_password_registered: bool = False
     passkey_registered: bool = False
     mfa_policy: Literal["totp", "passkey", "passkey_totp_any", "passkey_totp"] = "totp"
+    passkeys: list[dict[str, str]] = Field(default_factory=list)
+    totps: list[dict[str, str]] = Field(default_factory=list)
 
 
 class SqlcipherDiagnosticResponse(BaseModel):
@@ -1776,17 +1827,13 @@ def create_app(
             owner = _owner_row(snapshot)
             if owner is None or owner["owner_id"] != owner_id:
                 raise ValueError("Backup identity has no matching owner.")
-            secret = decrypt_bytes(
-                data_key, owner["totp_ciphertext"], f"owner-totp:{owner_id}".encode()
-            ).decode()
-            if not hmac.compare_digest(identity.totp_seed(), secret):
-                raise ValueError("Backup identity does not match the owner.")
             portable = identity.export_backup_state()
             if policy is not None and (
-                portable["version"] != 2 or policy["value"] != portable["mfa_policy"]
+                portable["mfa_policy"] == "totp"
+                or policy["value"] != portable["mfa_policy"]
             ):
                 raise ValueError("Passkey identity policy does not match the database.")
-            if portable["version"] == 2:
+            if portable["mfa_policy"] != "totp":
                 snapshot.execute(
                     "INSERT OR REPLACE INTO metadata(key, value) VALUES (?, ?)",
                     (IDENTITY_POLICY_KEY, portable["mfa_policy"]),
@@ -1826,12 +1873,7 @@ def create_app(
             record = identity.open_backup_state(data_key, b64decode(row["value"]))
         except (InvalidTag, TypeError, ValueError, IdentityStoreError) as exc:
             raise ValueError("Invalid backup identity state.") from exc
-        secret = decrypt_bytes(
-            data_key, owner["totp_ciphertext"], f"owner-totp:{owner['owner_id']}".encode()
-        ).decode()
-        if not hmac.compare_digest(record["totp_secret"], secret):
-            raise ValueError("Backup identity does not match the owner.")
-        if record["version"] == 2:
+        if record["mfa_policy"] != "totp":
             snapshot.execute(
                 "INSERT OR REPLACE INTO metadata(key, value) VALUES (?, ?)",
                 (IDENTITY_POLICY_KEY, record["mfa_policy"]),
@@ -1851,7 +1893,7 @@ def create_app(
         if row is None:
             if identity_path.exists():
                 current = IdentityStore(identity_path, session.owner_id).export_backup_state()
-                if current["version"] != 1:
+                if current["mfa_policy"] != "totp":
                     raise ValueError("Backup is missing passkey identity state.")
             return None
         owner = _owner_row(snapshot)
@@ -1866,14 +1908,25 @@ def create_app(
             raise ValueError("Invalid backup identity state.") from exc
         current = identity.export_backup_state(include_windows=True)
         comparable_saved = json.loads(json.dumps(saved))
-        for record in (comparable_saved, current):
-            record.pop("last_totp_step")
-            if "passkey" in record:
-                record["passkey"].pop("sign_count")
+        if comparable_saved["mfa_policy"] != current["mfa_policy"]:
+            raise ValueError("Backup identity policy does not match.")
+        current_totps = {item["id"]: item for item in current["totps"]}
+        for item in comparable_saved["totps"]:
+            existing = current_totps.get(item["id"])
+            if existing is not None and item["secret"] != existing["secret"]:
+                raise ValueError("Backup TOTP does not match the current identity.")
+        current_passkeys = {item["id"]: item for item in current["passkeys"]}
+        for item in comparable_saved["passkeys"]:
+            existing = current_passkeys.get(item["id"])
+            if existing is not None and (
+                item["credential_data"] != existing["credential_data"]
+                or item["backup_eligible"] != existing["backup_eligible"]
+            ):
+                raise ValueError("Backup passkey does not match the current identity.")
         if "windows" not in comparable_saved:
-            current.pop("windows", None)
-        if comparable_saved != current:
-            raise ValueError("Backup identity does not match the current identity.")
+            pass
+        elif current.get("windows") != comparable_saved["windows"]:
+            raise ValueError("Backup Windows binding does not match the current identity.")
         return saved
 
     def merge_replacement_identity(session: Session, saved: dict | None) -> None:
@@ -1905,19 +1958,17 @@ def create_app(
         snapshot.execute("DELETE FROM metadata WHERE key = ?", (BACKUP_PASSWORD_WRAPPER_KEY,))
         return wrapper
 
-    def verify_replacement_totp(owner: sqlite.Row, data_key: bytes, code: str) -> int:
-        secret = decrypt_bytes(
-            data_key, owner["totp_ciphertext"], f"owner-totp:{owner['owner_id']}".encode()
-        ).decode()
-        step = _totp_step(secret, code, owner["last_totp_step"])
-        if step is None:
-            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code")
+    def verify_replacement_totp(
+        owner: sqlite.Row, data_key: bytes, code: str,
+        credential_id: str | None = None,
+    ) -> int:
         if identity_path.exists():
             try:
                 identity = IdentityStore(identity_path, owner["owner_id"])
-                if not hmac.compare_digest(identity.totp_seed(), secret):
-                    raise HTTPException(status.HTTP_409_CONFLICT, "identity_totp_mismatch")
-                if not identity.verify_and_consume(code):
+                step = identity.consume_totp_step(
+                    code, credential_id=credential_id
+                )
+                if step is None:
                     raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code")
             except HTTPException:
                 raise
@@ -1925,6 +1976,13 @@ def create_app(
                 raise HTTPException(
                     status.HTTP_503_SERVICE_UNAVAILABLE, "windows_identity_store_unavailable"
                 ) from exc
+            return step
+        secret = decrypt_bytes(
+            data_key, owner["totp_ciphertext"], f"owner-totp:{owner['owner_id']}".encode()
+        ).decode()
+        step = _totp_step(secret, code, owner["last_totp_step"])
+        if step is None:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code")
         return step
 
     def verify_restore_authentication(
@@ -1966,7 +2024,8 @@ def create_app(
                 try:
                     identity = IdentityStore(identity_path, session.owner_id)
                     if request.code is None or not identity.verify_totp_for_any_policy(
-                        request.code
+                        request.code,
+                        credential_id=request.totp_credential_id,
                     ):
                         raise HTTPException(
                             status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code"
@@ -1978,14 +2037,6 @@ def create_app(
                         status.HTTP_503_SERVICE_UNAVAILABLE,
                         "windows_identity_store_unavailable",
                     ) from exc
-                secret = decrypt_bytes(
-                    session.key, owner["totp_ciphertext"],
-                    f"owner-totp:{owner['owner_id']}".encode(),
-                ).decode()
-                if not hmac.compare_digest(identity.totp_seed(), secret):
-                    raise HTTPException(
-                        status.HTTP_409_CONFLICT, "identity_totp_mismatch"
-                    )
                 return 0
             if request.passkey_challenge is None or request.passkey_response is None:
                 raise HTTPException(
@@ -1999,6 +2050,8 @@ def create_app(
                     ceremonies=passkey_ceremonies,
                     purpose="reauthenticate",
                     code=request.code,
+                    credential_id=request.passkey_credential_id,
+                    totp_credential_id=request.totp_credential_id,
                 ):
                     raise HTTPException(
                         status.HTTP_401_UNAUTHORIZED, "passkey_authentication_failed"
@@ -2010,20 +2063,13 @@ def create_app(
                     status.HTTP_401_UNAUTHORIZED, "passkey_authentication_failed"
                 ) from exc
             if policy_row["value"] == "passkey_totp":
-                secret = decrypt_bytes(
-                    session.key, owner["totp_ciphertext"],
-                    f"owner-totp:{owner['owner_id']}".encode(),
-                ).decode()
-                step = _totp_step(secret, request.code, owner["last_totp_step"])
-                if step is None:
-                    raise HTTPException(
-                        status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code"
-                    )
-                return step
+                return owner["last_totp_step"] or 0
             return owner["last_totp_step"] or 0
         if request.code is None:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "totp_required")
-        return verify_replacement_totp(owner, session.key, request.code)
+        return verify_replacement_totp(
+            owner, session.key, request.code, request.totp_credential_id
+        )
 
     @app.exception_handler(HTTPException)
     async def api_http_error(request: Request, exc: HTTPException) -> JSONResponse:
@@ -2105,6 +2151,113 @@ def create_app(
 
     SessionDependency = Annotated[Session, Depends(get_session)]
 
+    def verify_session_reauthentication(
+        session: Session, request: SecurityReauthRequest, identity: IdentityStore
+    ) -> None:
+        with transaction(db_path, session.key) as connection:
+            owner = _owner_row(connection)
+            if owner is None or owner["owner_id"] != session.owner_id:
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
+            if session.method == "windows":
+                binding = identity.windows_binding()
+                if request.windows_challenge is None or request.windows_signature is None:
+                    raise HTTPException(
+                        status.HTTP_400_BAD_REQUEST, "windows_hello_proof_required"
+                    )
+                if not hello_challenges.verify(
+                    b64decode(request.windows_challenge),
+                    b64decode(request.windows_signature),
+                    session.owner_id,
+                    binding["credential_id"],
+                    "reauthenticate",
+                    binding["public_key"],
+                    binding=session.challenge_binding,
+                ):
+                    raise HTTPException(
+                        status.HTTP_401_UNAUTHORIZED, "windows_authentication_failed"
+                    )
+            elif (
+                request.password is None
+                or unlock_owner_credential(owner, request.password, session.key) is None
+            ):
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
+
+        policy, _ = (
+            identity.passkey_info() if identity.passkeys()
+            else ("totp", b"")
+        )
+        if policy == "totp":
+            if request.code is None or not identity.verify_and_consume_totp(
+                request.code, credential_id=request.totp_credential_id
+            ):
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code")
+            return
+        has_passkey = (
+            request.passkey_challenge is not None
+            and request.passkey_response is not None
+        )
+        if policy == "passkey_totp_any" and not has_passkey:
+            if request.code is None or not identity.verify_totp_for_any_policy(
+                request.code, credential_id=request.totp_credential_id
+            ):
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code")
+            return
+        if not has_passkey:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "passkey_proof_required")
+        if not identity.verify_passkey_factors(
+            request.passkey_response,
+            challenge=b64decode(request.passkey_challenge),
+            ceremonies=passkey_ceremonies,
+            purpose="reauthenticate",
+            code=request.code,
+            credential_id=request.passkey_credential_id,
+            totp_credential_id=request.totp_credential_id,
+        ):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "mfa_verification_failed")
+
+    @app.post("/api/v1/owner/security/reauth/challenge", tags=["Owner"])
+    @serialized_database_state
+    def security_reauthentication_challenge(
+        session: SessionDependency, request: SecurityChallengeRequest | None = None
+    ) -> dict[str, Any]:
+        identity = IdentityStore(identity_path, session.owner_id)
+        result: dict[str, Any] = {
+            "passkeys": identity.passkeys(),
+            "totps": identity.totps(),
+            "mfa_policy": read_bootstrap_mfa_policy(db_path),
+        }
+        try:
+            if identity.passkeys():
+                hardware_id = identity.passkey_hardware_id(
+                    request.passkey_credential_id if request else None
+                )
+                result["passkey_challenge"] = b64encode(passkey_ceremonies.issue(
+                    session.owner_id, "reauthenticate", hardware_id
+                ))
+                result["passkey_credential_id"] = (
+                    request.passkey_credential_id
+                    or next(
+                        item["id"] for item in identity.passkeys()
+                        if item["credential_id"] == b64encode(hardware_id)
+                    )
+                )
+            if session.method == "windows":
+                binding = identity.windows_binding()
+                result["windows_challenge"] = b64encode(hello_challenges.issue(
+                    session.owner_id,
+                    binding["credential_id"],
+                    "reauthenticate",
+                    binding["public_key"],
+                    binding["algorithm"],
+                    binding=session.challenge_binding,
+                ))
+                result["windows_credential_id"] = binding["credential_id"]
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "credential_challenge_failed"
+            ) from exc
+        return result
+
     def owner_status_state() -> tuple[bool, bool, bool]:
         try:
             owner_exists, owner_confirmed = read_bootstrap_status(db_path)
@@ -2152,6 +2305,8 @@ def create_app(
         owner_exists, owner_confirmed, reset_required = owner_status_state()
         windows_registered = False
         passkey_registered = False
+        passkeys: list[dict[str, str]] = []
+        totps: list[dict[str, str]] = []
         mfa_policy: Literal["totp", "passkey", "passkey_totp_any", "passkey_totp"] = "totp"
         if owner_exists:
             mfa_policy = read_bootstrap_mfa_policy(db_path)
@@ -2159,6 +2314,8 @@ def create_app(
             try:
                 identity = IdentityStore(identity_path, _bootstrap_owner_id(db_path))
                 windows_registered = identity.has_windows_binding()
+                passkeys = identity.passkeys()
+                totps = identity.totps()
                 try:
                     policy, _ = identity.passkey_info()
                     passkey_registered = True
@@ -2183,13 +2340,19 @@ def create_app(
             ),
             passkey_registered=passkey_registered,
             mfa_policy=mfa_policy,
+            passkeys=passkeys,
+            totps=totps,
         )
 
     @app.post("/api/v1/owner/passkey/login/challenge", tags=["Owner"])
-    def passkey_login_challenge() -> dict[str, str]:
+    def passkey_login_challenge(
+        request: SecurityChallengeRequest | None = None,
+    ) -> dict[str, str | list[dict[str, str]]]:
         try:
             identity = IdentityStore(identity_path, _bootstrap_owner_id(db_path))
-            _, credential_id = identity.passkey_info()
+            credential_id = identity.passkey_hardware_id(
+                request.passkey_credential_id if request else None
+            )
             challenge = passkey_ceremonies.issue(
                 identity.owner_id, "login", credential_id
             )
@@ -2200,6 +2363,7 @@ def create_app(
         return {
             "credential_id": b64encode(credential_id),
             "challenge": b64encode(challenge),
+            "credentials": identity.passkeys(),
         }
 
     @app.post(
@@ -2222,6 +2386,8 @@ def create_app(
                 ceremonies=passkey_ceremonies,
                 purpose="login",
                 code=request.code,
+                credential_id=request.passkey_credential_id,
+                totp_credential_id=request.totp_credential_id,
             ):
                 raise HTTPException(
                     status.HTTP_401_UNAUTHORIZED, "passkey_authentication_failed"
@@ -2347,12 +2513,13 @@ def create_app(
         try:
             if not identity_path.exists():
                 identity.create(seed, last_totp_step=last_step)
-            elif identity.totp_seed() != seed:
-                raise IdentityStoreError("Identity TOTP does not match the Owner.")
             try:
                 identity.passkey_info()
             except IdentityStoreError:
-                if request.code is None or not identity.verify_and_consume(request.code):
+                if request.code is None or not identity.verify_and_consume_totp(
+                    request.code,
+                    credential_id=request.totp_credential_id,
+                ):
                     raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code")
             else:
                 policy, _ = identity.passkey_info()
@@ -2364,7 +2531,8 @@ def create_app(
                     )
                 ):
                     if request.code is None or not identity.verify_totp_for_any_policy(
-                        request.code
+                        request.code,
+                        credential_id=request.totp_credential_id,
                     ):
                         raise HTTPException(
                             status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code"
@@ -2379,6 +2547,8 @@ def create_app(
                     ceremonies=passkey_ceremonies,
                     purpose="reauthenticate",
                     code=request.code,
+                    credential_id=request.passkey_credential_id,
+                    totp_credential_id=request.totp_credential_id,
                 ):
                     raise HTTPException(
                         status.HTTP_401_UNAUTHORIZED, "passkey_authentication_failed"
@@ -2496,6 +2666,8 @@ def create_app(
                 passkey_response=request.passkey_response,
                 passkey_challenge=passkey_challenge,
                 passkey_ceremonies=passkey_ceremonies,
+                passkey_credential_id=request.passkey_credential_id,
+                totp_credential_id=request.totp_credential_id,
             )
         except WindowsAuthenticationError as exc:
             raise HTTPException(
@@ -2528,6 +2700,260 @@ def create_app(
             ) from exc
         return {"credential_id": binding["credential_id"], "challenge": b64encode(challenge)}
 
+    @app.post("/api/v1/owner/security/passkey/challenge", tags=["Owner"])
+    @serialized_database_state
+    def add_passkey_challenge(session: SessionDependency) -> dict[str, str]:
+        try:
+            challenge = passkey_ceremonies.issue(
+                session.owner_id, "register", session.challenge_binding
+            )
+        except RuntimeError as exc:
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS, "credential_challenge_limit"
+            ) from exc
+        return {"owner_id": session.owner_id, "challenge": b64encode(challenge)}
+
+    @app.post("/api/v1/owner/security/passkeys", tags=["Owner"])
+    @serialized_database_state
+    def add_passkey(request: AddPasskeyRequest, session: SessionDependency) -> dict[str, str]:
+        identity = IdentityStore(identity_path, session.owner_id)
+        if read_bootstrap_mfa_policy(db_path) == "totp":
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "passkey_not_enabled_for_policy"
+            )
+        verify_session_reauthentication(session, request, identity)
+        try:
+            credential = passkey_ceremonies.register(
+                request.response,
+                challenge=b64decode(request.challenge),
+                owner_id=session.owner_id,
+                binding=session.challenge_binding,
+            )
+            credential_id = identity.add_passkey(credential, request.label)
+        except FileExistsError as exc:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "passkey_already_registered"
+            ) from exc
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, "passkey_registration_failed"
+            ) from exc
+        with transaction(db_path, session.key) as connection:
+            audit_recorded = _authentication_audit(
+                connection,
+                session.owner_id,
+                session.key,
+                "PASSKEY_CREDENTIAL_ADDED",
+            )
+        if not audit_recorded:
+            _report_authentication_audit_failure("PASSKEY_CREDENTIAL_ADDED")
+        sessions.clear()
+        return {"credential_id": credential_id}
+
+    @app.delete("/api/v1/owner/security/passkeys/{credential_id}", tags=["Owner"])
+    @serialized_database_state
+    def remove_passkey(
+        credential_id: str,
+        request: RemoveCredentialRequest,
+        session: SessionDependency,
+    ) -> Response:
+        if credential_id != request.credential_id:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "credential_id_mismatch")
+        identity = IdentityStore(identity_path, session.owner_id)
+        verify_session_reauthentication(session, request, identity)
+        try:
+            identity.remove_passkey(credential_id)
+        except KeyError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "passkey_not_found") from exc
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, "required_factor_cannot_be_removed") from exc
+        with transaction(db_path, session.key) as connection:
+            audit_recorded = _authentication_audit(
+                connection,
+                session.owner_id,
+                session.key,
+                "PASSKEY_CREDENTIAL_REMOVED",
+            )
+        if not audit_recorded:
+            _report_authentication_audit_failure("PASSKEY_CREDENTIAL_REMOVED")
+        sessions.clear()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.post("/api/v1/owner/security/totp/options", tags=["Owner"])
+    def add_totp_options(session: SessionDependency) -> dict[str, str]:
+        secret = pyotp.random_base32()
+        credential_id = str(uuid.uuid4())
+        return {
+            "credential_id": credential_id,
+            "secret": secret,
+            "uri": pyotp.TOTP(secret).provisioning_uri(
+                name="Additional authenticator", issuer_name="LifeLedger"
+            ),
+        }
+
+    @app.post("/api/v1/owner/security/totps", tags=["Owner"])
+    @serialized_database_state
+    def add_totp(request: AddTotpRequest, session: SessionDependency) -> dict[str, str]:
+        identity = IdentityStore(identity_path, session.owner_id)
+        if read_bootstrap_mfa_policy(db_path) == "passkey":
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "totp_not_enabled_for_policy"
+            )
+        verify_session_reauthentication(session, request, identity)
+        confirmation_step = _totp_step(
+            request.secret, request.confirmation_code, None
+        )
+        if confirmation_step is None:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_new_totp_code")
+        try:
+            credential_id = identity.add_totp(
+                request.secret, request.label,
+                credential_id=request.credential_id,
+                last_totp_step=confirmation_step,
+            )
+        except ValueError as exc:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "totp_registration_failed"
+            ) from exc
+        with transaction(db_path, session.key) as connection:
+            audit_recorded = _authentication_audit(
+                connection,
+                session.owner_id,
+                session.key,
+                "TOTP_CREDENTIAL_ADDED",
+            )
+        if not audit_recorded:
+            _report_authentication_audit_failure("TOTP_CREDENTIAL_ADDED")
+        sessions.clear()
+        return {"credential_id": credential_id}
+
+    @app.delete("/api/v1/owner/security/totps/{credential_id}", tags=["Owner"])
+    @serialized_database_state
+    def remove_totp(
+        credential_id: str,
+        request: RemoveCredentialRequest,
+        session: SessionDependency,
+    ) -> Response:
+        if credential_id != request.credential_id:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "credential_id_mismatch")
+        identity = IdentityStore(identity_path, session.owner_id)
+        verify_session_reauthentication(session, request, identity)
+        try:
+            identity.remove_totp(credential_id)
+        except KeyError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "totp_not_found") from exc
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, "required_factor_cannot_be_removed") from exc
+        with transaction(db_path, session.key) as connection:
+            audit_recorded = _authentication_audit(
+                connection,
+                session.owner_id,
+                session.key,
+                "TOTP_CREDENTIAL_REMOVED",
+            )
+        if not audit_recorded:
+            _report_authentication_audit_failure("TOTP_CREDENTIAL_REMOVED")
+        sessions.clear()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.post("/api/v1/owner/password/change", status_code=204, tags=["Owner"])
+    @serialized_database_state
+    def change_password(request: ChangePasswordRequest, session: SessionDependency) -> Response:
+        identity = IdentityStore(identity_path, session.owner_id)
+        verify_session_reauthentication(session, request, identity)
+        credential_kind = read_bootstrap_credential_kind(db_path)
+        old_additional = read_additional_password_wrapper(db_path)
+        salt, wrapped = create_database_key_wrapper(
+            session.owner_id, request.new_password, session.key
+        )
+        if credential_kind == "password":
+            previous_bootstrap = bootstrap_path(db_path).read_bytes()
+            try:
+                with transaction(db_path, session.key) as connection:
+                    owner = _owner_row(connection)
+                    if owner is None or owner["owner_id"] != session.owner_id:
+                        raise HTTPException(
+                            status.HTTP_401_UNAUTHORIZED, "invalid_credentials"
+                        )
+                    connection.execute(
+                        "UPDATE identity_owner SET password_hash = ?, kdf_salt = ?, "
+                        "wrapped_key = ? WHERE owner_id = ?",
+                        (
+                            hash_password(request.new_password),
+                            salt,
+                            wrapped,
+                            session.owner_id,
+                        ),
+                    )
+                    _audit(
+                        connection,
+                        session.owner_id,
+                        session.key,
+                        "OWNER_PASSWORD_CHANGED",
+                        {},
+                    )
+                    write_bootstrap(
+                        db_path,
+                        owner_id=session.owner_id,
+                        salt=salt,
+                        wrapped_key=wrapped,
+                        owner_confirmed=True,
+                        credential_kind="password",
+                        mfa_policy=read_bootstrap_mfa_policy(db_path),
+                    )
+            except Exception:
+                bootstrap_path(db_path).write_bytes(previous_bootstrap)
+                raise
+        elif credential_kind == "recovery":
+            previous_bootstrap = bootstrap_path(db_path).read_bytes()
+            if old_additional is None and request.current_password == request.new_password:
+                raise HTTPException(
+                    status.HTTP_400_BAD_REQUEST, "password_unchanged"
+                )
+            try:
+                with transaction(db_path, session.key) as connection:
+                    owner = _owner_row(connection)
+                    if owner is None or owner["owner_id"] != session.owner_id:
+                        raise HTTPException(
+                            status.HTTP_401_UNAUTHORIZED, "invalid_credentials"
+                        )
+                    if session.method != "windows" and old_additional is not None and (
+                        request.current_password is None
+                        or unlock_owner_credential(
+                            owner, request.current_password, session.key
+                        ) is None
+                    ):
+                        raise HTTPException(
+                            status.HTTP_401_UNAUTHORIZED, "invalid_current_password"
+                        )
+                    _audit(
+                        connection,
+                        session.owner_id,
+                        session.key,
+                        "OWNER_PASSWORD_CHANGED",
+                        {},
+                    )
+                    write_bootstrap(
+                        db_path,
+                        owner_id=session.owner_id,
+                        salt=bytes(owner["kdf_salt"]),
+                        wrapped_key=bytes(owner["wrapped_key"]),
+                        owner_confirmed=True,
+                        credential_kind="recovery",
+                        additional_password={
+                            "salt": b64encode(salt),
+                            "wrapped_dek": b64encode(wrapped),
+                        },
+                        mfa_policy=read_bootstrap_mfa_policy(db_path),
+                    )
+            except Exception:
+                bootstrap_path(db_path).write_bytes(previous_bootstrap)
+                raise
+        else:
+            raise HTTPException(status.HTTP_409_CONFLICT, "password_change_not_supported")
+        sessions.clear()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
     @app.post("/api/v1/backup/windows/challenge", tags=["Backup"])
     @serialized_database_state
     def restore_windows_challenge(session: SessionDependency) -> dict[str, str]:
@@ -2549,12 +2975,16 @@ def create_app(
 
     @app.post("/api/v1/backup/passkey/challenge", tags=["Backup"])
     @serialized_database_state
-    def restore_passkey_challenge(session: SessionDependency) -> dict[str, str]:
+    def restore_passkey_challenge(
+        request: SecurityChallengeRequest, session: SessionDependency
+    ) -> dict[str, Any]:
         with transaction(db_path, session.key) as connection:
             _authorize(connection, session, "Backup", "restore")
         try:
             identity = IdentityStore(identity_path, session.owner_id)
-            _, credential_id = identity.passkey_info()
+            credential_id = identity.passkey_hardware_id(
+                request.passkey_credential_id
+            )
             challenge = passkey_ceremonies.issue(
                 session.owner_id, "reauthenticate", credential_id
             )
@@ -2565,6 +2995,7 @@ def create_app(
         return {
             "credential_id": b64encode(credential_id),
             "challenge": b64encode(challenge),
+            "credentials": identity.passkeys(),
         }
 
     @app.post("/api/v1/owner/password", tags=["Owner"])
@@ -2596,7 +3027,8 @@ def create_app(
                     )
                 ):
                     if request.code is None or not identity.verify_totp_for_any_policy(
-                        request.code
+                        request.code,
+                        credential_id=request.totp_credential_id,
                     ):
                         raise HTTPException(
                             status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code"
@@ -2611,6 +3043,8 @@ def create_app(
                     ceremonies=passkey_ceremonies,
                     purpose="reauthenticate",
                     code=request.code,
+                    credential_id=request.passkey_credential_id,
+                    totp_credential_id=request.totp_credential_id,
                 ):
                     raise HTTPException(
                         status.HTTP_401_UNAUTHORIZED, "passkey_authentication_failed"
@@ -3018,7 +3452,7 @@ def create_app(
                         )
                     except FileExistsError:
                         pass
-                if identity.totp_seed() != secret:
+                if not identity.contains_totp_secret(secret):
                     raise HTTPException(
                         status.HTTP_409_CONFLICT, "identity_totp_mismatch"
                     )
@@ -3074,7 +3508,6 @@ def create_app(
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
         bootstrap_owner_id, data_key = unlocked
         identity = None
-        identity_secret = None
         if identity_path.exists():
             identity = IdentityStore(identity_path, bootstrap_owner_id)
             try:
@@ -3088,11 +3521,13 @@ def create_app(
                         raise HTTPException(
                             status.HTTP_409_CONFLICT, "passkey_authentication_required"
                         )
-                    if not identity.verify_totp_for_any_policy(request.code):
+                    if not identity.verify_totp_for_any_policy(
+                        request.code,
+                        credential_id=request.totp_credential_id,
+                    ):
                         raise HTTPException(
                             status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code"
                         )
-                    identity_secret = identity.totp_seed()
                     with transaction(db_path, data_key) as connection:
                         owner = _owner_row(connection)
                         if (
@@ -3117,8 +3552,10 @@ def create_app(
                             None if audit_recorded else "authentication_audit_unavailable"
                         ),
                     )
-                identity_secret = identity.totp_seed()
-                if not identity.verify_and_consume(request.code):
+                if not identity.verify_and_consume_totp(
+                    request.code,
+                    credential_id=request.totp_credential_id,
+                ):
                     raise HTTPException(
                         status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code"
                     )
@@ -3150,12 +3587,6 @@ def create_app(
                 owner["totp_ciphertext"],
                 f"owner-totp:{owner['owner_id']}".encode(),
             ).decode()
-            if identity_secret is not None and not hmac.compare_digest(
-                identity_secret, secret
-            ):
-                raise HTTPException(
-                    status.HTTP_409_CONFLICT, "identity_totp_mismatch"
-                )
             step = (
                 None if identity is not None
                 else _totp_step(secret, request.code, owner["last_totp_step"])

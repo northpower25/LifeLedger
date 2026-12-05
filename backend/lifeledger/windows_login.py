@@ -38,6 +38,8 @@ class WindowsLogin:
         passkey_response: dict | None = None,
         passkey_challenge: bytes | None = None,
         passkey_ceremonies: PasskeyCeremonies | None = None,
+        passkey_credential_id: str | None = None,
+        totp_credential_id: str | None = None,
     ) -> T:
         binding = self.identity.windows_binding()
         credential_id = binding["credential_id"]
@@ -58,7 +60,9 @@ class WindowsLogin:
             if code is None or not self.identity.verify_and_consume(code, now=now):
                 raise WindowsAuthenticationError("TOTP verification failed.")
         elif policy == "passkey_totp_any" and passkey_response is None:
-            if code is None or not self.identity.verify_totp_for_any_policy(code, now=now):
+            if code is None or not self.identity.verify_totp_for_any_policy(
+                code, credential_id=totp_credential_id, now=now
+            ):
                 raise WindowsAuthenticationError("TOTP verification failed.")
         elif passkey_response is None:
             raise WindowsAuthenticationError("Passkey verification is required.")
@@ -73,6 +77,8 @@ class WindowsLogin:
                 purpose="login",
                 code=code,
                 now=now,
+                credential_id=passkey_credential_id,
+                totp_credential_id=totp_credential_id,
             )
         ):
             raise WindowsAuthenticationError("Passkey verification failed.")

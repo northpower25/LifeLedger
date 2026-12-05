@@ -90,6 +90,20 @@ adding a local password, and backup overwrite/restore reauthentication enforce
 the selected policy. A passkey policy never falls back to TOTP. Device
 re-enrollment after recovery of a Windows Hello binding is not automatic and
 must be tested separately.
+Identity Store version 3 retains separately labelled Passkey and TOTP
+credentials with independent IDs and replay counters. For `OR` policies either
+registered factor can be selected. `AND` policies require one of each.
+Authenticated management requires a fresh primary-login proof and the configured
+2FA/3FA before adding or removing a credential. The server rejects removal of
+the final factor needed to satisfy the policy. Successful management and
+password rotation invalidate the active session.
+
+Password rotation replaces only the password-derived DEK wrapper and, for a
+normal LifeLedger password account, the password hash and owner wrapper in the
+encrypted database. The DEK, health data, Recovery Secret, Passkeys and TOTP
+credentials are unchanged. Bootstrap publication is rolled back if database
+commit fails. A password change is never accepted from a session without the
+fresh configured reauthentication.
 
 All current authenticated restore and replacement endpoints require the
 session's primary login method (password/recovery secret or Windows Hello)

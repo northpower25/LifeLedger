@@ -24,9 +24,14 @@ RP_ID = "localhost"
 ORIGIN = "https://localhost"
 
 
-def registration(key, challenge, *, origin=ORIGIN, flags=None, raw_id=b"credential"):
+def registration(
+    key, challenge, *, origin=ORIGIN, flags=None, raw_id=b"credential",
+    credential_id=None,
+):
     public = ES256.from_cryptography_key(key.public_key())
-    credential = AttestedCredentialData.create(bytes(16), b"credential", public)
+    credential = AttestedCredentialData.create(
+        bytes(16), credential_id or b"credential", public
+    )
     if flags is None:
         flags = AuthenticatorData.FLAG.UP | AuthenticatorData.FLAG.UV | AuthenticatorData.FLAG.AT
     data = AuthenticatorData.create(hashlib.sha256(RP_ID.encode()).digest(), flags, 0, credential)
@@ -38,14 +43,17 @@ def registration(key, challenge, *, origin=ORIGIN, flags=None, raw_id=b"credenti
     ))
 
 
-def assertion(key, challenge, *, origin=ORIGIN, flags=None, counter=1, cross_origin=False):
+def assertion(
+    key, challenge, *, origin=ORIGIN, flags=None, counter=1,
+    cross_origin=False, raw_id=b"credential",
+):
     if flags is None:
         flags = AuthenticatorData.FLAG.UP | AuthenticatorData.FLAG.UV
     data = AuthenticatorData.create(hashlib.sha256(RP_ID.encode()).digest(), flags, counter)
     client = CollectedClientData.create("webauthn.get", challenge, origin, cross_origin=cross_origin)
     signature = key.sign(data + client.hash, ec.ECDSA(hashes.SHA256()))
     return dict(AuthenticationResponse(
-        raw_id=b"credential", response=AuthenticatorAssertionResponse(
+        raw_id=raw_id, response=AuthenticatorAssertionResponse(
             client_data=client, authenticator_data=data, signature=signature
         )
     ))

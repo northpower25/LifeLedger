@@ -18,6 +18,8 @@ type OwnerStatus = {
   additional_password_registered?: boolean;
   passkey_registered?: boolean;
   mfa_policy?: "totp" | "passkey" | "passkey_totp_any" | "passkey_totp";
+  passkeys?: Array<{ id: string; label: string; credential_id: string; created_at: string }>;
+  totps?: Array<{ id: string; label: string; created_at: string }>;
 };
 type TimelineEntry = {
   occurred_at: string;
@@ -232,6 +234,8 @@ export default function App() {
   const [setupMethod, setSetupMethod] = useState<"password" | "windows">("password");
   const [setupMfaPolicy, setSetupMfaPolicy] = useState<"totp" | "passkey" | "passkey_totp_any" | "passkey_totp">("totp");
   const [loginSecondFactor, setLoginSecondFactor] = useState<"passkey" | "totp">("passkey");
+  const [selectedPasskeyId, setSelectedPasskeyId] = useState("");
+  const [selectedTotpId, setSelectedTotpId] = useState("");
   const [passkeySetupPending, setPasskeySetupPending] = useState(false);
   const [recoverySecret, setRecoverySecret] = useState("");
   const [recoverySaved, setRecoverySaved] = useState(false);
@@ -258,6 +262,16 @@ export default function App() {
   const [documentFile, setDocumentFile] = useState<File>();
   const [backupPassword, setBackupPassword] = useState("");
   const [backupRecoveryAcknowledged, setBackupRecoveryAcknowledged] = useState(false);
+  const [securityPassword, setSecurityPassword] = useState("");
+  const [securityCode, setSecurityCode] = useState("");
+  const [securityBusy, setSecurityBusy] = useState(false);
+  const [newPasskeyLabel, setNewPasskeyLabel] = useState("");
+  const [newTotpLabel, setNewTotpLabel] = useState("");
+  const [newTotpSecret, setNewTotpSecret] = useState("");
+  const [newTotpUri, setNewTotpUri] = useState("");
+  const [newTotpId, setNewTotpId] = useState("");
+  const [newTotpCode, setNewTotpCode] = useState("");
+  const [changedPassword, setChangedPassword] = useState("");
   const [restorePassword, setRestorePassword] = useState("");
   const [patients, setPatients] = useState<PatientDto[]>([]);
   const [coverages, setCoverages] = useState<CoverageResource[]>([]);
@@ -304,6 +318,21 @@ export default function App() {
       .then(setOwnerStatus)
       .catch(() => setError(text("error")));
   }, [text]);
+
+  useEffect(() => {
+    if (
+      !ownerStatus?.passkeys?.some((item) => item.id === selectedPasskeyId)
+      && ownerStatus?.passkeys?.[0]
+    ) {
+      setSelectedPasskeyId(ownerStatus.passkeys[0].id);
+    }
+    if (
+      !ownerStatus?.totps?.some((item) => item.id === selectedTotpId)
+      && ownerStatus?.totps?.[0]
+    ) {
+      setSelectedTotpId(ownerStatus.totps[0].id);
+    }
+  }, [ownerStatus, selectedPasskeyId, selectedTotpId]);
 
   useEffect(() => {
     let active = true;
@@ -540,7 +569,11 @@ export default function App() {
       let session: { access_token: string; security_warning?: string | null };
       if (passkey) {
         const challenge = await api<{ credential_id: string; challenge: string }>(
-          "/owner/passkey/login/challenge", { method: "POST" },
+          "/owner/passkey/login/challenge",
+          {
+            method: "POST",
+            body: JSON.stringify({ passkey_credential_id: selectedPasskeyId || undefined }),
+          },
         );
         const response = await invoke<unknown>("passkey_authenticate", {
           credentialId: challenge.credential_id,
@@ -549,14 +582,20 @@ export default function App() {
         session = await api("/owner/passkey/login", {
           method: "POST",
           body: JSON.stringify({
-            password, challenge: challenge.challenge, response,
+            password,
+            challenge: challenge.challenge,
+            response,
+            passkey_credential_id: selectedPasskeyId || undefined,
+            totp_credential_id: selectedTotpId || undefined,
             ...(ownerStatus?.mfa_policy === "passkey_totp" ? { code: totp } : {}),
           }),
         });
       } else {
         session = await api("/owner/unlock", {
           method: "POST",
-          body: JSON.stringify({ password, code: totp }),
+          body: JSON.stringify({
+            password, code: totp, totp_credential_id: selectedTotpId || undefined,
+          }),
         });
       }
       setToken(session.access_token);
@@ -585,7 +624,11 @@ export default function App() {
           || loginSecondFactor === "passkey")
       ) {
         const passkeyChallenge = await api<{ credential_id: string; challenge: string }>(
-          "/owner/passkey/login/challenge", { method: "POST" },
+          "/owner/passkey/login/challenge",
+          {
+            method: "POST",
+            body: JSON.stringify({ passkey_credential_id: selectedPasskeyId || undefined }),
+          },
         );
         const response = await invoke<unknown>("passkey_authenticate", {
           credentialId: passkeyChallenge.credential_id,
@@ -608,6 +651,8 @@ export default function App() {
             ? { code: totp }
             : Object.keys(passkeyProof).length > 0 ? {} : { code: totp }),
           ...passkeyProof,
+          passkey_credential_id: selectedPasskeyId || undefined,
+          totp_credential_id: selectedTotpId || undefined,
         }),
       });
       setToken(session.access_token);
@@ -649,7 +694,12 @@ export default function App() {
           || loginSecondFactor === "passkey")
       ) {
         const passkeyChallenge = await api<{ credential_id: string; challenge: string }>(
-          "/backup/passkey/challenge", { method: "POST" }, token,
+          "/backup/passkey/challenge",
+          {
+            method: "POST",
+            body: JSON.stringify({ passkey_credential_id: selectedPasskeyId || undefined }),
+          },
+          token,
         );
         const response = await invoke<unknown>("passkey_authenticate", {
           credentialId: passkeyChallenge.credential_id,
@@ -673,6 +723,8 @@ export default function App() {
               : ownerStatus?.passkey_registered && loginSecondFactor === "passkey"
                 ? {} : { code: totp }),
             ...passkeyProof,
+            passkey_credential_id: selectedPasskeyId || undefined,
+            totp_credential_id: selectedTotpId || undefined,
           }),
         },
         token,
@@ -716,7 +768,12 @@ export default function App() {
           || loginSecondFactor === "passkey")
       ) {
         const passkeyChallenge = await api<{ credential_id: string; challenge: string }>(
-          "/backup/passkey/challenge", { method: "POST" }, token,
+          "/backup/passkey/challenge",
+          {
+            method: "POST",
+            body: JSON.stringify({ passkey_credential_id: selectedPasskeyId || undefined }),
+          },
+          token,
         );
         const response = await invoke<unknown>("passkey_authenticate", {
           credentialId: passkeyChallenge.credential_id,
@@ -738,6 +795,8 @@ export default function App() {
               : Object.keys(passkeyProof).length > 0 ? {} : { code: passwordRegistrationCode }),
             challenge: challenge.challenge, signature: proof.signature,
             ...passkeyProof,
+            passkey_credential_id: selectedPasskeyId || undefined,
+            totp_credential_id: selectedTotpId || undefined,
           }),
         },
         token,
@@ -751,6 +810,179 @@ export default function App() {
       setError(`${text("addPasswordFailed")} (${errorCode(cause)})`);
     } finally {
       setPasswordRegistrationBusy(false);
+    }
+  }
+
+  async function securityProof() {
+    const challenge = await api<{
+      windows_challenge?: string;
+      windows_credential_id?: string;
+      passkey_challenge?: string;
+    }>("/owner/security/reauth/challenge", {
+      method: "POST",
+      body: JSON.stringify({ passkey_credential_id: selectedPasskeyId || undefined }),
+    }, token);
+    let windowsProof: Record<string, unknown> = {};
+    if (sessionMethod === "windows" && challenge.windows_challenge && challenge.windows_credential_id) {
+      const proof = await invoke<{ signature: string }>("windows_hello_sign", {
+        credentialId: challenge.windows_credential_id,
+        challenge: challenge.windows_challenge,
+      });
+      windowsProof = {
+        windows_challenge: challenge.windows_challenge,
+        windows_signature: proof.signature,
+      };
+    }
+    let passkeyProof: Record<string, unknown> = {};
+    const policy = ownerStatus?.mfa_policy;
+    const needsPasskey = policy === "passkey"
+      || policy === "passkey_totp"
+      || (policy === "passkey_totp_any" && loginSecondFactor === "passkey");
+    const needsTotp = policy === "totp"
+      || policy === "passkey_totp"
+      || (policy === "passkey_totp_any" && loginSecondFactor === "totp");
+    if (needsPasskey && challenge.passkey_challenge) {
+      const selected = ownerStatus?.passkeys?.find((item) => item.id === selectedPasskeyId);
+      const response = await invoke<unknown>("passkey_authenticate", {
+        credentialId: selected?.credential_id ?? "",
+        challenge: challenge.passkey_challenge,
+      });
+      passkeyProof = {
+        passkey_credential_id: selectedPasskeyId || undefined,
+        passkey_challenge: challenge.passkey_challenge,
+        passkey_response: response,
+      };
+    }
+    return {
+      ...(sessionMethod === "windows" ? windowsProof : { password: securityPassword }),
+      ...passkeyProof,
+      totp_credential_id: selectedTotpId || undefined,
+      ...(needsTotp ? { code: securityCode } : {}),
+    };
+  }
+
+  async function registerAdditionalPasskey() {
+    setSecurityBusy(true);
+    setError("");
+    try {
+      const registrationChallenge = await api<{ owner_id: string; challenge: string }>(
+        "/owner/security/passkey/challenge", { method: "POST" }, token,
+      );
+      const response = await invoke<unknown>("passkey_register", {
+        ownerId: registrationChallenge.owner_id,
+        challenge: registrationChallenge.challenge,
+      });
+      const proof = await securityProof();
+      await api("/owner/security/passkeys", {
+        method: "POST",
+        body: JSON.stringify({
+          ...proof,
+          label: newPasskeyLabel,
+          challenge: registrationChallenge.challenge,
+          response,
+        }),
+      }, token);
+      setNewPasskeyLabel("");
+      setSecurityPassword("");
+      setSecurityCode("");
+      setOwnerStatus(await api<OwnerStatus>("/owner/status"));
+      setToken("");
+    } catch (cause) {
+      setError(`${text("credentialChangeFailed")} (${errorCode(cause)})`);
+    } finally {
+      setSecurityBusy(false);
+    }
+  }
+
+  async function prepareAdditionalTotp() {
+    setSecurityBusy(true);
+    setError("");
+    try {
+      const result = await api<{ credential_id: string; secret: string; uri: string }>(
+        "/owner/security/totp/options", { method: "POST" }, token,
+      );
+      setNewTotpId(result.credential_id);
+      setNewTotpSecret(result.secret);
+      setNewTotpUri(result.uri);
+    } catch (cause) {
+      setError(`${text("credentialChangeFailed")} (${errorCode(cause)})`);
+    } finally {
+      setSecurityBusy(false);
+    }
+  }
+
+  async function registerAdditionalTotp() {
+    setSecurityBusy(true);
+    setError("");
+    try {
+      await api("/owner/security/totps", {
+        method: "POST",
+        body: JSON.stringify({
+          ...(await securityProof()),
+          label: newTotpLabel,
+          credential_id: newTotpId,
+          secret: newTotpSecret,
+          confirmation_code: newTotpCode,
+        }),
+      }, token);
+      setNewTotpLabel("");
+      setNewTotpSecret("");
+      setNewTotpUri("");
+      setNewTotpId("");
+      setNewTotpCode("");
+      setSecurityPassword("");
+      setSecurityCode("");
+      setOwnerStatus(await api<OwnerStatus>("/owner/status"));
+      setToken("");
+    } catch (cause) {
+      setError(`${text("credentialChangeFailed")} (${errorCode(cause)})`);
+    } finally {
+      setSecurityBusy(false);
+    }
+  }
+
+  async function removeCredential(kind: "passkey" | "totp", credentialId: string) {
+    setSecurityBusy(true);
+    setError("");
+    try {
+      const proof = await securityProof();
+      await api(`/owner/security/${kind === "passkey" ? "passkeys" : "totps"}/${credentialId}`, {
+        method: "DELETE",
+        body: JSON.stringify({ ...proof, credential_id: credentialId }),
+      }, token);
+      setSecurityPassword("");
+      setSecurityCode("");
+      setOwnerStatus(await api<OwnerStatus>("/owner/status"));
+      setToken("");
+    } catch (cause) {
+      setError(`${text("credentialChangeFailed")} (${errorCode(cause)})`);
+    } finally {
+      setSecurityBusy(false);
+    }
+  }
+
+  async function rotatePassword(event: FormEvent) {
+    event.preventDefault();
+    setSecurityBusy(true);
+    setError("");
+    try {
+      await api("/owner/password/change", {
+        method: "POST",
+        body: JSON.stringify({
+          ...(await securityProof()),
+          ...(sessionMethod === "windows" ? {} : { current_password: securityPassword }),
+          new_password: changedPassword,
+        }),
+      }, token);
+      setToken("");
+      setOwnerStatus(await api<OwnerStatus>("/owner/status"));
+      setSecurityPassword("");
+      setSecurityCode("");
+      setChangedPassword("");
+    } catch (cause) {
+      setError(`${text("passwordChangeFailed")} (${errorCode(cause)})`);
+    } finally {
+      setSecurityBusy(false);
     }
   }
 
@@ -1186,7 +1418,12 @@ export default function App() {
           || loginSecondFactor === "passkey")
       ) {
         const challenge = await api<{ credential_id: string; challenge: string }>(
-          "/backup/passkey/challenge", { method: "POST" }, token,
+          "/backup/passkey/challenge",
+          {
+            method: "POST",
+            body: JSON.stringify({ passkey_credential_id: selectedPasskeyId || undefined }),
+          },
+          token,
         );
         const response = await invoke<unknown>("passkey_authenticate", {
           credentialId: challenge.credential_id,
@@ -1218,6 +1455,8 @@ export default function App() {
             ? { code: replacementCode }
             : Object.keys(passkeyProof).length > 0 ? {} : { code: replacementCode }),
           ...passkeyProof,
+          passkey_credential_id: selectedPasskeyId || undefined,
+          totp_credential_id: selectedTotpId || undefined,
         } : {
           passphrase: restorePassword,
           backup_base64: replacementBackup,
@@ -1557,6 +1796,24 @@ export default function App() {
               </label>
             </fieldset>
           )}
+          {ownerStatus.passkeys?.length ? (
+            <label>{text("selectPasskey")}
+              <select value={selectedPasskeyId} onChange={(event) => setSelectedPasskeyId(event.target.value)}>
+                {ownerStatus.passkeys.map((credential) =>
+                  <option key={credential.id} value={credential.id}>{credential.label}</option>
+                )}
+              </select>
+            </label>
+          ) : null}
+          {ownerStatus.totps?.length ? (
+            <label>{text("selectTotp")}
+              <select value={selectedTotpId} onChange={(event) => setSelectedTotpId(event.target.value)}>
+                {ownerStatus.totps.map((credential) =>
+                  <option key={credential.id} value={credential.id}>{credential.label}</option>
+                )}
+              </select>
+            </label>
+          ) : null}
           {((isTauri() && ownerStatus.windows_registered) || ownerStatus.additional_password_registered) && (
             <fieldset className="authentication-options">
               <legend>{text("loginMethod")}</legend>
@@ -1623,6 +1880,92 @@ export default function App() {
               </label>
             </fieldset>
           )}
+          <section className="card">
+            <h2>{text("securityCredentials")}</h2>
+            <p className="warning" role="note">{text("securityCredentialsHint")}</p>
+            {sessionMethod !== "windows" && (
+              <label>{text("currentPassword")}<PasswordInput normalize value={securityPassword}
+                onChange={setSecurityPassword} errorMessage={text("passwordLengthError")} /></label>
+            )}
+            {(ownerStatus?.mfa_policy === "totp"
+              || ownerStatus?.mfa_policy === "passkey_totp"
+              || (ownerStatus?.mfa_policy === "passkey_totp_any" && loginSecondFactor === "totp")) && (
+              <label>{text("freshTotp")}<input required inputMode="numeric" pattern="[0-9]{6}"
+                value={securityCode} onChange={(event) => setSecurityCode(event.target.value)} /></label>
+            )}
+            {ownerStatus?.passkeys?.length ? (
+              <label>{text("selectPasskey")}<select value={selectedPasskeyId}
+                onChange={(event) => setSelectedPasskeyId(event.target.value)}>
+                {ownerStatus.passkeys.map((item) =>
+                  <option key={item.id} value={item.id}>{item.label}</option>)}
+              </select></label>
+            ) : null}
+            {ownerStatus?.totps?.length ? (
+              <label>{text("selectTotp")}<select value={selectedTotpId}
+                onChange={(event) => setSelectedTotpId(event.target.value)}>
+                {ownerStatus.totps.map((item) =>
+                  <option key={item.id} value={item.id}>{item.label}</option>)}
+              </select></label>
+            ) : null}
+            <div className="credential-grid">
+              <h3>{text("passkeys")}</h3>
+              {ownerStatus?.passkeys?.map((item) =>
+                <div key={item.id} className="credential-row">
+                  <span>{item.label}</span>
+                  <code>{item.id.slice(0, 8)}</code>
+                  <button type="button" className="secondary" disabled={securityBusy}
+                    onClick={() => void removeCredential("passkey", item.id)}>
+                    {text("remove")}
+                  </button>
+                </div>)}
+              {ownerStatus?.mfa_policy !== "totp" && <>
+                <label>{text("newPasskeyLabel")}<input required value={newPasskeyLabel}
+                  onChange={(event) => setNewPasskeyLabel(event.target.value)} /></label>
+                <button type="button" disabled={securityBusy || !newPasskeyLabel.trim()}
+                  onClick={() => void registerAdditionalPasskey()}>
+                  {text("addPasskey")}
+                </button>
+              </>}
+
+              <h3>{text("totpAuthenticators")}</h3>
+              {ownerStatus?.totps?.map((item) =>
+                <div key={item.id} className="credential-row">
+                  <span>{item.label}</span>
+                  <code>{item.id.slice(0, 8)}</code>
+                  <button type="button" className="secondary" disabled={securityBusy}
+                    onClick={() => void removeCredential("totp", item.id)}>
+                    {text("remove")}
+                  </button>
+                </div>)}
+              {ownerStatus?.mfa_policy !== "passkey" && !newTotpSecret ? (
+                <>
+                  <label>{text("newTotpLabel")}<input value={newTotpLabel}
+                    onChange={(event) => setNewTotpLabel(event.target.value)} /></label>
+                  <button type="button" disabled={securityBusy || !newTotpLabel.trim()}
+                    onClick={() => void prepareAdditionalTotp()}>{text("prepareTotp")}</button>
+                </>
+              ) : ownerStatus?.mfa_policy !== "passkey" ? (
+                <>
+                  {newTotpUri && <QRCodeSVG value={newTotpUri} size={180} title={text("totpQr")} />}
+                  <code className="secret">{newTotpSecret}</code>
+                  <label>{text("confirmNewTotp")}<input required inputMode="numeric"
+                    pattern="[0-9]{6}" value={newTotpCode}
+                    onChange={(event) => setNewTotpCode(event.target.value)} /></label>
+                  <button type="button" disabled={securityBusy || !newTotpCode}
+                    onClick={() => void registerAdditionalTotp()}>{text("addTotp")}</button>
+                </>
+              ) : null}
+            </div>
+            {(ownerStatus?.credential_kind === "password" || ownerStatus?.additional_password_registered) && (
+              <form onSubmit={rotatePassword}>
+                <h3>{text("changePassword")}</h3>
+                <label>{text("newPassword")}<PasswordInput strong normalize
+                  value={changedPassword} onChange={setChangedPassword}
+                  errorMessage={text("passwordStrengthError")} /></label>
+                <button disabled={securityBusy || !changedPassword}>{text("changePassword")}</button>
+              </form>
+            )}
+          </section>
           {isTauri() && ownerStatus?.windows_registered && ownerStatus.credential_kind === "recovery" && !ownerStatus.additional_password_registered && (
             <form className="card narrow" onSubmit={(event) => void addLocalPassword(event)}>
               <h2>{text("addPassword")}</h2>

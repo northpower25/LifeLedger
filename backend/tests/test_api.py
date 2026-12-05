@@ -44,6 +44,7 @@ from lifeledger.database import (
 )
 from lifeledger.database_lock import DatabaseStateLock
 import lifeledger.app as app_module
+import lifeledger.identity_store as identity_module
 from lifeledger.passkey_verification import verify_registration
 from test_passkey_verification import ORIGIN, RP_ID, assertion, registration
 
@@ -241,6 +242,263 @@ def test_passkey_or_totp_allows_password_totp_without_passkey(tmp_path):
         },
     )
     assert response.status_code == 200, response.text
+
+
+def test_authenticated_totp_management_and_password_change_are_atomic(
+    tmp_path, monkeypatch
+):
+    database = tmp_path / "lifeledger.sqlite3"
+    client = TestClient(create_app(database, dev_api=True))
+    setup = client.post("/api/v1/owner/setup", json={
+        "display_name": "Managed Owner",
+        "password": PASSWORD,
+        "mfa_policy": "totp",
+    })
+    initial_secret = setup.json()["totp_secret"]
+    clock = [1_800_000_000]
+    real_totp_step = identity_module.totp_step
+    monkeypatch.setattr(
+        identity_module,
+        "totp_step",
+        lambda secret, code, last_step, *, now=None: real_totp_step(
+            secret, code, last_step, now=clock[0]
+        ),
+    )
+    monkeypatch.setattr(
+        app_module,
+        "_totp_step",
+        lambda secret, code, last_step: real_totp_step(
+            secret, code, last_step, now=clock[0]
+        ),
+    )
+    confirmation = client.post("/api/v1/owner/setup/confirm", json={
+        "password": PASSWORD,
+        "code": pyotp.TOTP(initial_secret).at(clock[0]),
+    })
+    token = confirmation.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    status_result = client.get("/api/v1/owner/status").json()
+    original_id = status_result["totps"][0]["id"]
+    options = client.post(
+        "/api/v1/owner/security/totp/options", headers=headers
+    ).json()
+    clock[0] += 30
+    code = pyotp.TOTP(initial_secret).at(clock[0])
+    added = client.post(
+        "/api/v1/owner/security/totps",
+        headers=headers,
+        json={
+            "password": PASSWORD,
+            "totp_credential_id": original_id,
+            "code": code,
+            "label": "Replacement phone",
+            "credential_id": options["credential_id"],
+            "secret": options["secret"],
+            "confirmation_code": pyotp.TOTP(options["secret"]).at(clock[0]),
+        },
+    )
+    assert added.status_code == 200, added.text
+    clock[0] += 30
+    next_code = pyotp.TOTP(options["secret"]).at(clock[0])
+    relogin = client.post(
+        "/api/v1/owner/unlock",
+        json={
+            "password": PASSWORD,
+            "totp_credential_id": options["credential_id"],
+            "code": next_code,
+        },
+    )
+    assert relogin.status_code == 200, relogin.text
+    headers = {"Authorization": f"Bearer {relogin.json()['access_token']}"}
+    clock[0] += 30
+    next_code = pyotp.TOTP(options["secret"]).at(clock[0])
+    removed = client.request(
+        "DELETE",
+        f"/api/v1/owner/security/totps/{original_id}",
+        headers=headers,
+        json={
+            "credential_id": original_id,
+            "password": PASSWORD,
+            "totp_credential_id": options["credential_id"],
+            "code": next_code,
+        },
+    )
+    assert removed.status_code == 204, removed.text
+    clock[0] += 30
+    code = pyotp.TOTP(options["secret"]).at(clock[0])
+    relogin = client.post(
+        "/api/v1/owner/unlock",
+        json={
+            "password": PASSWORD,
+            "totp_credential_id": options["credential_id"],
+            "code": code,
+        },
+    )
+    assert relogin.status_code == 200, relogin.text
+    headers = {"Authorization": f"Bearer {relogin.json()['access_token']}"}
+    clock[0] += 30
+    code = pyotp.TOTP(options["secret"]).at(clock[0])
+    changed = client.post(
+        "/api/v1/owner/password/change",
+        headers=headers,
+        json={
+            "password": PASSWORD,
+            "current_password": PASSWORD,
+            "new_password": "New-synthetic-password-42!",
+            "totp_credential_id": options["credential_id"],
+            "code": code,
+        },
+    )
+    assert changed.status_code == 204, changed.text
+    assert client.get("/api/v1/patients", headers=headers).status_code == 401
+    assert unlock_database_key(database, PASSWORD) is None
+    assert unlock_database_key(database, "New-synthetic-password-42!") is not None
+
+
+def test_add_and_remove_passkey_without_lockout(tmp_path):
+    database = tmp_path / "lifeledger.sqlite3"
+    client = TestClient(create_app(database, dev_api=True))
+    setup = client.post("/api/v1/owner/setup", json={
+        "display_name": "Passkey Owner",
+        "password": PASSWORD,
+        "mfa_policy": "passkey",
+    })
+    first_key = ec.generate_private_key(ec.SECP256R1())
+    setup_challenge = client.post(
+        "/api/v1/owner/setup/passkey/challenge",
+        json={"password": PASSWORD},
+    ).json()
+    confirmed = client.post(
+        "/api/v1/owner/setup/passkey/confirm",
+        json={
+            "password": PASSWORD,
+            "challenge": setup_challenge["challenge"],
+            "response": registration(
+                first_key, b64decode(setup_challenge["challenge"])
+            ),
+        },
+    )
+    token = confirmed.json()["access_token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    first = client.get("/api/v1/owner/status").json()["passkeys"][0]
+    reauth = client.post(
+        "/api/v1/owner/security/reauth/challenge",
+        headers=headers,
+        json={"passkey_credential_id": first["id"]},
+    ).json()
+    registration_challenge = client.post(
+        "/api/v1/owner/security/passkey/challenge",
+        headers=headers,
+    ).json()
+    second_key = ec.generate_private_key(ec.SECP256R1())
+    added = client.post(
+        "/api/v1/owner/security/passkeys",
+        headers=headers,
+        json={
+            "password": PASSWORD,
+            "passkey_credential_id": first["id"],
+            "passkey_challenge": reauth["passkey_challenge"],
+            "passkey_response": assertion(
+                first_key, b64decode(reauth["passkey_challenge"]), counter=1
+            ),
+            "label": "Phone",
+            "challenge": registration_challenge["challenge"],
+            "response": registration(
+                second_key,
+                b64decode(registration_challenge["challenge"]),
+                credential_id=b"credential-two",
+                raw_id=b"credential-two",
+            ),
+        },
+    )
+    assert added.status_code == 200, added.text
+    second_id = added.json()["credential_id"]
+    login_challenge = client.post(
+        "/api/v1/owner/passkey/login/challenge",
+        json={"passkey_credential_id": first["id"]},
+    ).json()
+    relogin = client.post(
+        "/api/v1/owner/passkey/login",
+        json={
+            "password": PASSWORD,
+            "passkey_credential_id": first["id"],
+            "challenge": login_challenge["challenge"],
+            "response": assertion(
+                first_key, b64decode(login_challenge["challenge"]), counter=2
+            ),
+        },
+    )
+    assert relogin.status_code == 200, relogin.text
+    headers = {"Authorization": f"Bearer {relogin.json()['access_token']}"}
+    second = next(
+        item for item in client.get("/api/v1/owner/status").json()["passkeys"]
+        if item["id"] == second_id
+    )
+    reauth = client.post(
+        "/api/v1/owner/security/reauth/challenge",
+        headers=headers,
+        json={"passkey_credential_id": second["id"]},
+    ).json()
+    removed = client.request(
+        "DELETE",
+        f"/api/v1/owner/security/passkeys/{first['id']}",
+        headers=headers,
+        json={
+            "credential_id": first["id"],
+            "password": PASSWORD,
+            "passkey_credential_id": second["id"],
+            "passkey_challenge": reauth["passkey_challenge"],
+            "passkey_response": assertion(
+                second_key, b64decode(reauth["passkey_challenge"]), counter=1,
+                raw_id=b"credential-two",
+            ),
+        },
+    )
+    assert removed.status_code == 204, removed.text
+    assert [item["id"] for item in client.get(
+        "/api/v1/owner/status"
+    ).json()["passkeys"]] == [second_id]
+    login_challenge = client.post(
+        "/api/v1/owner/passkey/login/challenge",
+        json={"passkey_credential_id": second_id},
+    ).json()
+    relogin = client.post(
+        "/api/v1/owner/passkey/login",
+        json={
+            "password": PASSWORD,
+            "passkey_credential_id": second_id,
+            "challenge": login_challenge["challenge"],
+            "response": assertion(
+                second_key,
+                b64decode(login_challenge["challenge"]),
+                counter=2,
+                raw_id=b"credential-two",
+            ),
+        },
+    )
+    assert relogin.status_code == 200, relogin.text
+    headers = {"Authorization": f"Bearer {relogin.json()['access_token']}"}
+    reauth = client.post(
+        "/api/v1/owner/security/reauth/challenge",
+        headers=headers,
+        json={"passkey_credential_id": second_id},
+    ).json()
+    blocked = client.request(
+        "DELETE",
+        f"/api/v1/owner/security/passkeys/{second_id}",
+        headers=headers,
+        json={
+            "credential_id": second_id,
+            "password": PASSWORD,
+            "passkey_credential_id": second_id,
+            "passkey_challenge": reauth["passkey_challenge"],
+            "passkey_response": assertion(
+                second_key, b64decode(reauth["passkey_challenge"]), counter=3,
+                raw_id=b"credential-two",
+            ),
+        },
+    )
+    assert blocked.status_code == 409
 
 
 def test_unlock_survives_isolated_audit_failure_without_allowing_totp_replay(
@@ -1094,6 +1352,8 @@ def test_legacy_database_requires_explicit_reset_before_setup_or_recovery(tmp_pa
         "additional_password_registered": False,
         "passkey_registered": False,
         "mfa_policy": "totp",
+        "passkeys": [],
+        "totps": [],
     }
     assert client.post("/api/v1/owner/setup", json={
         "display_name": "Synthetic Owner",
@@ -1542,6 +1802,7 @@ def test_recover_backup_into_empty_database_without_owner(tmp_path):
         "windows_registered": False, "credential_kind": "unknown",
         "additional_password_registered": False,
         "passkey_registered": False, "mfa_policy": "totp",
+        "passkeys": [], "totps": [],
     }
     assert recovered.get("/api/v1/patients").status_code == 401
     unlock = recovered.post("/api/v1/owner/unlock", json={

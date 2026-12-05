@@ -305,6 +305,18 @@ beschreiben den verbleibenden Same-User-Vorbehalt.
 - Für einen Owner ohne zusätzliches lokales Passwort verlangt API und GUI vor
   dem Backup die ausdrückliche Bestätigung, dass das Recovery-Secret noch
   sicher verfügbar ist.
+- Im angemeldeten Client können mehrere Passkeys und TOTP-Authenticator
+  verwaltet werden. Jede Hinzufügung oder Entfernung verlangt eine frische
+  primäre Anmeldung und die konfigurierte 2FA/3FA. Der letzte gemäß Policy
+  erforderliche Faktor wird serverseitig nicht entfernt. Nach erfolgreicher
+  Änderung muss sich der Benutzer neu anmelden.
+- Das LifeLedger-Passwort kann im angemeldeten Client nach frischer
+  Policy-Authentifizierung gewechselt werden. Nur der Passwort-Wrapper wird
+  rotiert; DEK, Daten und andere Faktoren bleiben bestehen. Der bisherige
+  Session-Token wird invalidiert.
+- Beim Überschreiben lässt sich der aktuelle zweite Faktor auswählen. Bei
+  Passkey ODER TOTP genügt der gewählte Faktor; bei Passkey UND TOTP werden
+  beide mit einer frischen Challenge bzw. einem neuen Code verlangt.
 - Nach Restore oder Ersetzen wird die Owner-Statusantwort erneut geladen. So
   werden Passwort, Recovery-Secret, Windows Hello und Passkey unmittelbar
   gemäß dem tatsächlichen Identity Store angeboten. Der für die Autorisierung
