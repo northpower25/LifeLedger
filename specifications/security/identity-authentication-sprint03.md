@@ -56,21 +56,50 @@ APIs; those must be selected and verified against these requirements.
 
 ## 2. Authentication methods
 
-**New product decision, not yet implemented:** A registered passkey may be
-selected instead of TOTP as the additional authentication factor, including
-device-bound and synchronized passkeys. The client must warn that a passkey
-unlocked by the same Windows Hello gesture as the primary Windows login is
-not an independent second factor. TOTP remains available. The flows and
-requirements below describe the current TOTP implementation until passkey
-registration, verification and recovery have been implemented and verified;
-do not expose a passkey choice before then.
+The Windows test client supports selecting TOTP, passkey, or passkey plus TOTP
+during owner setup. Registration and login use short-lived, single-use
+WebAuthn challenges verified in the backend and invoke the native Windows
+WebAuthn APIs with `localhost` / `https://localhost`. Device-bound and
+synchronized passkeys are accepted. The UI warns that synchronized providers
+may require connectivity and that a passkey protected by the same Windows
+Hello gesture as the primary Windows login is not an independent factor.
+Interactive verification on real Windows hardware remains required.
+The desired backup design keeps the backup passphrase independent, stores the
+selected MFA policy and authenticator metadata in the authenticated backup,
+and restores the same policy; obsolete test backups need not be supported.
+Both backup formats now include encrypted portable identity state when an
+identity store is present. Empty-database recovery stages and restores that
+state with the database; an interrupted recovery rolls both back. Passkey
+backups carry an encrypted database policy marker that prevents a missing
+identity store from falling back to TOTP. Restore into an existing identity
+requires matching owner, data key and authenticator metadata, and merges replay
+counters without reducing them. Windows Hello key material is device-specific
+and is not portable; recovery uses the backed-up password or recovery secret.
+Older backups without identity state still use the legacy TOTP fallback.
+Passkey setup, password login, Windows-Hello login, Windows-Hello registration,
+adding a local password, and backup overwrite/restore reauthentication enforce
+the selected policy. A passkey policy never falls back to TOTP. Device
+re-enrollment after recovery of a Windows Hello binding is not automatic and
+must be tested separately.
+
+All current authenticated restore and replacement endpoints require the
+session's primary login method (password/recovery secret or Windows Hello)
+and fresh TOTP before overwriting data. The Hello restore challenge is
+purpose- and session-bound and is consumed once. When an identity store exists,
+TOTP replay state is checked and consumed there before the overwrite. Passkey
+policy uses a fresh native assertion, and combined policy additionally consumes
+fresh TOTP. A failed operation after TOTP consumption may require
+waiting for a new code. Legacy accounts without an identity store still use
+the database TOTP replay state.
+Synchronised providers can be unavailable offline, and signature counters
+that fail to increase are currently rejected when either counter is nonzero.
 
 Both methods are supported for the same internal user:
 
 | Method | Required authentication |
 | --- | --- |
-| LifeLedger user | LifeLedger username, password, and TOTP authenticator |
-| Windows user | Current local Windows user, Windows Hello (PIN, biometrics, or supported passkey), and TOTP |
+| LifeLedger user | LifeLedger username, password, and selected TOTP/passkey policy |
+| Windows user | Current local Windows user, Windows Hello, and selected TOTP/passkey policy |
 
 Target platforms are Windows 11 and Windows 10 version 22H2 or newer, using
 local Windows accounts only. Microsoft Accounts, Entra ID, Active Directory,

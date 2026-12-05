@@ -85,6 +85,72 @@
         }
       }
     },
+    "/api/v1/owner/passkey/login/challenge": {
+      "post": {
+        "tags": [
+          "Owner"
+        ],
+        "summary": "Passkey Login Challenge",
+        "operationId": "passkey_login_challenge_api_v1_owner_passkey_login_challenge_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Passkey Login Challenge Api V1 Owner Passkey Login Challenge Post"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/owner/passkey/login": {
+      "post": {
+        "tags": [
+          "Owner"
+        ],
+        "summary": "Passkey Login",
+        "operationId": "passkey_login_api_v1_owner_passkey_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyUnlockRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/reset-synthetic-database": {
       "post": {
         "tags": [
@@ -322,6 +388,66 @@
         ]
       }
     },
+    "/api/v1/backup/windows/challenge": {
+      "post": {
+        "tags": [
+          "Backup"
+        ],
+        "summary": "Restore Windows Challenge",
+        "operationId": "restore_windows_challenge_api_v1_backup_windows_challenge_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Restore Windows Challenge Api V1 Backup Windows Challenge Post"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/backup/passkey/challenge": {
+      "post": {
+        "tags": [
+          "Backup"
+        ],
+        "summary": "Restore Passkey Challenge",
+        "operationId": "restore_passkey_challenge_api_v1_backup_passkey_challenge_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Restore Passkey Challenge Api V1 Backup Passkey Challenge Post"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/owner/password": {
       "post": {
         "tags": [
@@ -496,6 +622,92 @@
                   },
                   "type": "object",
                   "title": "Response Resume Owner Setup Api V1 Owner Setup Resume Post"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/owner/setup/passkey/challenge": {
+      "post": {
+        "tags": [
+          "Owner"
+        ],
+        "summary": "Setup Passkey Challenge",
+        "operationId": "setup_passkey_challenge_api_v1_owner_setup_passkey_challenge_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeySetupChallengeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Setup Passkey Challenge Api V1 Owner Setup Passkey Challenge Post"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/owner/setup/passkey/confirm": {
+      "post": {
+        "tags": [
+          "Owner"
+        ],
+        "summary": "Confirm Passkey Setup",
+        "operationId": "confirm_passkey_setup_api_v1_owner_setup_passkey_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeySetupConfirmation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionResponse"
                 }
               }
             }
@@ -1743,7 +1955,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/BackupFileRequest"
+                "$ref": "#/components/schemas/BackupFileReplace"
               }
             }
           },
@@ -1931,7 +2143,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/BackupRestore"
+                "$ref": "#/components/schemas/BackupReplace"
               }
             }
           },
@@ -2090,9 +2302,41 @@
             "title": "Signature"
           },
           "code": {
-            "type": "string",
-            "pattern": "^\\d{6}$",
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{6}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Code"
+          },
+          "passkey_challenge": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512,
+                "minLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passkey Challenge"
+          },
+          "passkey_response": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passkey Response"
           },
           "password": {
             "type": "string",
@@ -2106,7 +2350,6 @@
         "required": [
           "challenge",
           "signature",
-          "code",
           "password"
         ],
         "title": "AdditionalPasswordRegistration"
@@ -2165,24 +2408,87 @@
             "title": "Path"
           },
           "password": {
-            "type": "string",
-            "maxLength": 256,
-            "minLength": 14,
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256,
+                "minLength": 14
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Password"
           },
+          "challenge": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512,
+                "minLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Challenge"
+          },
+          "signature": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1024,
+                "minLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signature"
+          },
           "code": {
-            "type": "string",
-            "pattern": "^\\d{6}$",
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{6}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Code"
+          },
+          "passkey_challenge": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512,
+                "minLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passkey Challenge"
+          },
+          "passkey_response": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passkey Response"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "passphrase",
-          "path",
-          "password",
-          "code"
+          "path"
         ],
         "title": "BackupFileReplace"
       },
@@ -2243,24 +2549,87 @@
             "title": "Backup Base64"
           },
           "password": {
-            "type": "string",
-            "maxLength": 256,
-            "minLength": 14,
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256,
+                "minLength": 14
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Password"
           },
+          "challenge": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512,
+                "minLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Challenge"
+          },
+          "signature": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1024,
+                "minLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signature"
+          },
           "code": {
-            "type": "string",
-            "pattern": "^\\d{6}$",
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{6}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Code"
+          },
+          "passkey_challenge": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512,
+                "minLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passkey Challenge"
+          },
+          "passkey_response": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passkey Response"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "passphrase",
-          "backup_base64",
-          "password",
-          "code"
+          "backup_base64"
         ],
         "title": "BackupReplace"
       },
@@ -3376,6 +3745,16 @@
             "maxLength": 256,
             "minLength": 14,
             "title": "Password"
+          },
+          "mfa_policy": {
+            "type": "string",
+            "enum": [
+              "totp",
+              "passkey",
+              "passkey_totp"
+            ],
+            "title": "Mfa Policy",
+            "default": "totp"
           }
         },
         "additionalProperties": false,
@@ -3449,6 +3828,21 @@
             "type": "boolean",
             "title": "Additional Password Registered",
             "default": false
+          },
+          "passkey_registered": {
+            "type": "boolean",
+            "title": "Passkey Registered",
+            "default": false
+          },
+          "mfa_policy": {
+            "type": "string",
+            "enum": [
+              "totp",
+              "passkey",
+              "passkey_totp"
+            ],
+            "title": "Mfa Policy",
+            "default": "totp"
           }
         },
         "type": "object",
@@ -3457,6 +3851,104 @@
           "owner_confirmed"
         ],
         "title": "OwnerStatusResponse"
+      },
+      "PasskeySetupChallengeRequest": {
+        "properties": {
+          "password": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 14,
+            "title": "Password"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "password"
+        ],
+        "title": "PasskeySetupChallengeRequest"
+      },
+      "PasskeySetupConfirmation": {
+        "properties": {
+          "password": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 14,
+            "title": "Password"
+          },
+          "challenge": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 32,
+            "title": "Challenge"
+          },
+          "response": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Response"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{6}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "password",
+          "challenge",
+          "response"
+        ],
+        "title": "PasskeySetupConfirmation"
+      },
+      "PasskeyUnlockRequest": {
+        "properties": {
+          "password": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 14,
+            "title": "Password"
+          },
+          "challenge": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 32,
+            "title": "Challenge"
+          },
+          "response": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Response"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{6}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "password",
+          "challenge",
+          "response"
+        ],
+        "title": "PasskeyUnlockRequest"
       },
       "PatientAddress": {
         "properties": {
@@ -4102,9 +4594,41 @@
             "title": "Challenge"
           },
           "code": {
-            "type": "string",
-            "pattern": "^\\d{6}$",
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{6}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Code"
+          },
+          "passkey_challenge": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512,
+                "minLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passkey Challenge"
+          },
+          "passkey_response": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passkey Response"
           }
         },
         "additionalProperties": false,
@@ -4113,8 +4637,7 @@
           "credential_id",
           "public_key",
           "signature",
-          "challenge",
-          "code"
+          "challenge"
         ],
         "title": "WindowsCredentialRegistration"
       },
@@ -4155,17 +4678,48 @@
             "title": "Signature"
           },
           "code": {
-            "type": "string",
-            "pattern": "^\\d{6}$",
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{6}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Code"
+          },
+          "passkey_challenge": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512,
+                "minLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passkey Challenge"
+          },
+          "passkey_response": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passkey Response"
           }
         },
         "additionalProperties": false,
         "type": "object",
         "required": [
           "challenge",
-          "signature",
-          "code"
+          "signature"
         ],
         "title": "WindowsLoginRequest"
       },
@@ -4176,6 +4730,16 @@
             "maxLength": 200,
             "minLength": 1,
             "title": "Display Name"
+          },
+          "mfa_policy": {
+            "type": "string",
+            "enum": [
+              "totp",
+              "passkey",
+              "passkey_totp"
+            ],
+            "title": "Mfa Policy",
+            "default": "totp"
           }
         },
         "additionalProperties": false,

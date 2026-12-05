@@ -78,6 +78,58 @@ struct WindowsSignature {
 
 #[cfg(windows)]
 mod windows_hello;
+#[cfg(windows)]
+mod windows_passkey;
+
+#[tauri::command]
+async fn passkey_register(
+    window: tauri::WebviewWindow,
+    owner_id: String,
+    challenge: String,
+) -> Result<serde_json::Value, String> {
+    #[cfg(windows)]
+    {
+        let hwnd = window.hwnd().map_err(|_| "passkey_window_unavailable")?.0 as isize;
+        return tauri::async_runtime::spawn_blocking(move || {
+            logged(
+                "passkey_register",
+                windows_passkey::register(hwnd, &owner_id, &challenge),
+            )
+        })
+        .await
+        .map_err(|_| "passkey_worker_failed".to_string())?;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, owner_id, challenge);
+        Err("passkey_unavailable".into())
+    }
+}
+
+#[tauri::command]
+async fn passkey_authenticate(
+    window: tauri::WebviewWindow,
+    credential_id: String,
+    challenge: String,
+) -> Result<serde_json::Value, String> {
+    #[cfg(windows)]
+    {
+        let hwnd = window.hwnd().map_err(|_| "passkey_window_unavailable")?.0 as isize;
+        return tauri::async_runtime::spawn_blocking(move || {
+            logged(
+                "passkey_authenticate",
+                windows_passkey::authenticate(hwnd, &credential_id, &challenge),
+            )
+        })
+        .await
+        .map_err(|_| "passkey_worker_failed".to_string())?;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, credential_id, challenge);
+        Err("passkey_unavailable".into())
+    }
+}
 
 // Schreibt ausschließlich Fehlercodes und Zeitstempel, niemals Schlüssel, Challenges oder TOTP-Codes.
 fn log_event(message: &str) {
@@ -147,7 +199,10 @@ async fn windows_hello_sign(
         .map_err(|_| "windows_hello_challenge_invalid")?;
     #[cfg(windows)]
     {
-        let signature = logged("hello_sign", windows_hello::sign(&credential_id, &challenge))?;
+        let signature = logged(
+            "hello_sign",
+            windows_hello::sign(&credential_id, &challenge),
+        )?;
         return Ok(WindowsSignature {
             signature: base64::engine::general_purpose::STANDARD.encode(signature),
         });
@@ -312,7 +367,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             api_request,
             windows_hello_register,
-            windows_hello_sign
+            windows_hello_sign,
+            passkey_register,
+            passkey_authenticate
         ])
         .build(tauri::generate_context!())
         .expect("LifeLedger desktop host failed to start");

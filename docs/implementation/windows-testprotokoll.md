@@ -259,8 +259,27 @@ beschreiben den verbleibenden Same-User-Vorbehalt.
 - Der zusätzliche Argon2id-Wrapper kann Passwortanmeldungen verlängern. Bei
   fehlgeschlagener Einrichtung bleibt der bisherige Zugang erhalten; wegen
   TOTP-Replay-Schutz ist für einen erneuten Versuch ggf. ein neuer Code nötig.
-- Ein Passkey als Alternative zu TOTP ist noch nicht implementiert. Windows
-  Hello ist nicht automatisch ein unabhängiger zweiter Faktor.
+- Der Testclient bietet bei der Einrichtung TOTP, Passkey oder Passkey plus TOTP.
+  Registrierung und Anmeldung verwenden native Windows-WebAuthn-Dialoge. Echte
+  Hardware-, Provider- und Offline-Fälle müssen unter Windows bestätigt werden.
+  Windows Hello ist nicht automatisch ein unabhängiger zweiter Faktor, wenn der
+  Passkey über dieselbe Hello-Geste bestätigt wird.
+- Alle aktuellen Restore- und Ersetzen-API-Endpunkte verlangen vor dem
+  Überschreiben die primäre Anmeldemethode der aktuellen Session (Passwort,
+  Recovery-Secret oder Windows Hello) und einen frischen TOTP-Code. Ein
+  vorhandener Identity Store schützt vor erneuter Verwendung eines Codes.
+  Bei einem späteren Fehler kann ein neuer Code nötig sein. Die Backup-Sicherung
+  und Wiederherstellung tragbarer Identitätsmetadaten ist für beide Backupformate
+  vorbereitet: Bei Wiederherstellung in eine leere Datenbank wird der
+  Identity Store mit wiederhergestellt; eine vorhandene Identität wird dabei
+  nicht überschrieben. Ein fehlender Identity Store führt bei
+  Passkey-Backups nicht zum stillen TOTP-Rückfall. Die Passkey-Auswahl und
+  Passkey-Anmeldung ist in denselben Pfaden integriert. Die reale
+  Windows-Hardwareabnahme steht noch aus.
+  Ersetzen durch einen anderen Owner wird bei vorhandenem Identity Store bis
+  zur atomaren Identity-Wiederherstellung ausdrücklich abgelehnt.
+  Bei gleichem Owner müssen Identität und Datenschlüssel zum Backup passen.
+  Windows-Hello-Schlüssel werden nicht auf andere Geräte übertragen.
 - Der Bootstrap speichert für neue Konten, ob der passwortbasierte Wrapper ein
   LifeLedger-Passwort oder ein Recovery-Secret verwendet. Bei älteren Konten
   und nach einer Backup-Wiederherstellung ist der Typ unbekannt und wird als

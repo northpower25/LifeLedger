@@ -1,15 +1,19 @@
 import os
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 import pyotp
 import pytest
 from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 import lifeledger.identity_store as module
-from lifeledger.identity_store import IdentityStore
+from lifeledger.identity_store import IdentityStore, IdentityStoreError
+from lifeledger.passkey_verification import PasskeyCeremonies, verify_registration
 from lifeledger.windows_key_wrapper import WindowsKeyWrapperError
+from test_passkey_verification import ORIGIN, RP_ID, assertion, registration
 
 
 @pytest.fixture
@@ -93,3 +97,176 @@ def test_identity_state_uses_windows_user_protection(tmp_path):
     path.write_bytes(tampered)
     with pytest.raises(WindowsKeyWrapperError):
         store.verify_and_consume(pyotp.TOTP(secret).at(now + 30), now=now + 30)
+
+
+@pytest.mark.parametrize("policy", ["passkey", "passkey_totp"])
+def test_passkey_policy_is_persisted_and_totp_cannot_bypass_it(tmp_path, local_protection, policy):
+    store = IdentityStore(tmp_path / "identity", str(uuid.uuid4()))
+    secret = pyotp.random_base32()
+    store.create(secret)
+    key = ec.generate_private_key(ec.SECP256R1())
+    challenge = os.urandom(32)
+    credential = verify_registration(registration(key, challenge), challenge=challenge, rp_id=RP_ID, origin=ORIGIN)
+    store.install_passkey(credential, policy)
+    assert store.passkey_info() == (policy, b"credential")
+    ceremonies = PasskeyCeremonies(rp_id=RP_ID, origin=ORIGIN)
+    now = 1_800_000_000
+    code = pyotp.TOTP(secret).at(now)
+    with pytest.raises(IdentityStoreError):
+        store.verify_and_consume(code, now=now)
+    if policy == "passkey_totp":
+        challenge = ceremonies.issue(store.owner_id, "login", b"credential")
+        assert not store.verify_passkey_factors(
+            assertion(key, challenge, counter=1), challenge=challenge,
+            ceremonies=ceremonies, purpose="login", code="invalid", now=now,
+        )
+    challenge = ceremonies.issue(store.owner_id, "login", b"credential")
+    assert store.verify_passkey_factors(
+        assertion(key, challenge, counter=1), challenge=challenge,
+        ceremonies=ceremonies, purpose="login", code=code, now=now,
+    )
+    reloaded = IdentityStore(store.path, store.owner_id)
+    challenge = ceremonies.issue(store.owner_id, "login", b"credential")
+    with pytest.raises(ValueError):
+        reloaded.verify_passkey_factors(
+            assertion(key, challenge, counter=1), challenge=challenge,
+            ceremonies=ceremonies, purpose="login", code=code, now=now,
+        )
+    if policy == "passkey_totp":
+        challenge = ceremonies.issue(store.owner_id, "login", b"credential")
+        assert not reloaded.verify_passkey_factors(
+            assertion(key, challenge, counter=2), challenge=challenge,
+            ceremonies=ceremonies, purpose="login", code=code, now=now,
+        )
+    with pytest.raises(FileExistsError):
+        store.install_passkey(replace(credential, sign_count=2), policy)
+
+
+def test_passkey_and_totp_are_committed_together_on_write_failure(tmp_path, local_protection, monkeypatch):
+    store = IdentityStore(tmp_path / "identity", str(uuid.uuid4()))
+    secret = pyotp.random_base32()
+    store.create(secret)
+    key = ec.generate_private_key(ec.SECP256R1())
+    challenge = os.urandom(32)
+    credential = verify_registration(registration(key, challenge), challenge=challenge, rp_id=RP_ID, origin=ORIGIN)
+    store.install_passkey(credential, "passkey_totp")
+    ceremonies = PasskeyCeremonies(rp_id=RP_ID, origin=ORIGIN)
+    now = 1_800_000_000
+    code = pyotp.TOTP(secret).at(now)
+    original = module.os.replace
+
+    def fail_replace(source, destination):
+        raise OSError("synthetic write failure")
+
+    challenge = ceremonies.issue(store.owner_id, "login", b"credential")
+    proof = assertion(key, challenge, counter=1)
+    monkeypatch.setattr(module.os, "replace", fail_replace)
+    with pytest.raises(OSError, match="synthetic write failure"):
+        store.verify_passkey_factors(
+            proof, challenge=challenge, ceremonies=ceremonies, purpose="login", code=code, now=now,
+        )
+    monkeypatch.setattr(module.os, "replace", original)
+    with pytest.raises(ValueError):
+        store.verify_passkey_factors(
+            proof, challenge=challenge, ceremonies=ceremonies, purpose="login", code=code, now=now,
+        )
+    new_challenge = ceremonies.issue(store.owner_id, "login", b"credential")
+    assert store.verify_passkey_factors(
+        assertion(key, new_challenge, counter=1), challenge=new_challenge,
+        ceremonies=ceremonies, purpose="login", code=code, now=now,
+    )
+    assert not list(tmp_path.glob("identity.*.tmp"))
+
+
+def test_concurrent_passkey_totp_logins_consume_code_only_once(tmp_path, local_protection):
+    store = IdentityStore(tmp_path / "identity", str(uuid.uuid4()))
+    secret = pyotp.random_base32()
+    store.create(secret)
+    key = ec.generate_private_key(ec.SECP256R1())
+    challenge = os.urandom(32)
+    credential = verify_registration(registration(key, challenge), challenge=challenge, rp_id=RP_ID, origin=ORIGIN)
+    store.install_passkey(credential, "passkey_totp")
+    ceremonies = PasskeyCeremonies(rp_id=RP_ID, origin=ORIGIN)
+    now = 1_800_000_000
+    code = pyotp.TOTP(secret).at(now)
+    challenges = [ceremonies.issue(store.owner_id, "login", b"credential") for _ in range(2)]
+
+    def login(value):
+        return IdentityStore(store.path, store.owner_id).verify_passkey_factors(
+            assertion(key, value, counter=0), challenge=value, ceremonies=ceremonies,
+            purpose="login", code=code, now=now,
+        )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        assert sorted(executor.map(login, challenges)) == [False, True]
+
+
+@pytest.mark.parametrize("policy", ["passkey", "passkey_totp"])
+def test_portable_identity_backup_preserves_policy_and_replay_counters(
+    tmp_path, local_protection, policy,
+):
+    owner = str(uuid.uuid4())
+    store = IdentityStore(tmp_path / "source", owner)
+    secret = pyotp.random_base32()
+    store.create(secret)
+    key = ec.generate_private_key(ec.SECP256R1())
+    challenge = os.urandom(32)
+    credential = verify_registration(
+        registration(key, challenge), challenge=challenge, rp_id=RP_ID, origin=ORIGIN
+    )
+    store.install_passkey(replace(credential, sign_count=2), policy)
+    state = store.export_backup_state()
+    restored = IdentityStore(tmp_path / "restored", owner)
+    restored.restore_backup_state(state)
+    assert restored.passkey_info() == (policy, b"credential")
+    ceremonies = PasskeyCeremonies(rp_id=RP_ID, origin=ORIGIN)
+    now = 1_800_000_000
+    code = pyotp.TOTP(secret).at(now)
+    fresh = ceremonies.issue(owner, "login", b"credential")
+    assert restored.verify_passkey_factors(
+        assertion(key, fresh, counter=3), challenge=fresh, ceremonies=ceremonies,
+        purpose="login", code=code, now=now,
+    )
+    restored.restore_backup_state(state, merge_existing=True)
+    fresh = ceremonies.issue(owner, "login", b"credential")
+    with pytest.raises(ValueError):
+        restored.verify_passkey_factors(
+            assertion(key, fresh, counter=3), challenge=fresh, ceremonies=ceremonies,
+            purpose="login", code=code, now=now,
+        )
+    with pytest.raises(FileExistsError):
+        restored.restore_backup_state(state)
+
+
+def test_portable_identity_backup_rejects_mismatched_owner_or_device_binding(tmp_path, local_protection):
+    store = IdentityStore(tmp_path / "identity", str(uuid.uuid4()))
+    store.create(pyotp.random_base32())
+    state = store.export_backup_state()
+    other = IdentityStore(tmp_path / "other", str(uuid.uuid4()))
+    with pytest.raises(IdentityStoreError):
+        other.restore_backup_state(state)
+    with pytest.raises(IdentityStoreError):
+        other.restore_backup_state({**state, "windows": {}})
+    assert not other.path.exists()
+
+
+def test_identity_backup_is_authenticated_and_bound_to_owner(tmp_path, local_protection):
+    owner = str(uuid.uuid4())
+    store = IdentityStore(tmp_path / "source", owner)
+    seed = pyotp.random_base32()
+    store.create(seed)
+    data_key = os.urandom(32)
+    ciphertext = store.seal_backup_state(data_key)
+    assert seed.encode() not in ciphertext
+    target = IdentityStore(tmp_path / "target", owner)
+    state = target.open_backup_state(data_key, ciphertext)
+    target.restore_backup_state(state)
+    assert target.totp_seed() == seed
+    with pytest.raises(InvalidTag):
+        target.open_backup_state(os.urandom(32), ciphertext)
+    with pytest.raises(InvalidTag):
+        IdentityStore(tmp_path / "other", str(uuid.uuid4())).open_backup_state(data_key, ciphertext)
+    altered = bytearray(ciphertext)
+    altered[-1] ^= 1
+    with pytest.raises(InvalidTag):
+        target.open_backup_state(data_key, bytes(altered))

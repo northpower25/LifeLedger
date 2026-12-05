@@ -49,6 +49,134 @@ test("desktop creates a file backup and validates the selected file", async () =
   ));
 });
 
+test("setup registers the selected passkey policy without asking for TOTP", async () => {
+  mocks.tauri = true;
+  mocks.invoke.mockResolvedValue({ id: "credential", rawId: "credential", type: "public-key" });
+  let confirmed = false;
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") return {
+      owner_exists: confirmed, owner_confirmed: confirmed, credential_kind: "password",
+      passkey_registered: confirmed, mfa_policy: "passkey",
+    };
+    if (path === "/owner/setup") return {
+      totp_secret: "unused", totp_uri: "otpauth://totp/unused", owner_id: "owner",
+    };
+    if (path === "/owner/setup/passkey/challenge") return {
+      owner_id: "owner", challenge: "setup-challenge",
+    };
+    if (path === "/owner/setup/passkey/confirm") {
+      confirmed = true;
+      return { access_token: "passkey-token" };
+    }
+    if (path === "/backup/history" || path === "/patients") return [];
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("radio", { name: "Passkey statt TOTP" }));
+  fireEvent.change(screen.getByLabelText("Anzeigename"), { target: { value: "Test" } });
+  fireEvent.change(screen.getByLabelText("Passwort (mindestens 14 Zeichen)"), {
+    target: { value: "Synthetic-owner-password1" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Lokalen Owner anlegen" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Passkey registrieren" }));
+  await waitFor(() => expect(mocks.api).toHaveBeenCalledWith(
+    "/owner/setup/passkey/confirm",
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({
+        password: "Synthetic-owner-password1",
+        challenge: "setup-challenge",
+        response: { id: "credential", rawId: "credential", type: "public-key" },
+      }),
+    }),
+  ));
+  expect(mocks.invoke).toHaveBeenCalledWith(
+    "passkey_register",
+    { ownerId: "owner", challenge: "setup-challenge" },
+  );
+  expect(screen.queryByLabelText("Authenticator-Code")).toBeNull();
+});
+
+test("passkey login requests a Windows assertion and uses TOTP only for combined policy", async () => {
+  mocks.tauri = true;
+  mocks.invoke.mockResolvedValue({ id: "credential", type: "public-key" });
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") return {
+      owner_exists: true, owner_confirmed: true, credential_kind: "password",
+      passkey_registered: true, mfa_policy: "passkey_totp",
+    };
+    if (path === "/owner/passkey/login/challenge") return {
+      credential_id: "credential", challenge: "login-challenge",
+    };
+    if (path === "/owner/passkey/login") return { access_token: "passkey-token" };
+    if (path === "/backup/history" || path === "/patients") return [];
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), {
+    target: { value: "Synthetic-owner-password1" },
+  });
+  fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
+  await waitFor(() => expect(mocks.api).toHaveBeenCalledWith(
+    "/owner/passkey/login",
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({
+        password: "Synthetic-owner-password1",
+        challenge: "login-challenge",
+        response: { id: "credential", type: "public-key" },
+        code: "123456",
+      }),
+    }),
+  ));
+  expect(mocks.invoke).toHaveBeenCalledWith(
+    "passkey_authenticate",
+    { credentialId: "credential", challenge: "login-challenge" },
+  );
+});
+
+test("Windows login reauthenticates replacement with Hello and TOTP, not a password", async () => {
+  mocks.tauri = true;
+  mocks.open.mockResolvedValue("C:\\synthetic.llbackup");
+  mocks.invoke.mockResolvedValue({ signature: "signature" });
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") return {
+      owner_exists: true, owner_confirmed: true, credential_kind: "recovery",
+      windows_registered: true,
+    };
+    if (path === "/owner/windows/login/challenge" || path === "/backup/windows/challenge")
+      return { credential_id: "id", challenge: "challenge" };
+    if (path === "/owner/windows/login") return { access_token: "windows-token" };
+    if (path === "/backup/history" || path === "/patients") return [];
+    if (path === "/backup/file/validate" || path === "/backup/file/replace") return undefined;
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Authenticator-Code"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Windows Hello" }));
+  await screen.findByRole("button", { name: "Backup-Datei auswählen" });
+  fireEvent.click(screen.getByRole("button", { name: "Backup-Datei auswählen" }));
+  await screen.findByText("C:\\synthetic.llbackup");
+  const restore = screen.getByRole("button", { name: "Backup-Datei wiederherstellen" }).closest("form")!;
+  fireEvent.change(within(restore).getByLabelText("Backup-Passphrase"), { target: { value: "Synthetic-backup-passphrase1" } });
+  fireEvent.submit(restore);
+  const replace = (await screen.findByRole("button", { name: "Lokale Daten ersetzen" })).closest("form")!;
+  expect(within(replace).queryByLabelText("Passwort des aktuellen Owners")).toBeNull();
+  expect(within(replace).getByText(/aktuellen Windows-Hello-Anmeldung/)).toBeTruthy();
+  fireEvent.change(within(replace).getByLabelText("Neuer Authenticator-Code des aktuellen Owners"), { target: { value: "234567" } });
+  fireEvent.click(within(replace).getByRole("checkbox"));
+  fireEvent.submit(replace);
+  await waitFor(() => expect(mocks.api).toHaveBeenCalledWith(
+    "/backup/file/replace", expect.objectContaining({
+      body: JSON.stringify({
+        passphrase: "Synthetic-backup-passphrase1", path: "C:\\synthetic.llbackup",
+        challenge: "challenge", signature: "signature", code: "234567",
+      }),
+    }), "windows-token",
+  ));
+});
+
 test("an audit failure during login is visible in both languages", async () => {
   mocks.api.mockImplementation(async (path: string) => {
     if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true, credential_kind: "password" };

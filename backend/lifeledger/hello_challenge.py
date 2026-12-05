@@ -17,7 +17,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 _DOMAIN = b"LifeLedger Windows Hello proof v1\0"
 _LIFETIME_SECONDS = 120
 _MAX_PENDING = 256
-Purpose = Literal["register", "login", "reauthenticate"]
+Purpose = Literal["register", "login", "reauthenticate", "restore"]
 SignatureAlgorithm = Literal["rsa-pkcs1-sha256", "rsa-pss-sha256"]
 
 
@@ -28,6 +28,7 @@ class _PendingChallenge:
     purpose: Purpose
     public_key_der: bytes
     algorithm: SignatureAlgorithm
+    binding: bytes
     expires_at: float
 
 
@@ -78,11 +79,13 @@ class HelloChallenges:
 
     def issue(
         self, owner_id: str, credential_id: str, purpose: Purpose, public_key_der: bytes,
-        algorithm: SignatureAlgorithm,
+        algorithm: SignatureAlgorithm, *, binding: bytes = b"",
     ) -> bytes:
         owner, credential = _identity(owner_id), _identity(credential_id)
-        if purpose not in ("register", "login", "reauthenticate"):
+        if purpose not in ("register", "login", "reauthenticate", "restore"):
             raise ValueError("Invalid challenge purpose.")
+        if not isinstance(binding, bytes) or len(binding) > 64:
+            raise ValueError("Invalid challenge binding.")
         if algorithm not in ("rsa-pkcs1-sha256", "rsa-pss-sha256"):
             raise ValueError("Unsupported Windows Hello signature algorithm.")
         _, canonical_key = _public_key(public_key_der)
@@ -96,13 +99,13 @@ class HelloChallenges:
                 raise RuntimeError("Too many pending Windows Hello challenges.")
             challenge = _DOMAIN + owner.bytes + credential.bytes + secrets.token_bytes(32)
             self._pending[challenge] = _PendingChallenge(
-                owner, credential, purpose, canonical_key, algorithm, now + _LIFETIME_SECONDS
+                owner, credential, purpose, canonical_key, algorithm, binding, now + _LIFETIME_SECONDS
             )
         return challenge
 
     def verify(
         self, challenge: bytes, signature: bytes, owner_id: str, credential_id: str,
-        purpose: Purpose, public_key_der: bytes,
+        purpose: Purpose, public_key_der: bytes, *, binding: bytes = b"",
     ) -> bool:
         if not isinstance(challenge, bytes):
             return False
@@ -118,6 +121,7 @@ class HelloChallenges:
         if (
             owner != record.owner_id or credential != record.credential_id
             or purpose != record.purpose or canonical_key != record.public_key_der
+            or not isinstance(binding, bytes) or not secrets.compare_digest(binding, record.binding)
             or not isinstance(signature, bytes) or len(signature) != 256
         ):
             return False

@@ -5,7 +5,7 @@ import base64
 import pyotp
 import pytest
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi.testclient import TestClient
 
@@ -19,6 +19,8 @@ from lifeledger.hello_challenge import HelloChallenges
 from lifeledger.identity_store import IdentityStore
 from lifeledger.windows_key_wrapper import create_windows_dek_envelope
 from lifeledger.windows_login import WindowsAuthenticationError, WindowsLogin
+from lifeledger.passkey_verification import PasskeyCeremonies, verify_registration
+from test_passkey_verification import ORIGIN, RP_ID, assertion, registration
 
 
 @pytest.fixture
@@ -71,6 +73,38 @@ def test_windows_login_requires_hello_totp_and_wrapped_dek(configured_login):
     with pytest.raises(WindowsAuthenticationError):
         login.authenticate(next_challenge, _sign(private, next_challenge), code, issue, now=now)
     assert len(issued) == 1
+
+
+def test_windows_login_requires_passkey_when_selected(configured_login):
+    login, private, secret, dek = configured_login
+    key = ec.generate_private_key(ec.SECP256R1())
+    registration_challenge = os.urandom(32)
+    login.identity.install_passkey(
+        verify_registration(
+            registration(key, registration_challenge),
+            challenge=registration_challenge,
+            rp_id=RP_ID,
+            origin=ORIGIN,
+        ),
+        "passkey",
+    )
+    ceremonies = PasskeyCeremonies(rp_id=RP_ID, origin=ORIGIN)
+    _, hello_challenge = login.challenge()
+    passkey_challenge = ceremonies.issue(
+        login.identity.owner_id, "login", b"credential"
+    )
+    issued = []
+    result = login.authenticate(
+        hello_challenge,
+        _sign(private, hello_challenge),
+        None,
+        lambda owner, key: issued.append((owner, key)) or "session",
+        passkey_response=assertion(key, passkey_challenge, counter=1),
+        passkey_challenge=passkey_challenge,
+        passkey_ceremonies=ceremonies,
+    )
+    assert result == "session"
+    assert issued == [(login.identity.owner_id, dek)]
 
 
 def test_wrong_hello_or_totp_never_issue_session(configured_login):
@@ -329,7 +363,36 @@ def test_windows_api_registration_login_and_logout_end_to_end(
         protected_data = client.get("/api/v1/patients", headers=windows_headers)
         assert protected_data.status_code == 200
         assert protected_data.json()[0]["id"] == patient.json()["id"]
-        assert client.post("/api/v1/owner/lock", headers=windows_headers).status_code == 204
+        backup = client.post("/api/v1/backup", headers=windows_headers, json={
+            "passphrase": "synthetic-backup-passphrase-1",
+        })
+        assert backup.status_code == 200
+        payload = {
+            "passphrase": "synthetic-backup-passphrase-1",
+            "backup_base64": backup.json()["backup_base64"],
+            "code": pyotp.TOTP(secret).at(fixed_now + 30),
+        }
+        assert client.post("/api/v1/backup/restore", headers=windows_headers, json={
+            **payload, "password": password,
+        }).status_code == 400
+        restore_challenge = client.post("/api/v1/backup/windows/challenge", headers=windows_headers)
+        assert restore_challenge.status_code == 200
+        challenge = base64.b64decode(restore_challenge.json()["challenge"])
+        proof = {"challenge": encode(challenge), "signature": encode(_sign(private, challenge))}
+        assert client.post("/api/v1/backup/restore", headers=windows_headers, json={
+            **payload, **proof,
+        }).status_code == 401
+        assert client.post("/api/v1/backup/restore", headers=windows_headers, json={
+            **payload, **proof, "code": pyotp.TOTP(secret).at(fixed_now + 60),
+        }).status_code == 401
+        fixed_now += 30
+        restore_challenge = client.post("/api/v1/backup/windows/challenge", headers=windows_headers)
+        challenge = base64.b64decode(restore_challenge.json()["challenge"])
+        result = client.post("/api/v1/backup/restore", headers=windows_headers, json={
+            **payload, "code": pyotp.TOTP(secret).at(fixed_now + 30),
+            "challenge": encode(challenge), "signature": encode(_sign(private, challenge)),
+        })
+        assert result.status_code == 204, result.text
         assert client.get("/api/v1/patients", headers=windows_headers).status_code == 401
     with TestClient(create_app(database, dev_api=True)) as restarted:
         restarted_status = restarted.get("/api/v1/owner/status")
