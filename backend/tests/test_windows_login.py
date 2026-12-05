@@ -107,6 +107,33 @@ def test_windows_login_requires_passkey_when_selected(configured_login):
     assert issued == [(login.identity.owner_id, dek)]
 
 
+def test_windows_login_passkey_or_totp_accepts_totp_alone(configured_login):
+    login, private, secret, dek = configured_login
+    key = ec.generate_private_key(ec.SECP256R1())
+    registration_challenge = os.urandom(32)
+    login.identity.install_passkey(
+        verify_registration(
+            registration(key, registration_challenge),
+            challenge=registration_challenge,
+            rp_id=RP_ID,
+            origin=ORIGIN,
+        ),
+        "passkey_totp_any",
+    )
+    now = 1_800_000_000
+    _, challenge = login.challenge()
+    issued = []
+    result = login.authenticate(
+        challenge,
+        _sign(private, challenge),
+        pyotp.TOTP(secret).at(now),
+        lambda owner, value: issued.append((owner, value)) or "session",
+        now=now,
+    )
+    assert result == "session"
+    assert issued == [(login.identity.owner_id, dek)]
+
+
 def test_wrong_hello_or_totp_never_issue_session(configured_login):
     login, private, secret, _ = configured_login
     now = 1_800_000_000
@@ -365,6 +392,7 @@ def test_windows_api_registration_login_and_logout_end_to_end(
         assert protected_data.json()[0]["id"] == patient.json()["id"]
         backup = client.post("/api/v1/backup", headers=windows_headers, json={
             "passphrase": "synthetic-backup-passphrase-1",
+            "recovery_secret_confirmed": True,
         })
         assert backup.status_code == 200
         payload = {

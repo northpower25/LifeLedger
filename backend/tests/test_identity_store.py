@@ -103,7 +103,7 @@ def test_identity_state_uses_windows_user_protection(tmp_path):
         store.verify_and_consume(pyotp.TOTP(secret).at(now + 30), now=now + 30)
 
 
-@pytest.mark.parametrize("policy", ["passkey", "passkey_totp"])
+@pytest.mark.parametrize("policy", ["passkey", "passkey_totp_any", "passkey_totp"])
 def test_passkey_policy_is_persisted_and_totp_cannot_bypass_it(tmp_path, local_protection, policy):
     store = IdentityStore(tmp_path / "identity", str(uuid.uuid4()))
     secret = pyotp.random_base32()
@@ -144,6 +144,29 @@ def test_passkey_policy_is_persisted_and_totp_cannot_bypass_it(tmp_path, local_p
         )
     with pytest.raises(FileExistsError):
         store.install_passkey(replace(credential, sign_count=2), policy)
+
+
+def test_passkey_or_totp_policy_accepts_either_factor(tmp_path, local_protection):
+    store = IdentityStore(tmp_path / "identity", str(uuid.uuid4()))
+    secret = pyotp.random_base32()
+    store.create(secret)
+    key = ec.generate_private_key(ec.SECP256R1())
+    challenge = os.urandom(32)
+    credential = verify_registration(
+        registration(key, challenge), challenge=challenge, rp_id=RP_ID, origin=ORIGIN
+    )
+    store.install_passkey(credential, "passkey_totp_any")
+    now = 1_800_000_000
+    assert store.verify_totp_for_any_policy(pyotp.TOTP(secret).at(now), now=now)
+    ceremonies = PasskeyCeremonies(rp_id=RP_ID, origin=ORIGIN)
+    passkey_challenge = ceremonies.issue(store.owner_id, "login", b"credential")
+    assert store.verify_passkey_factors(
+        assertion(key, passkey_challenge, counter=1),
+        challenge=passkey_challenge,
+        ceremonies=ceremonies,
+        purpose="login",
+        now=now + 30,
+    )
 
 
 def test_passkey_and_totp_are_committed_together_on_write_failure(tmp_path, local_protection, monkeypatch):

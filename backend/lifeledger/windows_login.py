@@ -57,9 +57,13 @@ class WindowsLogin:
         if policy is None:
             if code is None or not self.identity.verify_and_consume(code, now=now):
                 raise WindowsAuthenticationError("TOTP verification failed.")
+        elif policy == "passkey_totp_any" and passkey_response is None:
+            if code is None or not self.identity.verify_totp_for_any_policy(code, now=now):
+                raise WindowsAuthenticationError("TOTP verification failed.")
+        elif passkey_response is None:
+            raise WindowsAuthenticationError("Passkey verification is required.")
         elif (
-            passkey_response is None
-            or passkey_challenge is None
+            passkey_challenge is None
             or passkey_ceremonies is None
             or passkey_id is None
             or not self.identity.verify_passkey_factors(
@@ -71,7 +75,7 @@ class WindowsLogin:
                 now=now,
             )
         ):
-            raise WindowsAuthenticationError("TOTP verification failed.")
+            raise WindowsAuthenticationError("Passkey verification failed.")
         data_key = open_windows_dek_envelope(
             wrapping_key, binding["wrapped_dek"], self.identity.owner_id, credential_id
         )

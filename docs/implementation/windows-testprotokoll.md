@@ -259,7 +259,9 @@ beschreiben den verbleibenden Same-User-Vorbehalt.
 - Der zusätzliche Argon2id-Wrapper kann Passwortanmeldungen verlängern. Bei
   fehlgeschlagener Einrichtung bleibt der bisherige Zugang erhalten; wegen
   TOTP-Replay-Schutz ist für einen erneuten Versuch ggf. ein neuer Code nötig.
-- Der Testclient bietet bei der Einrichtung TOTP, Passkey oder Passkey plus TOTP.
+- Der Testclient bietet bei der Einrichtung TOTP, Passkey, Passkey ODER TOTP
+  oder Passkey UND TOTP. Bei ODER wird pro Anmeldung oder Bestätigung genau ein
+  zweiter Faktor gewählt; bei UND sind beide erforderlich.
   Registrierung und Anmeldung verwenden native Windows-WebAuthn-Dialoge. Echte
   Hardware-, Provider- und Offline-Fälle müssen unter Windows bestätigt werden.
   Windows Hello ist nicht automatisch ein unabhängiger zweiter Faktor, wenn der
@@ -294,6 +296,15 @@ beschreiben den verbleibenden Same-User-Vorbehalt.
   verwendbar; auf einem anderen Konto/Gerät wird die Bindung verworfen und muss
   neu registriert werden. Der private Passport-Schlüssel wird nicht von
   LifeLedger kopiert.
+  Das System „erkennt“ dabei nicht zuverlässig, ob ein Rechner neu oder
+  bestehend ist. Es versucht ausschließlich den DPAPI-Wrapper unter dem
+  aktuellen Windows-Sicherheitskontext zu öffnen. Erfolg bedeutet: vorhandene
+  Hello-Konfiguration kann ohne erneute Einrichtung weiterverwendet werden.
+  Entschlüsselungsscheitern bedeutet: Hello ist nicht verfügbar und muss nach
+  Anmeldung mit Passwort oder Recovery-Secret neu registriert werden.
+- Für einen Owner ohne zusätzliches lokales Passwort verlangt API und GUI vor
+  dem Backup die ausdrückliche Bestätigung, dass das Recovery-Secret noch
+  sicher verfügbar ist.
 - Nach Restore oder Ersetzen wird die Owner-Statusantwort erneut geladen. So
   werden Passwort, Recovery-Secret, Windows Hello und Passkey unmittelbar
   gemäß dem tatsächlichen Identity Store angeboten. Der für die Autorisierung

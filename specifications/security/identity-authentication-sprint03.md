@@ -56,8 +56,11 @@ APIs; those must be selected and verified against these requirements.
 
 ## 2. Authentication methods
 
-The Windows test client supports selecting TOTP, passkey, or passkey plus TOTP
-during owner setup. Registration and login use short-lived, single-use
+The Windows test client supports selecting TOTP, passkey, passkey OR TOTP, or
+passkey AND TOTP during owner setup. The OR policy requires the chosen primary
+login method plus exactly one selectable second factor. The AND policy requires
+both MFA methods. The choice is fixed for the identity's lifetime in the test
+slice. Registration and login use short-lived, single-use
 WebAuthn challenges verified in the backend and invoke the native Windows
 WebAuthn APIs with `localhost` / `https://localhost`. Device-bound and
 synchronized passkeys are accepted. The UI warns that synchronized providers
@@ -79,6 +82,9 @@ the same Windows user account; otherwise status and login discard that binding
 and require password/recovery-secret login followed by new Windows-Hello
 registration. The native Passport key itself is never copied by LifeLedger.
 Older backups without identity state still use the legacy TOTP fallback.
+On a recovery-only owner without an additional local password, creating a backup
+requires explicit confirmation that the current Recovery Secret remains
+available. This is enforced by the API as well as the UI.
 Passkey setup, password login, Windows-Hello login, Windows-Hello registration,
 adding a local password, and backup overwrite/restore reauthentication enforce
 the selected policy. A passkey policy never falls back to TOTP. Device

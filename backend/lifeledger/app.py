@@ -399,7 +399,7 @@ class OwnerSetup(BaseModel):
     model_config = ConfigDict(extra="forbid")
     display_name: NAME
     password: NEW_PASSWORD
-    mfa_policy: Literal["totp", "passkey", "passkey_totp"] = "totp"
+    mfa_policy: Literal["totp", "passkey", "passkey_totp_any", "passkey_totp"] = "totp"
 
 
 class TotpConfirmation(BaseModel):
@@ -663,6 +663,7 @@ class MedicationCreate(BaseModel):
 class BackupCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     passphrase: NEW_BACKUP_PASSPHRASE
+    recovery_secret_confirmed: bool = False
 
 
 class BackupSaved(BaseModel):
@@ -693,6 +694,7 @@ class BackupFileRequest(BaseModel):
 
 class BackupFileCreate(BackupFileRequest):
     passphrase: NEW_BACKUP_PASSPHRASE
+    recovery_secret_confirmed: bool = False
 
 
 class BackupFileReplace(BackupFileRequest):
@@ -945,7 +947,7 @@ class OwnerStatusResponse(BaseModel):
     credential_kind: Literal["password", "recovery", "unknown"] = "unknown"
     additional_password_registered: bool = False
     passkey_registered: bool = False
-    mfa_policy: Literal["totp", "passkey", "passkey_totp"] = "totp"
+    mfa_policy: Literal["totp", "passkey", "passkey_totp_any", "passkey_totp"] = "totp"
 
 
 class SqlcipherDiagnosticResponse(BaseModel):
@@ -968,7 +970,7 @@ class OwnerSetupResponse(BaseModel):
 class WindowsOwnerSetup(BaseModel):
     model_config = ConfigDict(extra="forbid")
     display_name: NAME
-    mfa_policy: Literal["totp", "passkey", "passkey_totp"] = "totp"
+    mfa_policy: Literal["totp", "passkey", "passkey_totp_any", "passkey_totp"] = "totp"
 
 
 class WindowsOwnerSetupResponse(OwnerSetupResponse):
@@ -1689,6 +1691,16 @@ def create_app(
         verify_backup_blob_set(db, key, blobs)
         return blobs
 
+    def require_backup_recovery_confirmation(confirmed: bool) -> None:
+        if (
+            read_bootstrap_credential_kind(db_path) == "recovery"
+            and read_additional_password_wrapper(db_path) is None
+            and not confirmed
+        ):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "recovery_secret_confirmation_required"
+            )
+
     def install_verified_blobs(blobs: dict[str, Path]) -> None:
         blobs_dir.mkdir(parents=True, exist_ok=True)
         for identifier, source in blobs.items():
@@ -1785,7 +1797,7 @@ def create_app(
             )
 
     def database_mfa_policy(snapshot: sqlite.Connection) -> Literal[
-        "totp", "passkey", "passkey_totp"
+        "totp", "passkey", "passkey_totp_any", "passkey_totp"
     ]:
         row = snapshot.execute(
             "SELECT value FROM metadata WHERE key = ?", (IDENTITY_POLICY_KEY,)
@@ -1793,7 +1805,7 @@ def create_app(
         if row is None:
             return "totp"
         policy = row["value"]
-        if policy not in ("passkey", "passkey_totp"):
+        if policy not in ("passkey", "passkey_totp_any", "passkey_totp"):
             raise ValueError("Invalid backup MFA policy.")
         return policy
 
@@ -1944,6 +1956,37 @@ def create_app(
             "SELECT value FROM metadata WHERE key = ?", (IDENTITY_POLICY_KEY,)
         ).fetchone()
         if policy_row is not None:
+            if (
+                policy_row["value"] == "passkey_totp_any"
+                and (
+                    request.passkey_challenge is None
+                    or request.passkey_response is None
+                )
+            ):
+                try:
+                    identity = IdentityStore(identity_path, session.owner_id)
+                    if request.code is None or not identity.verify_totp_for_any_policy(
+                        request.code
+                    ):
+                        raise HTTPException(
+                            status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code"
+                        )
+                except HTTPException:
+                    raise
+                except (OSError, RuntimeError, ValueError) as exc:
+                    raise HTTPException(
+                        status.HTTP_503_SERVICE_UNAVAILABLE,
+                        "windows_identity_store_unavailable",
+                    ) from exc
+                secret = decrypt_bytes(
+                    session.key, owner["totp_ciphertext"],
+                    f"owner-totp:{owner['owner_id']}".encode(),
+                ).decode()
+                if not hmac.compare_digest(identity.totp_seed(), secret):
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT, "identity_totp_mismatch"
+                    )
+                return 0
             if request.passkey_challenge is None or request.passkey_response is None:
                 raise HTTPException(
                     status.HTTP_400_BAD_REQUEST, "passkey_proof_required"
@@ -2109,7 +2152,7 @@ def create_app(
         owner_exists, owner_confirmed, reset_required = owner_status_state()
         windows_registered = False
         passkey_registered = False
-        mfa_policy: Literal["totp", "passkey", "passkey_totp"] = "totp"
+        mfa_policy: Literal["totp", "passkey", "passkey_totp_any", "passkey_totp"] = "totp"
         if owner_exists:
             mfa_policy = read_bootstrap_mfa_policy(db_path)
         if owner_exists and identity_path.exists():
@@ -2312,11 +2355,25 @@ def create_app(
                 if request.code is None or not identity.verify_and_consume(request.code):
                     raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code")
             else:
-                if request.passkey_challenge is None or request.passkey_response is None:
+                policy, _ = identity.passkey_info()
+                if (
+                    policy == "passkey_totp_any"
+                    and (
+                        request.passkey_challenge is None
+                        or request.passkey_response is None
+                    )
+                ):
+                    if request.code is None or not identity.verify_totp_for_any_policy(
+                        request.code
+                    ):
+                        raise HTTPException(
+                            status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code"
+                        )
+                elif request.passkey_challenge is None or request.passkey_response is None:
                     raise HTTPException(
                         status.HTTP_400_BAD_REQUEST, "passkey_proof_required"
                     )
-                if not identity.verify_passkey_factors(
+                elif not identity.verify_passkey_factors(
                     request.passkey_response,
                     challenge=b64decode(request.passkey_challenge),
                     ceremonies=passkey_ceremonies,
@@ -2526,16 +2583,29 @@ def create_app(
             ):
                 raise HTTPException(status.HTTP_401_UNAUTHORIZED, "windows_authentication_failed")
             try:
-                identity.passkey_info()
+                policy, _ = identity.passkey_info()
             except IdentityStoreError:
                 if request.code is None or not identity.verify_and_consume(request.code):
                     raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code")
             else:
-                if request.passkey_challenge is None or request.passkey_response is None:
+                if (
+                    policy == "passkey_totp_any"
+                    and (
+                        request.passkey_challenge is None
+                        or request.passkey_response is None
+                    )
+                ):
+                    if request.code is None or not identity.verify_totp_for_any_policy(
+                        request.code
+                    ):
+                        raise HTTPException(
+                            status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code"
+                        )
+                elif request.passkey_challenge is None or request.passkey_response is None:
                     raise HTTPException(
                         status.HTTP_400_BAD_REQUEST, "passkey_proof_required"
                     )
-                if not identity.verify_passkey_factors(
+                elif not identity.verify_passkey_factors(
                     request.passkey_response,
                     challenge=b64decode(request.passkey_challenge),
                     ceremonies=passkey_ceremonies,
@@ -2617,7 +2687,7 @@ def create_app(
     def create_owner(
         display_name: str, password: str,
         credential_kind: Literal["password", "recovery"],
-        mfa_policy: Literal["totp", "passkey", "passkey_totp"] = "totp",
+        mfa_policy: Literal["totp", "passkey", "passkey_totp_any", "passkey_totp"] = "totp",
     ) -> OwnerSetupResponse:
         with database_state_lock:
             exists, _, reset_required = owner_status_state()
@@ -2799,7 +2869,7 @@ def create_app(
             ) from exc
         if unlocked is None:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
-        if policy not in ("passkey", "passkey_totp"):
+        if policy not in ("passkey", "passkey_totp_any", "passkey_totp"):
             raise HTTPException(status.HTTP_409_CONFLICT, "passkey_setup_not_selected")
         owner_id, data_key = unlocked
         with transaction(db_path, data_key) as connection:
@@ -2829,7 +2899,7 @@ def create_app(
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "invalid_passkey_setup") from exc
         if unlocked is None:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
-        if policy not in ("passkey", "passkey_totp"):
+        if policy not in ("passkey", "passkey_totp_any", "passkey_totp"):
             raise HTTPException(status.HTTP_409_CONFLICT, "passkey_setup_not_selected")
         owner_id, data_key = unlocked
         identity_created = False
@@ -3013,8 +3083,39 @@ def create_app(
                 except IdentityStoreError:
                     pass
                 else:
-                    raise HTTPException(
-                        status.HTTP_409_CONFLICT, "passkey_authentication_required"
+                    policy, _ = identity.passkey_info()
+                    if policy != "passkey_totp_any":
+                        raise HTTPException(
+                            status.HTTP_409_CONFLICT, "passkey_authentication_required"
+                        )
+                    if not identity.verify_totp_for_any_policy(request.code):
+                        raise HTTPException(
+                            status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code"
+                        )
+                    identity_secret = identity.totp_seed()
+                    with transaction(db_path, data_key) as connection:
+                        owner = _owner_row(connection)
+                        if (
+                            owner is None
+                            or not owner["confirmed"]
+                            or owner["owner_id"] != bootstrap_owner_id
+                            or unlock_owner_credential(owner, request.password, data_key) is None
+                        ):
+                            raise HTTPException(
+                                status.HTTP_401_UNAUTHORIZED, "invalid_credentials"
+                            )
+                        audit_recorded = _authentication_audit(
+                            connection, bootstrap_owner_id, data_key, "OWNER_UNLOCKED"
+                        )
+                    if not audit_recorded:
+                        _report_authentication_audit_failure("OWNER_UNLOCKED")
+                    return SessionResponse(
+                        access_token=sessions.issue(bootstrap_owner_id, data_key),
+                        token_type="bearer",
+                        expires_in=int(SESSION_LIFETIME.total_seconds()),
+                        security_warning=(
+                            None if audit_recorded else "authentication_audit_unavailable"
+                        ),
                     )
                 identity_secret = identity.totp_seed()
                 if not identity.verify_and_consume(request.code):
@@ -4275,6 +4376,7 @@ def create_app(
     def create_backup(
         request: BackupCreate, session: SessionDependency
     ) -> dict[str, str]:
+        require_backup_recovery_confirmation(request.recovery_secret_confirmed)
         with transaction(db_path) as db:
             _authorize(db, session, "Backup", "create")
             for row in db.execute("SELECT resource_id, payload FROM document_references"):
@@ -4358,6 +4460,7 @@ def create_app(
     @serialized_database_state
     def create_file_backup(request: BackupFileCreate, session: SessionDependency) -> Response:
         destination = Path(request.path)
+        require_backup_recovery_confirmation(request.recovery_secret_confirmed)
         try:
             with transaction(db_path, session.key) as db:
                 _authorize(db, session, "Backup", "create")

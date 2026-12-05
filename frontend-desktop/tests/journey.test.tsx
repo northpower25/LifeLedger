@@ -37,7 +37,11 @@ test("desktop creates a file backup and validates the selected file", async () =
   fireEvent.change(within(create).getByLabelText("Backup-Passphrase"), { target: { value: "Synthetic-backup-passphrase1" } });
   fireEvent.submit(create);
   await waitFor(() => expect(mocks.api).toHaveBeenCalledWith(
-    "/backup/file", expect.objectContaining({ method: "POST", body: JSON.stringify({ passphrase: "Synthetic-backup-passphrase1", path: "C:\\synthetic.llbackup" }) }), "synthetic-token",
+    "/backup/file", expect.objectContaining({ method: "POST", body: JSON.stringify({
+      passphrase: "Synthetic-backup-passphrase1",
+      path: "C:\\synthetic.llbackup",
+      recovery_secret_confirmed: false,
+    }) }), "synthetic-token",
   ));
   fireEvent.click(screen.getByRole("button", { name: "Backup-Datei auswählen" }));
   await screen.findByText("C:\\synthetic.llbackup");
@@ -375,6 +379,58 @@ test("backup recovery warns about offline storage in both languages", async () =
   expect(await screen.findByText(/Wer das Backup und seine Passphrase besitzt/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Language"), { target: { value: "en" } });
   expect(screen.getByText(/Anyone with the backup and its passphrase/)).toBeTruthy();
+});
+
+test("backup without a local password requires Recovery Secret confirmation", async () => {
+  mocks.tauri = true;
+  mocks.save.mockResolvedValue("C:\\synthetic.llbackup");
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") return {
+      owner_exists: true, owner_confirmed: true, credential_kind: "recovery",
+      windows_registered: true, additional_password_registered: false,
+    };
+    if (path === "/owner/windows/login/challenge") return {
+      credential_id: "id", challenge: "challenge",
+    };
+    if (path === "/owner/windows/login") return { access_token: "token" };
+    if (path === "/backup/history" || path === "/patients") return [];
+    if (path === "/backup/file") return undefined;
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  mocks.invoke.mockResolvedValue({ signature: "signature" });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Authenticator-Code"), {
+    target: { value: "123456" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Windows Hello" }));
+  const backupForm = (await screen.findByRole(
+    "button", { name: "Verschlüsseltes Backup erstellen" }
+  )).closest("form")!;
+  expect(backupForm.closest("section")!.textContent).toContain(
+    "Recovery-Secret wird zwingend benötigt"
+  );
+  const create = within(backupForm).getByRole(
+    "button", { name: "Verschlüsseltes Backup erstellen" }
+  ) as HTMLButtonElement;
+  expect(create.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("checkbox", {
+    name: /aktuelle Recovery-Secret sicher besitze/,
+  }));
+  fireEvent.change(within(backupForm).getByLabelText("Backup-Passphrase"), {
+    target: { value: "Synthetic-backup-passphrase1" },
+  });
+  fireEvent.submit(backupForm);
+  await waitFor(() => expect(mocks.api).toHaveBeenCalledWith(
+    "/backup/file",
+    expect.objectContaining({
+      body: JSON.stringify({
+        passphrase: "Synthetic-backup-passphrase1",
+        path: "C:\\synthetic.llbackup",
+        recovery_secret_confirmed: true,
+      }),
+    }),
+    "token",
+  ));
 });
 
 test("empty backup recovery refreshes all restored sign-in methods immediately", async () => {

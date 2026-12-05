@@ -135,11 +135,11 @@ def write_bootstrap(
     owner_confirmed: bool,
     credential_kind: Literal["password", "recovery", "unknown"] = "unknown",
     additional_password: dict[str, str] | None = None,
-    mfa_policy: Literal["totp", "passkey", "passkey_totp"] = "totp",
+    mfa_policy: Literal["totp", "passkey", "passkey_totp_any", "passkey_totp"] = "totp",
 ) -> None:
     if credential_kind not in ("password", "recovery", "unknown"):
         raise ValueError("Invalid bootstrap credential kind.")
-    if mfa_policy not in ("totp", "passkey", "passkey_totp"):
+    if mfa_policy not in ("totp", "passkey", "passkey_totp_any", "passkey_totp"):
         raise ValueError("Invalid MFA policy.")
     record = {
         "format": BOOTSTRAP_FORMAT,
@@ -276,13 +276,13 @@ def read_additional_password_wrapper(path: str | Path) -> dict[str, str] | None:
 
 def read_bootstrap_mfa_policy(
     path: str | Path,
-) -> Literal["totp", "passkey", "passkey_totp"]:
+) -> Literal["totp", "passkey", "passkey_totp_any", "passkey_totp"]:
     if not read_bootstrap_status(path)[0]:
         raise DatabaseBootstrapError("database bootstrap is missing")
     try:
         record = json.loads(bootstrap_path(path).read_text(encoding="utf-8"))
         policy = record.get("mfa_policy", "totp")
-        if policy not in ("totp", "passkey", "passkey_totp"):
+        if policy not in ("totp", "passkey", "passkey_totp_any", "passkey_totp"):
             raise DatabaseBootstrapError("invalid bootstrap MFA policy")
         return policy
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, AttributeError) as exc:

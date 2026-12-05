@@ -124,7 +124,7 @@ class IdentityStore:
         if record["version"] == 2:
             passkey = record["passkey"]
             if (
-                record["mfa_policy"] not in ("passkey", "passkey_totp")
+                record["mfa_policy"] not in ("passkey", "passkey_totp_any", "passkey_totp")
                 or not isinstance(passkey, dict)
                 or set(passkey) != {"credential_data", "sign_count", "backup_eligible"}
                 or type(passkey["sign_count"]) is not int
@@ -269,7 +269,7 @@ class IdentityStore:
             return True
 
     def install_passkey(self, credential: PasskeyCredential, policy: str) -> None:
-        if policy not in ("passkey", "passkey_totp"):
+        if policy not in ("passkey", "passkey_totp_any", "passkey_totp"):
             raise ValueError("Invalid MFA policy.")
         if (
             not isinstance(credential, PasskeyCredential)
@@ -331,6 +331,22 @@ class IdentityStore:
                     return False
                 record["last_totp_step"] = step
             saved["sign_count"] = counter
+            self._write(record)
+            return True
+
+    def verify_totp_for_any_policy(self, code: str, *, now: float | None = None) -> bool:
+        with self._lock:
+            record = self._read()
+            if record["version"] != 2 or record["mfa_policy"] != "passkey_totp_any":
+                raise IdentityStoreError("TOTP alternative is not enabled.")
+            if not isinstance(code, str) or not _TOTP_CODE.fullmatch(code):
+                return False
+            step = totp_step(
+                record["totp_secret"], code, record["last_totp_step"], now=now
+            )
+            if step is None:
+                return False
+            record["last_totp_step"] = step
             self._write(record)
             return True
 

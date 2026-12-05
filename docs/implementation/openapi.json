@@ -2361,6 +2361,11 @@
             "maxLength": 256,
             "minLength": 14,
             "title": "Passphrase"
+          },
+          "recovery_secret_confirmed": {
+            "type": "boolean",
+            "title": "Recovery Secret Confirmed",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -2383,6 +2388,11 @@
             "maxLength": 4096,
             "minLength": 1,
             "title": "Path"
+          },
+          "recovery_secret_confirmed": {
+            "type": "boolean",
+            "title": "Recovery Secret Confirmed",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -3751,6 +3761,7 @@
             "enum": [
               "totp",
               "passkey",
+              "passkey_totp_any",
               "passkey_totp"
             ],
             "title": "Mfa Policy",
@@ -3839,6 +3850,7 @@
             "enum": [
               "totp",
               "passkey",
+              "passkey_totp_any",
               "passkey_totp"
             ],
             "title": "Mfa Policy",
@@ -4736,6 +4748,7 @@
             "enum": [
               "totp",
               "passkey",
+              "passkey_totp_any",
               "passkey_totp"
             ],
             "title": "Mfa Policy",

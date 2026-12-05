@@ -158,7 +158,7 @@ def create_client(tmp_path):
     return client, database, secret, confirmation_code
 
 
-@pytest.mark.parametrize("policy", ["passkey", "passkey_totp"])
+@pytest.mark.parametrize("policy", ["passkey", "passkey_totp_any", "passkey_totp"])
 def test_passkey_setup_and_password_login(tmp_path, policy):
     database = tmp_path / "lifeledger.sqlite3"
     client = TestClient(create_app(database, dev_api=True))
@@ -201,7 +201,46 @@ def test_passkey_setup_and_password_login(tmp_path, policy):
     assert client.post("/api/v1/owner/unlock", json={
         "password": PASSWORD,
         "code": pyotp.TOTP(secret).now(),
-    }).status_code == 409
+    }).status_code == (200 if policy == "passkey_totp_any" else 409)
+
+
+def test_passkey_or_totp_allows_password_totp_without_passkey(tmp_path):
+    database = tmp_path / "lifeledger.sqlite3"
+    client = TestClient(create_app(database, dev_api=True))
+    setup = client.post("/api/v1/owner/setup", json={
+        "display_name": "Alternative MFA",
+        "password": PASSWORD,
+        "mfa_policy": "passkey_totp_any",
+    })
+    secret = setup.json()["totp_secret"]
+    challenge = client.post(
+        "/api/v1/owner/setup/passkey/challenge",
+        json={"password": PASSWORD},
+    ).json()
+    key = ec.generate_private_key(ec.SECP256R1())
+    registration_result = client.post(
+        "/api/v1/owner/setup/passkey/confirm",
+        json={
+            "password": PASSWORD,
+            "challenge": challenge["challenge"],
+            "response": registration(
+                key, b64decode(challenge["challenge"])
+            ),
+        },
+    )
+    assert registration_result.status_code == 200
+    client.post(
+        "/api/v1/owner/lock",
+        headers={"Authorization": f"Bearer {registration_result.json()['access_token']}"},
+    )
+    response = client.post(
+        "/api/v1/owner/unlock",
+        json={
+            "password": PASSWORD,
+            "code": pyotp.TOTP(secret).at((int(time.time() // 30) + 1) * 30),
+        },
+    )
+    assert response.status_code == 200, response.text
 
 
 def test_unlock_survives_isolated_audit_failure_without_allowing_totp_replay(
@@ -2083,6 +2122,37 @@ def test_setup_cannot_create_a_second_owner_and_bad_backup_is_rejected(tmp_path)
         },
     )
     assert bad_restore.status_code == 400
+
+
+def test_recovery_only_owner_must_confirm_recovery_secret_before_backup(tmp_path):
+    client = TestClient(create_app(tmp_path / "lifeledger.sqlite3", dev_api=True))
+    setup = client.post(
+        "/api/v1/owner/setup/windows",
+        json={"display_name": "Recovery-only Owner"},
+    )
+    recovery = setup.json()["recovery_secret"]
+    secret = setup.json()["totp_secret"]
+    session = client.post(
+        "/api/v1/owner/setup/confirm",
+        json={"password": recovery, "code": pyotp.TOTP(secret).now()},
+    )
+    headers = {"Authorization": f"Bearer {session.json()['access_token']}"}
+    denied = client.post(
+        "/api/v1/backup",
+        headers=headers,
+        json={"passphrase": BACKUP_PASSWORD},
+    )
+    assert denied.status_code == 409
+    assert denied.json()["detail"] == "recovery_secret_confirmation_required"
+    accepted = client.post(
+        "/api/v1/backup",
+        headers=headers,
+        json={
+            "passphrase": BACKUP_PASSWORD,
+            "recovery_secret_confirmed": True,
+        },
+    )
+    assert accepted.status_code == 200
 
 
 def test_packaged_api_requires_the_private_host_channel(tmp_path):
