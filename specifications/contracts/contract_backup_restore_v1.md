@@ -63,6 +63,13 @@ Authentication Recovery-Codes bleiben von beiden Data-Recovery-Credentials
 getrennt. Ein erfolgreicher DEK-Unwrap beweist weder Anmeldung noch
 Session-Berechtigung.
 
+Die Zielarchitektur führt TOTP-Seeds, Recovery-Code-Verifikatoren und
+Authenticator-Metadaten in einem getrennt geschützten Identity Store. Der
+Wiederherstellungsablauf muss neue Zugangsdaten registrieren und darf einen
+älteren TOTP-Replay-Stand nicht unbemerkt als aktuellen Zustand aktivieren.
+Die bisherige Backup-Implementierung verwendet noch die Owner-/TOTP-Daten
+aus der Gesundheitsdatenbank und ist nicht auf den neuen Store umgestellt.
+
 **Owner-Entscheidung vom 03.12.2026:** Ein verschlüsseltes Backup darf
 verschlüsselte DEK-Wrapper für die Backup-Passphrase und für das Backup
 Recovery Secret enthalten. Nicht zulässig sind Klartext-DEK, Passwörter,
@@ -557,7 +564,8 @@ For Sprint 03 device-loss Data Recovery, importing and decrypting a backup
 with a valid Data Recovery credential is an explicitly scoped exception to
 the authenticated restore flow. It does not create a session or authorize
 health-data access: new credentials and TOTP must be registered for the
-recovered User ID, followed by a normal login. Existing authenticated restore
+recovered User ID, followed by a normal
+login. Existing authenticated restore
 and replacement permissions are not relaxed.
 
 Restore does NOT automatically grant:

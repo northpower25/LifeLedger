@@ -252,13 +252,20 @@ is not yet the versioned Sprint 03 API schema. Before implementing either
 method, update and version the API schemas, routes, errors, audit behavior,
 and session invalidation rules against
 [`identity-authentication-sprint03.md`](../security/identity-authentication-sprint03.md).
-The decided method-change flow requires re-authentication, registration and
-testing of the new method, atomic activation, revocation of the previous
-method, and session termination. Failed registration, testing or storage
-leaves the previous method active. After a successful commit only the new
-method may be used. API request/response shapes, crash-safe rollback and
-native-provider cleanup are implementation design tasks, not pending product
-decisions.
+The owner selects an initial method and may add other methods to the same
+identity. Adding requires re-authentication, registration, testing and atomic
+activation. Existing methods remain active on success or failure; no
+unverified method becomes active. Both Windows Hello with the bound local
+Windows user and the LifeLedger password method require TOTP. API
+request/response shapes, crash-safe rollback and
+native-provider cleanup are implementation design tasks.
+
+TOTP seeds and replay state belong to a protected Identity Store separate from
+the health-data database. TOTP must be verified before opening the health
+DEK. The Windows flow opens its local wrapper after Hello and before TOTP;
+the wrapper may protect a separate key-encryption key rather than the DEK
+directly. A session requires all configured factor checks, replay persistence,
+and successful DEK opening. These flows are not yet exposed by the current API.
 
 Sprint 03 supports only local Windows accounts on Windows 10 22H2+ and
 Windows 11; Microsoft Accounts, Entra ID, Active Directory, domain and hybrid
@@ -281,7 +288,8 @@ The Backup Passphrase and
 Backup Recovery Secret are separate Data Recovery credentials that can decrypt
 backups. The Backup Recovery Secret must not create an authenticated session;
 restore requires new credentials and TOTP enrollment bound to the recovered
-internal User ID, followed by a normal login.
+internal User ID, followed by a normal
+login.
 
 ---
 

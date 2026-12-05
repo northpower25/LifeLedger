@@ -48,6 +48,106 @@ def test_streaming_archive_round_trip_and_no_overwrite(tmp_path):
         create_backup_file(backup, PASSPHRASE, key, database, {})
 
 
+def test_recovery_wrapper_opens_same_backup_independently_of_passphrase(tmp_path):
+    key = os.urandom(32)
+    secret = os.urandom(32)
+    database = tmp_path / "database"
+    database.write_bytes(os.urandom(8192))
+    backup = tmp_path / "backup"
+    create_backup_file(backup, PASSPHRASE, key, database, {}, recovery_secret=secret)
+
+    for credential in ({"passphrase": PASSPHRASE}, {"recovery_secret": secret}):
+        with open_backup_file(backup, **credential) as (restored, blobs, restored_key):
+            assert restored.read_bytes() == database.read_bytes()
+            assert blobs == {}
+            assert restored_key == key
+    with pytest.raises(BackupIntegrityError):
+        with open_backup_file(backup, recovery_secret=os.urandom(32)):
+            pytest.fail("A wrong recovery secret must not open the backup.")
+    with pytest.raises(BackupIntegrityError):
+        with open_backup_file(backup, PASSPHRASE, recovery_secret=secret):
+            pytest.fail("Ambiguous credentials must be rejected.")
+
+
+def test_verified_recovery_secret_checks_database_integrity(tmp_path):
+    key = os.urandom(32)
+    secret = os.urandom(32)
+    database_path = tmp_path / "source.sqlite3"
+    database = initialize(database_path, key)
+    try:
+        owner_id = str(uuid.uuid4())
+        database.execute(
+            "INSERT INTO identity_owner VALUES (?, ?, ?, ?, ?, 1, NULL)",
+            (owner_id, "synthetic", b"salt", b"wrapped", b"totp"),
+        )
+        database.commit()
+    finally:
+        database.close()
+    backup = tmp_path / "backup"
+    create_backup_file(backup, PASSPHRASE, key, database_path, {}, recovery_secret=secret)
+
+    for credential in ({"passphrase": PASSPHRASE}, {"recovery_secret": secret}):
+        with open_verified_backup_file(backup, **credential) as (restored, blobs, opened_key):
+            assert opened_key == key
+            assert blobs == {}
+            assert restored.execute("SELECT owner_id FROM identity_owner").fetchone()[0] == owner_id
+    with pytest.raises(BackupIntegrityError):
+        with open_verified_backup_file(backup, recovery_secret=os.urandom(32)):
+            pytest.fail("A wrong recovery secret must not open the verified backup.")
+
+    broken_path = tmp_path / "incomplete.sqlite3"
+    broken = initialize(broken_path, key)
+    broken.close()
+    broken_backup = tmp_path / "incomplete"
+    create_backup_file(broken_backup, PASSPHRASE, key, broken_path, {}, recovery_secret=secret)
+    with pytest.raises(BackupIntegrityError):
+        with open_verified_backup_file(broken_backup, recovery_secret=secret):
+            pytest.fail("Recovery must not bypass database validation.")
+
+
+def test_recovery_wrapper_is_authenticated_even_when_using_passphrase(tmp_path):
+    database = tmp_path / "database"
+    database.write_bytes(os.urandom(8192))
+    backup = tmp_path / "backup"
+    create_backup_file(backup, PASSPHRASE, os.urandom(32), database, {}, recovery_secret=os.urandom(32))
+    with backup.open("r+b") as output:
+        output.seek(backup_module._HEADER_SIZE)
+        first = output.read(1)
+        output.seek(backup_module._HEADER_SIZE)
+        output.write(bytes([first[0] ^ 1]))
+    with pytest.raises(BackupIntegrityError):
+        with open_backup_file(backup, PASSPHRASE):
+            pytest.fail("A tampered recovery wrapper must fail authentication.")
+
+
+def test_passphrase_wrapper_is_authenticated_even_when_using_recovery(tmp_path):
+    database = tmp_path / "database"
+    database.write_bytes(os.urandom(8192))
+    backup = tmp_path / "backup"
+    secret = os.urandom(32)
+    create_backup_file(backup, PASSPHRASE, os.urandom(32), database, {}, recovery_secret=secret)
+    with backup.open("r+b") as output:
+        output.seek(backup_module._PREFIX.size)
+        first = output.read(1)
+        output.seek(backup_module._PREFIX.size)
+        output.write(bytes([first[0] ^ 1]))
+    with pytest.raises(BackupIntegrityError):
+        with open_backup_file(backup, recovery_secret=secret):
+            pytest.fail("A tampered passphrase wrapper must fail authentication.")
+
+
+def test_old_backup_rejects_recovery_secret_and_invalid_secrets(tmp_path):
+    database = tmp_path / "database"
+    database.write_bytes(os.urandom(8192))
+    backup = tmp_path / "backup"
+    create_backup_file(backup, PASSPHRASE, os.urandom(32), database, {})
+    with pytest.raises(BackupIntegrityError):
+        with open_backup_file(backup, recovery_secret=os.urandom(32)):
+            pytest.fail("A v3 backup has no recovery wrapper.")
+    with pytest.raises(ValueError):
+        create_backup_file(tmp_path / "invalid", PASSPHRASE, os.urandom(32), database, {}, recovery_secret=b"short")
+
+
 def test_streaming_archive_rejects_wrong_passphrase_and_tampering(tmp_path, monkeypatch):
     key = os.urandom(32)
     database = tmp_path / "database"
