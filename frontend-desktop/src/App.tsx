@@ -1465,6 +1465,8 @@ export default function App() {
           <p>{text("passkeySetupHint")}</p>
           {setupMfaPolicy === "passkey_totp" && (
             <>
+              <h3>{text("totpAdditionalSetup")}</h3>
+              <p>{text("totpSetup")}</p>
               {totpUri && <QRCodeSVG value={totpUri} size={200} title={text("totpQr")} />}
               {totpSecret && <code className="secret">{totpSecret}</code>}
               {ownerStatus?.mfa_policy !== "passkey" && <label>{text("totp")}<input required inputMode="numeric" pattern="[0-9]{6}" value={totp} onChange={(event) => setTotp(event.target.value)} /></label>}

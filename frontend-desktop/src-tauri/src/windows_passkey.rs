@@ -5,20 +5,7 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::Networking::WindowsWebServices::*;
 
 const RP_ID: PCWSTR = w!("localhost");
-const ORIGIN: &str = "https://localhost";
-
-fn client_data(kind: &str, challenge: &str) -> Result<Vec<u8>, String> {
-    let bytes = URL_SAFE_NO_PAD
-        .decode(challenge)
-        .map_err(|_| "passkey_challenge_invalid")?;
-    if bytes.len() != 32 {
-        return Err("passkey_challenge_invalid".into());
-    }
-    serde_json::to_vec(&json!({
-        "type": kind, "challenge": challenge, "origin": ORIGIN, "crossOrigin": false,
-    }))
-    .map_err(|_| "passkey_client_data_invalid".into())
-}
+use crate::passkey_encoding::{client_data, decode_backend};
 
 fn data(json: &mut [u8]) -> WEBAUTHN_CLIENT_DATA {
     WEBAUTHN_CLIENT_DATA {
@@ -120,9 +107,7 @@ pub fn register(hwnd: isize, owner_id: &str, challenge: &str) -> Result<Value, S
 }
 
 pub fn authenticate(hwnd: isize, credential_id: &str, challenge: &str) -> Result<Value, String> {
-    let mut id = URL_SAFE_NO_PAD
-        .decode(credential_id)
-        .map_err(|_| "passkey_credential_invalid")?;
+    let mut id = decode_backend(credential_id, "passkey_credential_invalid")?;
     if id.is_empty() || id.len() > 1024 {
         return Err("passkey_credential_invalid".into());
     }

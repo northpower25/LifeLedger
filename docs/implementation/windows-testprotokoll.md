@@ -264,6 +264,14 @@ beschreiben den verbleibenden Same-User-Vorbehalt.
   Hardware-, Provider- und Offline-Fälle müssen unter Windows bestätigt werden.
   Windows Hello ist nicht automatisch ein unabhängiger zweiter Faktor, wenn der
   Passkey über dieselbe Hello-Geste bestätigt wird.
+- Zwischen Backend und nativem Windows-Host wird die Challenge in Standard-
+  Base64 transportiert. Der native Host dekodiert diese Darstellung und setzt
+  sie im WebAuthn-ClientData-JSON ausschließlich URL-safe und ohne Padding ein.
+  Die Credential-ID aus dem Backend wird ebenfalls als Standard-Base64
+  dekodiert. Eine Vermischung der Dialekte führt vor dem Windows-Dialog zu
+  `passkey_challenge_invalid` bzw. `passkey_credential_invalid`.
+  In der kombinierten Einrichtung ist der QR-Code ausdrücklich als zusätzliche
+  TOTP-Komponente gekennzeichnet, nicht als Teil des Passkeys.
 - Alle aktuellen Restore- und Ersetzen-API-Endpunkte verlangen vor dem
   Überschreiben die primäre Anmeldemethode der aktuellen Session (Passwort,
   Recovery-Secret oder Windows Hello) und einen frischen TOTP-Code. Ein

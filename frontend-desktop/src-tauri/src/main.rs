@@ -76,6 +76,7 @@ struct WindowsSignature {
     signature: String,
 }
 
+mod passkey_encoding;
 #[cfg(windows)]
 mod windows_hello;
 #[cfg(windows)]
