@@ -1,4 +1,5 @@
 import os
+import json
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -10,9 +11,11 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 import lifeledger.identity_store as module
+import lifeledger.windows_key_wrapper as wrapper_module
 from lifeledger.identity_store import IdentityStore, IdentityStoreError
 from lifeledger.passkey_verification import PasskeyCeremonies, verify_registration
 from lifeledger.windows_key_wrapper import WindowsKeyWrapperError
+from lifeledger.windows_key_wrapper import create_windows_dek_envelope
 from test_passkey_verification import ORIGIN, RP_ID, assertion, registration
 
 
@@ -27,6 +30,7 @@ def local_protection(monkeypatch):
         return AESGCM(key).decrypt(value[:12], value[12:], entropy)
 
     monkeypatch.setattr(module, "_transform", transform)
+    monkeypatch.setattr(wrapper_module, "_transform", transform)
 
 
 def test_totp_state_is_independent_and_replay_protected(tmp_path, local_protection):
@@ -270,3 +274,35 @@ def test_identity_backup_is_authenticated_and_bound_to_owner(tmp_path, local_pro
     altered[-1] ^= 1
     with pytest.raises(InvalidTag):
         target.open_backup_state(data_key, bytes(altered))
+
+
+def test_identity_backup_restores_windows_binding_only_on_same_user_scope(
+    tmp_path, local_protection,
+):
+    owner = str(uuid.uuid4())
+    credential = str(uuid.uuid4())
+    source = IdentityStore(tmp_path / "source", owner)
+    source.create(pyotp.random_base32())
+    data_key = os.urandom(32)
+    protected_key, wrapped_dek = create_windows_dek_envelope(
+        data_key, owner, credential
+    )
+    source.install_windows_binding(
+        credential, b"public-key", "rsa-pkcs1-sha256",
+        protected_key, wrapped_dek,
+    )
+    ciphertext = source.seal_backup_state(data_key)
+    target = IdentityStore(tmp_path / "target", owner)
+    state = target.open_backup_state(data_key, ciphertext)
+    assert "windows" in state
+    with pytest.raises(IdentityStoreError):
+        target.restore_backup_state(state)
+    target.restore_backup_state(state, allow_windows=True)
+    assert target.has_windows_binding() is True
+    assert target.windows_binding()["credential_id"] == credential
+
+    target.path.unlink()
+    invalid = json.loads(json.dumps(state))
+    invalid["windows"]["protected_key"] = module.b64encode(b"invalid")
+    target.restore_backup_state(invalid, allow_windows=True)
+    assert target.has_windows_binding() is False

@@ -377,6 +377,41 @@ test("backup recovery warns about offline storage in both languages", async () =
   expect(screen.getByText(/Anyone with the backup and its passphrase/)).toBeTruthy();
 });
 
+test("empty backup recovery refreshes all restored sign-in methods immediately", async () => {
+  mocks.tauri = true;
+  mocks.open.mockResolvedValue("C:\\synthetic.llbackup");
+  let restored = false;
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") return restored
+      ? {
+          owner_exists: true,
+          owner_confirmed: true,
+          credential_kind: "recovery",
+          windows_registered: true,
+          additional_password_registered: true,
+          mfa_policy: "totp",
+        }
+      : { owner_exists: false, owner_confirmed: false };
+    if (path === "/backup/file/recover") {
+      restored = true;
+      return undefined;
+    }
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: "Backup-Datei auswählen" }));
+  await screen.findByText("C:\\synthetic.llbackup");
+  const recover = screen.getByRole("button", { name: "Aus Backup wiederherstellen" }).closest("form")!;
+  fireEvent.change(within(recover).getByLabelText("Backup-Passphrase"), {
+    target: { value: "Synthetic-backup-passphrase1" },
+  });
+  fireEvent.submit(recover);
+  await screen.findByRole("radio", { name: "Windows Hello" });
+  expect(screen.getByRole("radio", { name: "LifeLedger-Passwort" })).toBeTruthy();
+  expect(screen.getByRole("radio", { name: "Recovery-Secret" })).toBeTruthy();
+  expect(screen.getByText(/für das Ersetzen verwendete Code wurde verbraucht/)).toBeTruthy();
+});
+
 test("legacy local storage requires explicit discard before setup or recovery", async () => {
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
   let reset = false;

@@ -1824,7 +1824,9 @@ def create_app(
                 "INSERT OR REPLACE INTO metadata(key, value) VALUES (?, ?)",
                 (IDENTITY_POLICY_KEY, record["mfa_policy"]),
             )
-        identity.restore_backup_state(record)
+        identity.restore_backup_state(record, allow_windows=True)
+        if "windows" in record and not identity.has_windows_binding():
+            identity.remove_windows_binding()
         snapshot.execute("DELETE FROM metadata WHERE key = ?", (BACKUP_IDENTITY_STATE_KEY,))
         return stage
 
@@ -1850,12 +1852,14 @@ def create_app(
             saved = identity.open_backup_state(data_key, b64decode(row["value"]))
         except (InvalidTag, TypeError, ValueError, IdentityStoreError) as exc:
             raise ValueError("Invalid backup identity state.") from exc
-        current = identity.export_backup_state()
+        current = identity.export_backup_state(include_windows=True)
         comparable_saved = json.loads(json.dumps(saved))
         for record in (comparable_saved, current):
             record.pop("last_totp_step")
             if "passkey" in record:
                 record["passkey"].pop("sign_count")
+        if "windows" not in comparable_saved:
+            current.pop("windows", None)
         if comparable_saved != current:
             raise ValueError("Backup identity does not match the current identity.")
         return saved
@@ -1863,7 +1867,10 @@ def create_app(
     def merge_replacement_identity(session: Session, saved: dict | None) -> None:
         if saved is not None:
             IdentityStore(identity_path, session.owner_id).restore_backup_state(
-                saved, merge_existing=True, retain_windows=True,
+                saved,
+                merge_existing=True,
+                retain_windows=True,
+                allow_windows=True,
             )
 
     def extract_snapshot_password_wrapper(snapshot: sqlite.Connection) -> dict[str, str] | None:
@@ -2360,7 +2367,13 @@ def create_app(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
                 "windows_identity_store_unavailable",
             ) from exc
-        except (OSError, ValueError, IdentityStoreError, DatabaseBootstrapError) as exc:
+        except (
+            InvalidTag,
+            OSError,
+            ValueError,
+            IdentityStoreError,
+            DatabaseBootstrapError,
+        ) as exc:
             raise HTTPException(
                 status.HTTP_409_CONFLICT, "windows_authenticator_not_registered"
             ) from exc

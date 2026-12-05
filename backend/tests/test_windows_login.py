@@ -518,7 +518,9 @@ def test_add_password_preserves_windows_and_recovery_and_backup(tmp_path, monkey
                 "passphrase": backup_password, "path": str(file_path),
             })
         assert result.status_code == 204, result.text
-        assert restored.get("/api/v1/owner/status").json()["additional_password_registered"] is True
+        restored_status = restored.get("/api/v1/owner/status").json()
+        assert restored_status["additional_password_registered"] is True
+        assert restored_status["windows_registered"] is True
         clock[0] += 30
         login = restored.post("/api/v1/owner/unlock", json={"password": new_password, "code": code()})
         assert login.status_code == 200, login.text
@@ -526,4 +528,22 @@ def test_add_password_preserves_windows_and_recovery_and_backup(tmp_path, monkey
         assert restored.get("/api/v1/patients", headers=restored_headers).json()[0]["id"] == patient["id"]
         restored.post("/api/v1/owner/lock", headers=restored_headers)
         clock[0] += 30
-        assert restored.post("/api/v1/owner/unlock", json={"password": recovery, "code": code()}).status_code == 200
+        recovery_login = restored.post(
+            "/api/v1/owner/unlock",
+            json={"password": recovery, "code": code()},
+        )
+        assert recovery_login.status_code == 200, recovery_login.text
+        restored.post(
+            "/api/v1/owner/lock",
+            headers={"Authorization": f"Bearer {recovery_login.json()['access_token']}"},
+        )
+        clock[0] += 30
+        restored_challenge = restored.post(
+            "/api/v1/owner/windows/login/challenge"
+        ).json()["challenge"]
+        windows_login = restored.post("/api/v1/owner/windows/login", json={
+            "challenge": restored_challenge,
+            "signature": encode(_sign(private, base64.b64decode(restored_challenge))),
+            "code": code(),
+        })
+        assert windows_login.status_code == 200, windows_login.text

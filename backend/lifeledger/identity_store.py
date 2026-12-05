@@ -12,12 +12,13 @@ from pathlib import Path
 from typing import Literal
 
 from fido2.webauthn import AttestedCredentialData
+from cryptography.exceptions import InvalidTag
 
 from .crypto import b64decode, b64encode, decrypt_json, derive_backup_object_key, encrypt_json
 from .database_lock import DatabaseStateLock
 from .passkey_verification import PasskeyCeremonies, PasskeyCredential
 from .totp import totp_step
-from .windows_key_wrapper import _transform
+from .windows_key_wrapper import _transform, open_windows_key
 
 _CONTEXT = b"LifeLedger identity store v1\0"
 _MAX_STORE_BYTES = 16_384
@@ -141,21 +142,23 @@ class IdentityStore:
             except (TypeError, ValueError, KeyError) as exc:
                 raise IdentityStoreError("Invalid passkey state.") from exc
 
-    def export_backup_state(self) -> dict:
-        """Return portable identity metadata for storage inside an encrypted backup.
-
-        A Windows Hello binding contains user/device-protected key material and
-        cannot be made portable by copying it to another Windows account.
-        """
+    def export_backup_state(self, *, include_windows: bool = False) -> dict:
+        """Return authenticated identity metadata for an encrypted backup."""
         with self._lock:
             record = self._read()
-            record.pop("windows", None)
+            if not include_windows:
+                record.pop("windows", None)
             return record
 
     def seal_backup_state(self, data_key: bytes) -> bytes:
-        """Encrypt and authenticate portable identity state for a backup snapshot."""
+        """Encrypt identity state including the user-bound Windows wrapper.
+
+        The Windows wrapper remains DPAPI-bound to the original Windows account.
+        Copying a backup to another account restores no usable Hello binding.
+        """
         return encrypt_json(
-            derive_backup_object_key(data_key), self.export_backup_state(),
+            derive_backup_object_key(data_key),
+            self.export_backup_state(include_windows=True),
             _BACKUP_CONTEXT + uuid.UUID(self.owner_id).bytes,
         )
 
@@ -167,13 +170,14 @@ class IdentityStore:
             derive_backup_object_key(data_key), ciphertext,
             _BACKUP_CONTEXT + uuid.UUID(self.owner_id).bytes,
         )
-        if not isinstance(record, dict) or "windows" in record:
-            raise IdentityStoreError("Invalid portable identity state.")
+        if not isinstance(record, dict):
+            raise IdentityStoreError("Invalid identity backup state.")
         self._validate_record(record)
         return record
 
     def restore_backup_state(
         self, record: dict, *, merge_existing: bool = False, retain_windows: bool = False,
+        allow_windows: bool = False,
     ) -> None:
         """Protect verified backup metadata for the current Windows user.
 
@@ -185,7 +189,10 @@ class IdentityStore:
         """
         if retain_windows and not merge_existing:
             raise ValueError("A Windows binding can only be retained when merging.")
-        if not isinstance(record, dict) or "windows" in record:
+        if (
+            not isinstance(record, dict)
+            or ("windows" in record and not allow_windows)
+        ):
             raise IdentityStoreError("Invalid portable identity state.")
         portable = json.loads(json.dumps(record))
         self._validate_record(portable)
@@ -211,6 +218,11 @@ class IdentityStore:
                     saved_passkey["sign_count"] = max(
                         saved_passkey["sign_count"], current_passkey["sign_count"]
                     )
+                if "windows" in portable and "windows" in current:
+                    if portable["windows"] != current["windows"]:
+                        raise IdentityStoreError(
+                            "Backup Windows binding does not match the current identity."
+                        )
                 steps = (current["last_totp_step"], portable["last_totp_step"])
                 portable["last_totp_step"] = max(
                     (step for step in steps if step is not None), default=None
@@ -366,17 +378,32 @@ class IdentityStore:
             if "windows" not in record:
                 raise IdentityStoreError("Windows credential is not registered.")
             windows = record["windows"]
-            return {
+            binding = {
                 "credential_id": windows["credential_id"],
                 "public_key": b64decode(windows["public_key"]),
                 "algorithm": windows["algorithm"],
                 "protected_key": b64decode(windows["protected_key"]),
                 "wrapped_dek": b64decode(windows["wrapped_dek"]),
             }
+            open_windows_key(
+                binding["protected_key"],
+                self.owner_id,
+                binding["credential_id"],
+            )
+            return binding
 
     def has_windows_binding(self) -> bool:
+        try:
+            self.windows_binding()
+            return True
+        except (IdentityStoreError, InvalidTag, OSError, RuntimeError, ValueError):
+            return False
+
+    def remove_windows_binding(self) -> None:
         with self._lock:
-            return "windows" in self._read()
+            record = self._read()
+            record.pop("windows", None)
+            self._write(record)
 
     def totp_seed(self) -> str:
         with self._lock:

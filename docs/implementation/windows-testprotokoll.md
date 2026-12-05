@@ -287,9 +287,21 @@ beschreiben den verbleibenden Same-User-Vorbehalt.
   Ersetzen durch einen anderen Owner wird bei vorhandenem Identity Store bis
   zur atomaren Identity-Wiederherstellung ausdrücklich abgelehnt.
   Bei gleichem Owner müssen Identität und Datenschlüssel zum Backup passen.
-  Windows-Hello-Schlüssel werden nicht auf andere Geräte übertragen.
+  Neu erstellte Backup-Snapshots enthalten zusätzlich den DPAPI-geschützten
+  Windows-Hello-Wrapper. Ältere Testbackups enthielten diesen Wrapper nicht und
+  können Windows Hello daher nach einer Leer-Wiederherstellung nicht
+  rekonstruieren. Der Wrapper wird nur unter demselben Windows-Benutzer
+  verwendbar; auf einem anderen Konto/Gerät wird die Bindung verworfen und muss
+  neu registriert werden. Der private Passport-Schlüssel wird nicht von
+  LifeLedger kopiert.
+- Nach Restore oder Ersetzen wird die Owner-Statusantwort erneut geladen. So
+  werden Passwort, Recovery-Secret, Windows Hello und Passkey unmittelbar
+  gemäß dem tatsächlichen Identity Store angeboten. Der für die Autorisierung
+  des Überschreibens verbrauchte TOTP-Code wird nicht erneut akzeptiert; die
+  GUI weist auf einen neuen Zeitabschnitt hin.
 - Der Bootstrap speichert für neue Konten, ob der passwortbasierte Wrapper ein
   LifeLedger-Passwort oder ein Recovery-Secret verwendet. Bei älteren Konten
-  und nach einer Backup-Wiederherstellung ist der Typ unbekannt und wird als
-  „Passwort oder Recovery-Secret“ bezeichnet; es wird nichts geraten. Windows
-  Hello erscheint nur, wenn der Identity Store eine Registrierung meldet.
+  und bei alten Backups ist der Typ unbekannt und wird als „Passwort oder
+  Recovery-Secret“ bezeichnet; es wird nichts geraten. Windows Hello erscheint
+  nur, wenn der Identity Store eine unter dem aktuellen Windows-Benutzer
+  entschlüsselbare Registrierung meldet.

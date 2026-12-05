@@ -1207,7 +1207,10 @@ export default function App() {
       setBackupFilePath("");
       setReplacementPassword("");
       setReplacementCode("");
-      setOwnerStatus({ owner_exists: true, owner_confirmed: true, reset_required: false });
+      setOwnerStatus(await api<OwnerStatus>("/owner/status"));
+      setLoginMethod(null);
+      setPassword("");
+      setTotp("");
       setRecoveryStatus(text("recoverySucceeded"));
     } catch {
       setBackupError(text("replacementFailed"));
@@ -1245,7 +1248,10 @@ export default function App() {
       setReplacementPassword("");
       setReplacementCode("");
       form.reset();
-      setOwnerStatus({ owner_exists: true, owner_confirmed: true, reset_required: false });
+      setOwnerStatus(await api<OwnerStatus>("/owner/status"));
+      setLoginMethod(null);
+      setPassword("");
+      setTotp("");
       setRecoveryStatus(text("recoverySucceeded"));
     } catch (error) {
       setError(error instanceof Error && error.message === "recovery_database_not_empty"

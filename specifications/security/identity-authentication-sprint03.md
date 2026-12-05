@@ -73,8 +73,11 @@ state with the database; an interrupted recovery rolls both back. Passkey
 backups carry an encrypted database policy marker that prevents a missing
 identity store from falling back to TOTP. Restore into an existing identity
 requires matching owner, data key and authenticator metadata, and merges replay
-counters without reducing them. Windows Hello key material is device-specific
-and is not portable; recovery uses the backed-up password or recovery secret.
+counters without reducing them. Backups created with the current implementation
+also contain the DPAPI-protected Windows Hello wrapper. It is usable only when restored under
+the same Windows user account; otherwise status and login discard that binding
+and require password/recovery-secret login followed by new Windows-Hello
+registration. The native Passport key itself is never copied by LifeLedger.
 Older backups without identity state still use the legacy TOTP fallback.
 Passkey setup, password login, Windows-Hello login, Windows-Hello registration,
 adding a local password, and backup overwrite/restore reauthentication enforce
