@@ -225,6 +225,7 @@ export default function App() {
   const [credentialDialog, setCredentialDialog] = useState<
     "passkey" | "totp" | "remove" | "password" | "changePassword" | "hello" | null
   >(null);
+  const [credentialDialogStep, setCredentialDialogStep] = useState(0);
   const [backupDialog, setBackupDialog] = useState<"create" | "restore" | "delete" | null>(null);
   const [selectedBackup, setSelectedBackup] = useState<BackupEntry | null>(null);
   const [pendingRemoval, setPendingRemoval] = useState<{ kind: "passkey" | "totp"; id: string; label: string } | null>(null);
@@ -257,6 +258,8 @@ export default function App() {
   const [totpSecret, setTotpSecret] = useState("");
   const [setupMethod, setSetupMethod] = useState<"password" | "windows">("password");
   const [setupMfaPolicy, setSetupMfaPolicy] = useState<"totp" | "passkey" | "passkey_totp_any" | "passkey_totp">("totp");
+  const [setupTotpLabel, setSetupTotpLabel] = useState("Primary authenticator");
+  const [setupPasskeyLabel, setSetupPasskeyLabel] = useState("Primary passkey");
   const [loginSecondFactor, setLoginSecondFactor] = useState<"passkey" | "totp">("passkey");
   const [selectedPasskeyId, setSelectedPasskeyId] = useState("");
   const [selectedTotpId, setSelectedTotpId] = useState("");
@@ -295,6 +298,7 @@ export default function App() {
   const [newTotpUri, setNewTotpUri] = useState("");
   const [newTotpId, setNewTotpId] = useState("");
   const [newTotpCode, setNewTotpCode] = useState("");
+  const [preparedCredentialProof, setPreparedCredentialProof] = useState<Record<string, unknown> | null>(null);
   const [credentialTargetPolicy, setCredentialTargetPolicy] = useState<
     "same" | "passkey_totp_any" | "passkey_totp"
   >("same");
@@ -589,7 +593,7 @@ export default function App() {
     return submit(event, async () => {
       const session = await api<{ access_token: string; security_warning?: string | null }>("/owner/setup/confirm", {
         method: "POST",
-        body: JSON.stringify({ password, code: totp }),
+        body: JSON.stringify({ password, code: totp, totp_label: setupTotpLabel }),
       });
       setToken(session.access_token);
       setSessionMethod(ownerStatus?.credential_kind === "recovery" ? "recovery" : "password");
@@ -628,6 +632,8 @@ export default function App() {
             password,
             challenge: challenge.challenge,
             response,
+            totp_label: setupTotpLabel,
+            passkey_label: setupPasskeyLabel,
             ...(setupMfaPolicy === "passkey" ? {} : { code: totp }),
           }),
         },
@@ -986,6 +992,7 @@ export default function App() {
     setSecurityBusy(true);
     setError("");
     try {
+      const proof = await securityProof();
       const registrationChallenge = await api<{ owner_id: string; challenge: string }>(
         "/owner/security/passkey/challenge", { method: "POST" }, token,
       );
@@ -993,7 +1000,6 @@ export default function App() {
         ownerId: registrationChallenge.owner_id,
         challenge: registrationChallenge.challenge,
       });
-      const proof = await securityProof();
       await api("/owner/security/passkeys", {
         method: "POST",
         body: JSON.stringify({
@@ -1024,12 +1030,14 @@ export default function App() {
     setSecurityBusy(true);
     setError("");
     try {
+      setPreparedCredentialProof(await securityProof());
       const result = await api<{ credential_id: string; secret: string; uri: string }>(
         "/owner/security/totp/options", { method: "POST" }, token,
       );
       setNewTotpId(result.credential_id);
       setNewTotpSecret(result.secret);
       setNewTotpUri(result.uri);
+      setCredentialDialogStep(1);
     } catch (cause) {
       setError(`${text("credentialChangeFailed")} (${errorCode(cause)})`);
     } finally {
@@ -1041,10 +1049,11 @@ export default function App() {
     setSecurityBusy(true);
     setError("");
     try {
+      if (!preparedCredentialProof) throw new Error("security_reauth_required");
       await api("/owner/security/totps", {
         method: "POST",
         body: JSON.stringify({
-          ...(await securityProof()),
+          ...preparedCredentialProof,
           label: newTotpLabel,
           credential_id: newTotpId,
           secret: newTotpSecret,
@@ -1059,6 +1068,7 @@ export default function App() {
       setNewTotpUri("");
       setNewTotpId("");
       setNewTotpCode("");
+      setPreparedCredentialProof(null);
       setSecurityPassword("");
       setSecurityCode("");
       setOwnerStatus(await api<OwnerStatus>("/owner/status"));
@@ -2058,61 +2068,58 @@ export default function App() {
       {!token && !ownerStatus?.reset_required && !totpSecret && ownerStatus?.owner_confirmed && (
         <section className="card narrow">
           <h2>{text("unlock")}</h2>
-          {ownerStatus.mfa_policy === "passkey_totp_any" && ownerStatus.passkey_registered && (
-            <fieldset className="authentication-options">
-              <legend>{text("loginSecondFactor")}</legend>
-              <label>
-                <input type="radio" name="login-second-factor"
-                  checked={loginSecondFactor === "passkey"}
-                  onChange={() => setLoginSecondFactor("passkey")} />
-                {text("factorPasskey")}
-              </label>
-              <label>
-                <input type="radio" name="login-second-factor"
-                  checked={loginSecondFactor === "totp"}
-                  onChange={() => setLoginSecondFactor("totp")} />
-                {text("factorTotp")}
-              </label>
-            </fieldset>
-          )}
-          {ownerStatus.passkeys?.length ? (
+          <label>{text("loginMethod")}
+            <select value={activeLoginMethod} onChange={(event) =>
+              setLoginMethod(event.target.value as "password" | "windows" | "recovery")}>
+              {(ownerStatus.credential_kind !== "recovery" || ownerStatus.additional_password_registered)
+                && <option value="password">{text("passwordLogin")}</option>}
+              {ownerStatus.credential_kind === "recovery"
+                && <option value="recovery">{text("recoveryLogin")}</option>}
+              {isTauri() && ownerStatus.windows_registered
+                && <option value="windows">{text("windowsHelloLogin")}</option>}
+            </select>
+          </label>
+          <label>{text("secondFactor")}
+            <select
+              value={ownerStatus.mfa_policy === "passkey_totp" ? "both" : ownerStatus.mfa_policy === "passkey" ? "passkey" : ownerStatus.mfa_policy === "totp" ? "totp" : loginSecondFactor}
+              onChange={(event) => {
+                const value = event.target.value;
+                if (value === "passkey" || value === "totp") setLoginSecondFactor(value);
+              }}
+              disabled={ownerStatus.mfa_policy !== "passkey_totp_any"}
+            >
+              {(ownerStatus.mfa_policy === "passkey" || ownerStatus.mfa_policy === "passkey_totp_any")
+                && <option value="passkey">{text("factorPasskey")}</option>}
+              {(ownerStatus.mfa_policy === "totp" || ownerStatus.mfa_policy === "passkey_totp_any")
+                && <option value="totp">{text("factorTotp")}</option>}
+              {ownerStatus.mfa_policy === "passkey_totp"
+                && <option value="both">{text("factorPasskeyAndTotp")}</option>}
+            </select>
+          </label>
+          {(ownerStatus.mfa_policy === "passkey"
+            || ownerStatus.mfa_policy === "passkey_totp"
+            || (ownerStatus.mfa_policy === "passkey_totp_any" && loginSecondFactor === "passkey"))
+            && ownerStatus.passkeys?.length ? (
             <label>{text("selectPasskey")}
-              <select value={selectedPasskeyId} onChange={(event) => setSelectedPasskeyId(event.target.value)}>
+              <select value={selectedPasskeyId}
+                onChange={(event) => setSelectedPasskeyId(event.target.value)}>
                 {ownerStatus.passkeys.map((credential) =>
-                  <option key={credential.id} value={credential.id}>{credential.label}</option>
-                )}
+                  <option key={credential.id} value={credential.id}>{credential.label}</option>)}
               </select>
             </label>
           ) : null}
-          {ownerStatus.totps?.length ? (
+          {(ownerStatus.mfa_policy === "totp"
+            || ownerStatus.mfa_policy === "passkey_totp"
+            || (ownerStatus.mfa_policy === "passkey_totp_any" && loginSecondFactor === "totp"))
+            && ownerStatus.totps?.length ? (
             <label>{text("selectTotp")}
-              <select value={selectedTotpId} onChange={(event) => setSelectedTotpId(event.target.value)}>
+              <select value={selectedTotpId}
+                onChange={(event) => setSelectedTotpId(event.target.value)}>
                 {ownerStatus.totps.map((credential) =>
-                  <option key={credential.id} value={credential.id}>{credential.label}</option>
-                )}
+                  <option key={credential.id} value={credential.id}>{credential.label}</option>)}
               </select>
             </label>
           ) : null}
-          {((isTauri() && ownerStatus.windows_registered) || ownerStatus.additional_password_registered) && (
-            <fieldset className="authentication-options">
-              <legend>{text("loginMethod")}</legend>
-              {(ownerStatus.credential_kind !== "recovery" || ownerStatus.additional_password_registered) && <label>
-                <input type="radio" name="login-method" checked={activeLoginMethod === "password"}
-                  onChange={() => setLoginMethod("password")} />
-                {text(ownerStatus.credential_kind === "unknown" ? "legacyCredentialLogin" : "passwordLogin")}
-              </label>}
-              {ownerStatus.credential_kind === "recovery" && <label>
-                <input type="radio" name="login-method" checked={activeLoginMethod === "recovery"}
-                  onChange={() => setLoginMethod("recovery")} />
-                {text("recoveryLogin")}
-              </label>}
-              {isTauri() && ownerStatus.windows_registered && <label>
-                <input type="radio" name="login-method" checked={activeLoginMethod === "windows"}
-                  onChange={() => setLoginMethod("windows")} />
-                {text("windowsHelloLogin")}
-              </label>}
-            </fieldset>
-          )}
           {activeLoginMethod === "windows" && isTauri() && ownerStatus.windows_registered ? (
             <form onSubmit={(event) => { event.preventDefault(); void unlockWithWindows(); }}>
               {ownerStatus.mfa_policy !== "passkey" && (ownerStatus.mfa_policy !== "passkey_totp_any" || loginSecondFactor === "totp") && <label>{text("totp")}<input required inputMode="numeric" pattern="[0-9]{6}" value={totp} onChange={(event) => setTotp(event.target.value)} /></label>}
@@ -2181,7 +2188,7 @@ export default function App() {
                   <summary>
                     <span>{text("totpAuthenticators")}</span>
                     <button type="button" className="icon-button add-button" aria-label={text("addTotp")}
-                      onClick={(event) => { event.preventDefault(); setCredentialDialog("totp"); }}>+</button>
+                      onClick={(event) => { event.preventDefault(); setCredentialDialogStep(0); setCredentialDialog("totp"); }}>+</button>
                   </summary>
                   <p>{text("totpSettingsExplain")}</p>
                   <div className="settings-list">
@@ -2199,7 +2206,7 @@ export default function App() {
                   <summary>
                     <span>{text("passkeys")}</span>
                     <button type="button" className="icon-button add-button" aria-label={text("addPasskey")}
-                      onClick={(event) => { event.preventDefault(); setCredentialDialog("passkey"); }}>+</button>
+                      onClick={(event) => { event.preventDefault(); setCredentialDialogStep(0); setCredentialDialog("passkey"); }}>+</button>
                   </summary>
                   <p>{text("passkeySettingsExplain")}</p>
                   <div className="settings-list">
@@ -2766,7 +2773,6 @@ export default function App() {
       {setupWizardOpen && (
         <dialog open className="wizard-dialog" aria-labelledby="setup-dialog-title">
           <form
-            method="dialog"
             onSubmit={async (event) => {
               event.preventDefault();
               await setup(event);
@@ -2851,6 +2857,9 @@ export default function App() {
                         : "totpAdditionalSetup"
                     )}</h3>
                     <p>{text("totpSetup")}</p>
+                    <label>{text("initialTotpLabel")}<input
+                      required value={setupTotpLabel}
+                      onChange={(event) => setSetupTotpLabel(event.target.value)} /></label>
                     {totpUri && <QRCodeSVG value={totpUri} size={200} title={text("totpQr")} />}
                     {totpSecret && <code className="secret">{totpSecret}</code>}
                     <label>{text("totp")}<input required inputMode="numeric"
@@ -2862,6 +2871,9 @@ export default function App() {
                   <div className="option-explanation">
                     <strong>{text("setupPasskeyTitle")}</strong>
                     <p>{text("setupPasskeyExplain")}</p>
+                    <label>{text("initialPasskeyLabel")}<input
+                      required value={setupPasskeyLabel}
+                      onChange={(event) => setSetupPasskeyLabel(event.target.value)} /></label>
                   </div>
                 )}
                 {recoverySecret && (
@@ -2921,7 +2933,12 @@ export default function App() {
               </h2>
             </div>
             <button type="button" className="icon-button" aria-label={text("cancel")}
-              onClick={() => { setCredentialDialog(null); setPendingRemoval(null); }}>×</button>
+              onClick={() => {
+                setCredentialDialog(null);
+                setPendingRemoval(null);
+                setCredentialDialogStep(0);
+                setPreparedCredentialProof(null);
+              }}>×</button>
           </header>
           <div className="dialog-body">
             <p className="wizard-intro">{text("credentialDialogExplain")}</p>
@@ -2931,6 +2948,10 @@ export default function App() {
                 <li>{text(credentialDialog === "passkey" ? "credentialDialogStepPasskey" : "credentialDialogStepTotp")}</li>
                 <li>{text("credentialDialogStep3")}</li>
               </ol>
+            )}
+            {(credentialDialog === "passkey" || credentialDialog === "totp")
+              && credentialDialogStep === 0 && (
+              <p className="option-explanation">{text("credentialDialogReauthExplain")}</p>
             )}
             {credentialDialog === "password" && (
               <div className="option-explanation">
@@ -2944,25 +2965,25 @@ export default function App() {
                 <li>{text("helloDialogStep3")}</li>
               </ol>
             )}
-            {sessionMethod !== "windows" && (
+            {sessionMethod !== "windows" && credentialDialogStep === 0 && (
               <label>{text(sessionMethod === "recovery" ? "recoveryLogin" : "currentPassword")}<PasswordInput normalize value={securityPassword}
                 onChange={setSecurityPassword} errorMessage={text("passwordLengthError")} /></label>
             )}
-            {ownerStatus?.passkeys?.length ? <label>{text("selectPasskey")}<select
+            {credentialDialogStep === 0 && ownerStatus?.passkeys?.length ? <label>{text("selectPasskey")}<select
               value={selectedPasskeyId} onChange={(event) => setSelectedPasskeyId(event.target.value)}>
               {ownerStatus.passkeys.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
             </select></label> : null}
-            {ownerStatus?.totps?.length ? <label>{text("selectTotp")}<select
+            {credentialDialogStep === 0 && ownerStatus?.totps?.length ? <label>{text("selectTotp")}<select
               value={selectedTotpId} onChange={(event) => setSelectedTotpId(event.target.value)}>
               {ownerStatus.totps.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
             </select></label> : null}
-            {(ownerStatus?.mfa_policy === "totp"
+            {credentialDialogStep === 0 && (ownerStatus?.mfa_policy === "totp"
               || ownerStatus?.mfa_policy === "passkey_totp"
               || (ownerStatus?.mfa_policy === "passkey_totp_any" && loginSecondFactor === "totp")) && (
               <label>{text("freshTotp")}<input required inputMode="numeric" pattern="[0-9]{6}"
                 value={securityCode} onChange={(event) => setSecurityCode(event.target.value)} /></label>
             )}
-            {ownerStatus?.mfa_policy === "passkey_totp_any" && (
+            {credentialDialogStep === 0 && ownerStatus?.mfa_policy === "passkey_totp_any" && (
               <label>{text("reauthSecondFactor")}<select
                 value={loginSecondFactor}
                 onChange={(event) => setLoginSecondFactor(event.target.value as "passkey" | "totp")}>
@@ -2970,11 +2991,11 @@ export default function App() {
                 <option value="totp">{text("factorTotp")}</option>
               </select></label>
             )}
-            {credentialDialog === "passkey" && (
+            {credentialDialogStep === 0 && credentialDialog === "passkey" && (
               <label>{text("newPasskeyLabel")}<input value={newPasskeyLabel}
                 onChange={(event) => setNewPasskeyLabel(event.target.value)} /></label>
             )}
-            {(credentialDialog === "passkey" || credentialDialog === "totp")
+            {credentialDialogStep === 0 && (credentialDialog === "passkey" || credentialDialog === "totp")
               && ownerStatus?.mfa_policy !== "passkey_totp" && (
               <label>{text("targetMfaPolicy")}
                 <select
@@ -2992,7 +3013,7 @@ export default function App() {
                 </select>
               </label>
             )}
-            {credentialDialog === "totp" && !newTotpSecret && (
+            {credentialDialogStep === 0 && credentialDialog === "totp" && !newTotpSecret && (
               <>
                 <label>{text("newTotpLabel")}<input value={newTotpLabel}
                   onChange={(event) => setNewTotpLabel(event.target.value)} /></label>
@@ -3000,7 +3021,7 @@ export default function App() {
                   onClick={() => void prepareAdditionalTotp()}>{text("prepareTotp")}</button>
               </>
             )}
-            {credentialDialog === "totp" && newTotpSecret && (
+            {credentialDialogStep === 1 && credentialDialog === "totp" && newTotpSecret && (
               <>
                 <p>{text("totpNewDeviceExplain")}</p>
                 {newTotpUri && <QRCodeSVG value={newTotpUri} size={190} title={text("totpQr")} />}
@@ -3033,7 +3054,12 @@ export default function App() {
           </div>
           <footer className="dialog-actions">
             <button type="button" className="secondary"
-              onClick={() => { setCredentialDialog(null); setPendingRemoval(null); }}>
+              onClick={() => {
+                setCredentialDialog(null);
+                setPendingRemoval(null);
+                setCredentialDialogStep(0);
+                setPreparedCredentialProof(null);
+              }}>
               {text("cancel")}
             </button>
             {credentialDialog === "passkey" && (

@@ -442,7 +442,10 @@ class IdentityStore:
             self._write(record)
             return step
 
-    def install_passkey(self, credential: PasskeyCredential, policy: str) -> None:
+    def install_passkey(
+        self, credential: PasskeyCredential, policy: str,
+        label: str = "Primary passkey",
+    ) -> None:
         if policy not in ("passkey", "passkey_totp_any", "passkey_totp"):
             raise ValueError("Invalid MFA policy.")
         if (
@@ -468,7 +471,7 @@ class IdentityStore:
             if len(record["passkeys"]) >= 16:
                 raise ValueError("Too many passkeys.")
             record["passkeys"].append(self._passkey_record(
-                credential, "Primary passkey" if not record["passkeys"] else "Passkey"
+                credential, label if not record["passkeys"] else label
             ))
             self._write(record)
 
@@ -523,6 +526,14 @@ class IdentityStore:
                 }
                 for item in self._read()["totps"]
             ]
+
+    def rename_totp(self, credential_id: str, label: str) -> None:
+        if not isinstance(label, str) or not 1 <= len(label.encode()) <= 128:
+            raise ValueError("Invalid credential label.")
+        with self._lock:
+            record = self._read()
+            self._select_totp(record, credential_id)["label"] = label
+            self._write(record)
 
     def add_passkey(
         self, credential: PasskeyCredential, label: str,

@@ -3026,6 +3026,18 @@ components:
             pattern: ^\d{6}$
           - type: 'null'
           title: Code
+        totp_label:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Totp Label
+          default: Primary authenticator
+        passkey_label:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Passkey Label
+          default: Primary passkey
       additionalProperties: false
       type: object
       required:
@@ -3525,6 +3537,12 @@ components:
           type: string
           pattern: ^\d{6}$
           title: Code
+        totp_label:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Totp Label
+          default: Primary authenticator
       additionalProperties: false
       type: object
       required:
@@ -3542,6 +3560,12 @@ components:
           type: string
           pattern: ^\d{6}$
           title: Code
+        totp_label:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Totp Label
+          default: Primary authenticator
         totp_credential_id:
           anyOf:
           - type: string

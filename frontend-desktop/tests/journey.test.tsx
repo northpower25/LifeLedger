@@ -119,6 +119,7 @@ test("setup registers the selected passkey policy without asking for TOTP", asyn
   fireEvent.click(screen.getByRole("button", {
     name: "Ausgewählte Sicherheitsmethode vorbereiten",
   }));
+  expect(await screen.findByLabelText("Bezeichnung dieses Passkeys")).toBeTruthy();
   fireEvent.click(await screen.findByRole("button", {
     name: "Sicherheitseinrichtung bestätigen",
   }));
@@ -130,6 +131,8 @@ test("setup registers the selected passkey policy without asking for TOTP", asyn
         password: "Synthetic-owner-password1",
         challenge: "setup-challenge",
         response: { id: "credential", rawId: "credential", type: "public-key" },
+        totp_label: "Primary authenticator",
+        passkey_label: "Primary passkey",
       }),
     }),
   ));
@@ -294,8 +297,9 @@ test("locking refreshes Windows login availability from the identity store", asy
   fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
   fireEvent.click(await screen.findByRole("button", { name: "Anwendungsmenü öffnen" }));
   fireEvent.click(screen.getByRole("button", { name: "Abmelden" }));
-  const choice = await screen.findByRole("radio", { name: "Windows Hello" });
-  fireEvent.click(choice);
+  fireEvent.change(await screen.findByLabelText("Anmeldemethode"), {
+    target: { value: "windows" },
+  });
   expect(screen.getByRole("button", { name: "Windows Hello" })).toBeTruthy();
   expect(screen.queryByLabelText("Passwort (mindestens 14 Zeichen)")).toBeNull();
 });
@@ -364,12 +368,11 @@ test("Windows-first setup offers Windows Hello after registration and logout", a
   await waitFor(() => expect(screen.queryByRole("button", { name: "Windows Hello registrieren" })).toBeNull());
   fireEvent.click(screen.getByRole("button", { name: "Anwendungsmenü öffnen" }));
   fireEvent.click(screen.getByRole("button", { name: "Abmelden" }));
-  expect((await screen.findByRole("radio", { name: "Windows Hello" }) as HTMLInputElement).checked).toBe(true);
-  expect(screen.queryByRole("radio", { name: "LifeLedger-Passwort" })).toBeNull();
-  expect(screen.getByRole("radio", { name: "Recovery-Secret" })).toBeTruthy();
+  expect((await screen.findByLabelText("Anmeldemethode") as HTMLSelectElement).value).toBe("windows");
+  expect(screen.getByRole("option", { name: "Recovery-Secret" })).toBeTruthy();
   cleanup();
   render(<App />);
-  expect((await screen.findByRole("radio", { name: "Windows Hello" }) as HTMLInputElement).checked).toBe(true);
+  expect((await screen.findByLabelText("Anmeldemethode") as HTMLSelectElement).value).toBe("windows");
   fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "345678" } });
   fireEvent.click(screen.getByRole("button", { name: "Windows Hello" }));
   await waitFor(() => expect(mocks.api).toHaveBeenCalledWith(
@@ -423,10 +426,11 @@ test("adds a password to the same Windows-first owner and exposes all available 
   await waitFor(() => expect(screen.queryByRole("button", { name: "LifeLedger-Passwort hinzufügen" })).toBeNull());
   fireEvent.click(screen.getByRole("button", { name: "Anwendungsmenü öffnen" }));
   fireEvent.click(screen.getByRole("button", { name: "Abmelden" }));
-  expect(await screen.findByRole("radio", { name: "LifeLedger-Passwort" })).toBeTruthy();
-  expect(screen.getByRole("radio", { name: "Windows Hello" })).toBeTruthy();
-  expect(screen.getByRole("radio", { name: "Recovery-Secret" })).toBeTruthy();
-  fireEvent.click(screen.getByRole("radio", { name: "LifeLedger-Passwort" }));
+  const loginSelect = await screen.findByLabelText("Anmeldemethode");
+  expect(screen.getByRole("option", { name: "LifeLedger-Passwort" })).toBeTruthy();
+  expect(screen.getByRole("option", { name: "Windows Hello" })).toBeTruthy();
+  expect(screen.getByRole("option", { name: "Recovery-Secret" })).toBeTruthy();
+  fireEvent.change(loginSelect, { target: { value: "password" } });
   expect(screen.getByLabelText("Passwort (mindestens 14 Zeichen)")).toBeTruthy();
 });
 
@@ -561,9 +565,9 @@ test("empty backup recovery refreshes all restored sign-in methods immediately",
     target: { value: "Synthetic-backup-passphrase1" },
   });
   fireEvent.submit(recover);
-  await screen.findByRole("radio", { name: "Windows Hello" });
-  expect(screen.getByRole("radio", { name: "LifeLedger-Passwort" })).toBeTruthy();
-  expect(screen.getByRole("radio", { name: "Recovery-Secret" })).toBeTruthy();
+  await screen.findByLabelText("Anmeldemethode");
+  expect(screen.getByRole("option", { name: "LifeLedger-Passwort" })).toBeTruthy();
+  expect(screen.getByRole("option", { name: "Recovery-Secret" })).toBeTruthy();
   expect(screen.getByText(/für das Ersetzen verwendete Code wurde verbraucht/)).toBeTruthy();
 });
 

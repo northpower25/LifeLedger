@@ -71,7 +71,10 @@ summary { cursor: pointer; }
 .eyebrow { margin-bottom: 4px; color: #5b6573; font-size: .8rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 .settings-workspace { max-width: 880px; }
 .settings-group { margin: 14px 0; padding: 0 20px 18px; border: 1px solid #dfe3e8; border-radius: 10px; background: #fff; }
-.settings-group > summary { position: relative; display: flex; align-items: center; justify-content: space-between; min-height: 54px; font-weight: 700; }
+.settings-group > summary { position: relative; display: flex; align-items: center; justify-content: space-between; min-height: 54px; padding-left: 24px; font-weight: 700; list-style: none; }
+.settings-group > summary::-webkit-details-marker { display: none; }
+.settings-group > summary::before { content: "›"; position: absolute; left: 2px; font-size: 1.45rem; transition: transform .15s ease; }
+.settings-group[open] > summary::before { transform: rotate(90deg); }
 .settings-group > summary .add-button { margin-left: auto; }
 .settings-list { display: grid; gap: 2px; }
 .settings-row, .backup-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-top: 1px solid #e8ebef; }

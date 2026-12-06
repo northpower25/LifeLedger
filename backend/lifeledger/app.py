@@ -406,6 +406,7 @@ class TotpConfirmation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     password: PASSWORD
     code: Annotated[str, StringConstraints(pattern=r"^\d{6}$")]
+    totp_label: NAME = "Primary authenticator"
 
 
 class PasskeySetupChallengeRequest(BaseModel):
@@ -417,6 +418,8 @@ class PasskeySetupConfirmation(PasskeySetupChallengeRequest):
     challenge: Annotated[str, StringConstraints(min_length=32, max_length=512)]
     response: dict[str, Any]
     code: Annotated[str, StringConstraints(pattern=r"^\d{6}$")] | None = None
+    totp_label: NAME = "Primary authenticator"
+    passkey_label: NAME = "Primary passkey"
 
 
 class PasskeyUnlockRequest(BaseModel):
@@ -3464,8 +3467,11 @@ def create_app(
                         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code")
                 identity = IdentityStore(identity_path, owner_id)
                 identity.create(secret, last_totp_step=step)
+                identity.rename_totp(identity.totps()[0]["id"], request.totp_label)
                 identity_created = True
-                identity.install_passkey(credential, policy)
+                identity.install_passkey(
+                    credential, policy, label=request.passkey_label
+                )
                 connection.execute(
                     "UPDATE identity_owner SET confirmed = 1, last_totp_step = ? "
                     "WHERE owner_id = ?", (step, owner_id),
@@ -3551,6 +3557,9 @@ def create_app(
                     try:
                         identity.create(
                             secret, last_totp_step=owner["last_totp_step"]
+                        )
+                        identity.rename_totp(
+                            identity.totps()[0]["id"], request.totp_label
                         )
                     except FileExistsError:
                         pass
