@@ -246,6 +246,80 @@ def test_passkey_or_totp_allows_password_totp_without_passkey(tmp_path):
     assert response.status_code == 200, response.text
 
 
+def test_or_policy_can_be_upgraded_but_not_downgraded(tmp_path):
+    database = tmp_path / "lifeledger.sqlite3"
+    client = TestClient(create_app(database, dev_api=True))
+    setup = client.post("/api/v1/owner/setup", json={
+        "display_name": "Upgrade MFA",
+        "password": PASSWORD,
+        "mfa_policy": "passkey_totp_any",
+    })
+    secret = setup.json()["totp_secret"]
+    challenge = client.post(
+        "/api/v1/owner/setup/passkey/challenge",
+        json={"password": PASSWORD},
+    ).json()
+    key = ec.generate_private_key(ec.SECP256R1())
+    confirmation = client.post(
+        "/api/v1/owner/setup/passkey/confirm",
+        json={
+            "password": PASSWORD,
+            "challenge": challenge["challenge"],
+            "response": registration(key, b64decode(challenge["challenge"])),
+            "code": pyotp.TOTP(secret).now(),
+        },
+    )
+    assert confirmation.status_code == 200, confirmation.text
+    headers = {"Authorization": f"Bearer {confirmation.json()['access_token']}"}
+    status_result = client.get("/api/v1/owner/status").json()
+    code = pyotp.TOTP(secret).at((int(time.time() // 30) + 1) * 30)
+    upgraded = client.post(
+        "/api/v1/owner/security/mfa-policy",
+        headers=headers,
+        json={
+            "password": PASSWORD,
+            "new_policy": "passkey_totp",
+            "totp_credential_id": status_result["totps"][0]["id"],
+            "code": code,
+        },
+    )
+    assert upgraded.status_code == 204, upgraded.text
+    owner_id, _ = unlock_database_key(database, PASSWORD)
+    identity = app_module.IdentityStore(
+        Path(f"{database}.identity"), owner_id
+    )
+    assert identity.passkey_info()[0] == "passkey_totp"
+    with pytest.raises(ValueError):
+        identity.set_policy("passkey_totp_any")
+
+
+def test_api_cannot_add_cross_factor_without_explicit_upgrade(tmp_path):
+    client, database, secret, _ = create_client(tmp_path)
+    owner_id, _ = unlock_database_key(database, PASSWORD)
+    identity = app_module.IdentityStore(Path(f"{database}.identity"), owner_id)
+    identity.create(secret)
+    key = ec.generate_private_key(ec.SECP256R1())
+    reauth_code = pyotp.TOTP(secret).at((int(time.time() // 30) + 1) * 30)
+    passkey_challenge = client.post(
+        "/api/v1/owner/security/passkey/challenge"
+    ).json()
+    response = client.post(
+        "/api/v1/owner/security/passkeys",
+        json={
+            "password": PASSWORD,
+            "totp_credential_id": identity.totps()[0]["id"],
+            "code": reauth_code,
+            "label": "Bypass attempt",
+            "challenge": passkey_challenge["challenge"],
+            "response": registration(
+                key, b64decode(passkey_challenge["challenge"])
+            ),
+        },
+    )
+    assert response.status_code == 400
+    assert identity.passkeys() == []
+
+
 def test_authenticated_totp_management_and_password_change_are_atomic(
     tmp_path, monkeypatch
 ):

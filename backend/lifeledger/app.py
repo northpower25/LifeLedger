@@ -755,6 +755,9 @@ class AddPasskeyRequest(SecurityReauthRequest):
     label: NAME
     challenge: Annotated[str, StringConstraints(min_length=32, max_length=512)]
     response: dict[str, Any]
+    new_policy: Literal[
+        "passkey", "passkey_totp_any", "passkey_totp"
+    ] | None = None
 
 
 class RemoveCredentialRequest(SecurityReauthRequest):
@@ -766,11 +769,16 @@ class AddTotpRequest(SecurityReauthRequest):
     credential_id: str
     secret: str
     confirmation_code: Annotated[str, StringConstraints(pattern=r"^\d{6}$")]
+    new_policy: Literal["totp", "passkey_totp_any", "passkey_totp"] | None = None
 
 
 class ChangePasswordRequest(SecurityReauthRequest):
     current_password: PASSWORD | None = None
     new_password: NEW_PASSWORD
+
+
+class MfaPolicyUpgradeRequest(SecurityReauthRequest):
+    new_policy: Literal["passkey_totp"]
 
 
 class ResetSyntheticDatabase(BaseModel):
@@ -2743,10 +2751,6 @@ def create_app(
     @serialized_database_state
     def add_passkey(request: AddPasskeyRequest, session: SessionDependency) -> dict[str, str]:
         identity = IdentityStore(identity_path, session.owner_id)
-        if read_bootstrap_mfa_policy(db_path) == "totp":
-            raise HTTPException(
-                status.HTTP_409_CONFLICT, "passkey_not_enabled_for_policy"
-            )
         verify_session_reauthentication(session, request, identity)
         try:
             credential = passkey_ceremonies.register(
@@ -2755,7 +2759,9 @@ def create_app(
                 owner_id=session.owner_id,
                 binding=session.challenge_binding,
             )
-            credential_id = identity.add_passkey(credential, request.label)
+            credential_id = identity.add_passkey(
+                credential, request.label, request.new_policy
+            )
         except FileExistsError as exc:
             raise HTTPException(
                 status.HTTP_409_CONFLICT, "passkey_already_registered"
@@ -2765,6 +2771,11 @@ def create_app(
                 status.HTTP_400_BAD_REQUEST, "passkey_registration_failed"
             ) from exc
         with transaction(db_path, session.key) as connection:
+            if request.new_policy:
+                connection.execute(
+                    "INSERT OR REPLACE INTO metadata(key, value) VALUES (?, ?)",
+                    (IDENTITY_POLICY_KEY, request.new_policy),
+                )
             audit_recorded = _authentication_audit(
                 connection,
                 session.owner_id,
@@ -2773,6 +2784,19 @@ def create_app(
             )
         if not audit_recorded:
             _report_authentication_audit_failure("PASSKEY_CREDENTIAL_ADDED")
+        if request.new_policy:
+            with transaction(db_path, session.key) as connection:
+                owner = _owner_row(connection)
+                write_bootstrap(
+                    db_path,
+                    owner_id=session.owner_id,
+                    salt=bytes(owner["kdf_salt"]),
+                    wrapped_key=bytes(owner["wrapped_key"]),
+                    owner_confirmed=True,
+                    credential_kind=read_bootstrap_credential_kind(db_path),
+                    additional_password=read_additional_password_wrapper(db_path),
+                    mfa_policy=request.new_policy,
+                )
         sessions.clear()
         return {"credential_id": credential_id}
 
@@ -2821,10 +2845,6 @@ def create_app(
     @serialized_database_state
     def add_totp(request: AddTotpRequest, session: SessionDependency) -> dict[str, str]:
         identity = IdentityStore(identity_path, session.owner_id)
-        if read_bootstrap_mfa_policy(db_path) == "passkey":
-            raise HTTPException(
-                status.HTTP_409_CONFLICT, "totp_not_enabled_for_policy"
-            )
         verify_session_reauthentication(session, request, identity)
         confirmation_step = _totp_step(
             request.secret, request.confirmation_code, None
@@ -2836,12 +2856,18 @@ def create_app(
                 request.secret, request.label,
                 credential_id=request.credential_id,
                 last_totp_step=confirmation_step,
+                new_policy=request.new_policy,
             )
         except ValueError as exc:
             raise HTTPException(
                 status.HTTP_409_CONFLICT, "totp_registration_failed"
             ) from exc
         with transaction(db_path, session.key) as connection:
+            if request.new_policy:
+                connection.execute(
+                    "INSERT OR REPLACE INTO metadata(key, value) VALUES (?, ?)",
+                    (IDENTITY_POLICY_KEY, request.new_policy),
+                )
             audit_recorded = _authentication_audit(
                 connection,
                 session.owner_id,
@@ -2850,6 +2876,19 @@ def create_app(
             )
         if not audit_recorded:
             _report_authentication_audit_failure("TOTP_CREDENTIAL_ADDED")
+        if request.new_policy:
+            with transaction(db_path, session.key) as connection:
+                owner = _owner_row(connection)
+                write_bootstrap(
+                    db_path,
+                    owner_id=session.owner_id,
+                    salt=bytes(owner["kdf_salt"]),
+                    wrapped_key=bytes(owner["wrapped_key"]),
+                    owner_confirmed=True,
+                    credential_kind=read_bootstrap_credential_kind(db_path),
+                    additional_password=read_additional_password_wrapper(db_path),
+                    mfa_policy=request.new_policy,
+                )
         sessions.clear()
         return {"credential_id": credential_id}
 
@@ -2977,6 +3016,43 @@ def create_app(
                 raise
         else:
             raise HTTPException(status.HTTP_409_CONFLICT, "password_change_not_supported")
+        sessions.clear()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.post("/api/v1/owner/security/mfa-policy", status_code=204, tags=["Owner"])
+    @serialized_database_state
+    def upgrade_mfa_policy(
+        request: MfaPolicyUpgradeRequest, session: SessionDependency
+    ) -> Response:
+        identity = IdentityStore(identity_path, session.owner_id)
+        verify_session_reauthentication(session, request, identity)
+        try:
+            identity.set_policy(request.new_policy)
+        except ValueError as exc:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "mfa_policy_cannot_be_weakened"
+            ) from exc
+        with transaction(db_path, session.key) as connection:
+            connection.execute(
+                "INSERT OR REPLACE INTO metadata(key, value) VALUES (?, ?)",
+                (IDENTITY_POLICY_KEY, request.new_policy),
+            )
+            audit_recorded = _authentication_audit(
+                connection, session.owner_id, session.key, "MFA_POLICY_UPGRADED"
+            )
+            owner = _owner_row(connection)
+            write_bootstrap(
+                db_path,
+                owner_id=session.owner_id,
+                salt=bytes(owner["kdf_salt"]),
+                wrapped_key=bytes(owner["wrapped_key"]),
+                owner_confirmed=True,
+                credential_kind=read_bootstrap_credential_kind(db_path),
+                additional_password=read_additional_password_wrapper(db_path),
+                mfa_policy=request.new_policy,
+            )
+        if not audit_recorded:
+            _report_authentication_audit_failure("MFA_POLICY_UPGRADED")
         sessions.clear()
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 

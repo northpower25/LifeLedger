@@ -45,6 +45,7 @@ test("guided setup offers all 2FA and 3FA policies with explanations", async () 
   expect(screen.getByText("Passkey oder TOTP wählen")).toBeTruthy();
   fireEvent.change(mfa, { target: { value: "passkey_totp" } });
   expect(screen.getByText("Passkey und TOTP verlangen")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Ausgewählte Sicherheitsmethode vorbereiten" }));
 });
 
 test("desktop creates a file backup and validates the selected file", async () => {
@@ -115,8 +116,12 @@ test("setup registers the selected passkey policy without asking for TOTP", asyn
   });
   fireEvent.click(screen.getByRole("button", { name: "Weiter" }));
   fireEvent.change(screen.getByLabelText("Zweiter Faktor"), { target: { value: "passkey" } });
-  fireEvent.click(screen.getByRole("button", { name: "Geschützte Datenbank anlegen" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Passkey registrieren" }));
+  fireEvent.click(screen.getByRole("button", {
+    name: "Ausgewählte Sicherheitsmethode vorbereiten",
+  }));
+  fireEvent.click(await screen.findByRole("button", {
+    name: "Sicherheitseinrichtung bestätigen",
+  }));
   await waitFor(() => expect(mocks.api).toHaveBeenCalledWith(
     "/owner/setup/passkey/confirm",
     expect.objectContaining({
@@ -202,6 +207,9 @@ test("burger menu separates patient view and guided security settings", async ()
   expect(screen.getByText("LifeLedger-Benutzer")).toBeTruthy();
   expect(screen.getByText("Windows-Hello-Benutzer")).toBeTruthy();
   expect(screen.getByText("Backup und Wiederherstellung")).toBeTruthy();
+  const settings = screen.getByText("Identität und Schutz").closest(".settings-workspace")!;
+  fireEvent.click(within(settings).getByText("Passkeys"));
+  expect(screen.getByRole("button", { name: "Weiteren Passkey registrieren" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "TOTP-Authenticator hinzufügen" }));
   expect(screen.getByRole("dialog")).toBeTruthy();
   expect(screen.getByText(/Primäre Anmeldung/)).toBeTruthy();
@@ -333,10 +341,14 @@ test("Windows-first setup offers Windows Hello after registration and logout", a
   fireEvent.click(screen.getByRole("button", { name: "Weiter" }));
   fireEvent.change(screen.getByLabelText("Anzeigename"), { target: { value: "Test" } });
   fireEvent.click(screen.getByRole("button", { name: "Weiter" }));
-  fireEvent.click(screen.getByRole("button", { name: "Geschützte Datenbank anlegen" }));
+  fireEvent.click(screen.getByRole("button", {
+    name: "Ausgewählte Sicherheitsmethode vorbereiten",
+  }));
   fireEvent.click(await screen.findByRole("checkbox", { name: /Recovery-Secret sicher gespeichert/ }));
   fireEvent.change(screen.getByLabelText("Authenticator-Code"), { target: { value: "123456" } });
-  fireEvent.click(screen.getByRole("button", { name: "Bestätigen" }));
+  fireEvent.click(screen.getByRole("button", {
+    name: "Sicherheitseinrichtung bestätigen",
+  }));
   const register = await screen.findByRole("button", { name: "Windows Hello registrieren" });
   expect(screen.getByText(/Windows Hello ist noch nicht registriert/)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Verschlüsseltes Backup erstellen" })).toBeNull();

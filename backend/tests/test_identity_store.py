@@ -169,6 +169,33 @@ def test_passkey_or_totp_policy_accepts_either_factor(tmp_path, local_protection
     )
 
 
+@pytest.mark.parametrize(
+    ("start", "target"),
+    [
+        ("totp", "passkey_totp_any"),
+        ("passkey", "passkey_totp_any"),
+        ("passkey_totp_any", "passkey_totp"),
+    ],
+)
+def test_policy_upgrade_can_increase_security_but_never_downgrade(
+    tmp_path, local_protection, start, target
+):
+    store = IdentityStore(tmp_path / "identity", str(uuid.uuid4()))
+    secret = pyotp.random_base32()
+    store.create(secret)
+    if start != "totp":
+        key = ec.generate_private_key(ec.SECP256R1())
+        challenge = os.urandom(32)
+        credential = verify_registration(
+            registration(key, challenge),
+            challenge=challenge, rp_id=RP_ID, origin=ORIGIN,
+        )
+        store.install_passkey(credential, start)
+    store.set_policy(target)
+    with pytest.raises(ValueError):
+        store.set_policy("totp" if start != "totp" else "passkey")
+
+
 def test_passkey_and_totp_are_committed_together_on_write_failure(tmp_path, local_protection, monkeypatch):
     store = IdentityStore(tmp_path / "identity", str(uuid.uuid4()))
     secret = pyotp.random_base32()

@@ -430,6 +430,8 @@ class IdentityStore:
             return None
         with self._lock:
             record = self._read()
+            if record["mfa_policy"] == "passkey":
+                raise IdentityStoreError("TOTP is not enabled for this policy.")
             if record["mfa_policy"] != "totp" and credential_id is None:
                 raise IdentityStoreError("Passkey verification is required.")
             item = self._select_totp(record, credential_id)
@@ -522,7 +524,10 @@ class IdentityStore:
                 for item in self._read()["totps"]
             ]
 
-    def add_passkey(self, credential: PasskeyCredential, label: str) -> str:
+    def add_passkey(
+        self, credential: PasskeyCredential, label: str,
+        new_policy: str | None = None,
+    ) -> str:
         if not isinstance(label, str) or not 1 <= len(label.encode()) <= 128:
             raise ValueError("Invalid credential label.")
         parsed = AttestedCredentialData(credential.data)
@@ -536,9 +541,38 @@ class IdentityStore:
             ):
                 raise FileExistsError("Passkey already registered.")
             item = self._passkey_record(credential, label)
+            if record["mfa_policy"] == "totp" and new_policy is None:
+                raise ValueError("Adding a passkey requires an upgraded MFA policy.")
             record["passkeys"].append(item)
+            if new_policy is not None:
+                record["mfa_policy"] = self._upgrade_policy(
+                    record["mfa_policy"], new_policy
+                )
             self._write(record)
             return item["id"]
+
+    @staticmethod
+    def _upgrade_policy(current: str, target: str) -> str:
+        if target == current:
+            return current
+        allowed = {
+            "totp": {"passkey_totp_any", "passkey_totp"},
+            "passkey": {"passkey_totp_any", "passkey_totp"},
+            "passkey_totp_any": {"passkey_totp"},
+            "passkey_totp": set(),
+        }
+        if target not in allowed[current]:
+            raise ValueError("MFA policy cannot be weakened.")
+        return target
+
+    def set_policy(self, target: str) -> None:
+        with self._lock:
+            record = self._read()
+            record["mfa_policy"] = self._upgrade_policy(
+                record["mfa_policy"], target
+            )
+            self._ensure_lockout_safe(record)
+            self._write(record)
 
     def remove_passkey(self, credential_id: str) -> None:
         with self._lock:
@@ -554,7 +588,7 @@ class IdentityStore:
 
     def add_totp(
         self, secret: str, label: str, *, credential_id: str | None = None,
-        last_totp_step: int | None = None,
+        last_totp_step: int | None = None, new_policy: str | None = None,
     ) -> str:
         if (
             not isinstance(secret, str)
@@ -577,7 +611,13 @@ class IdentityStore:
                 "created_at": datetime.datetime.now(datetime.timezone.utc)
                     .replace(microsecond=0).isoformat().replace("+00:00", "Z"),
             }
+            if record["mfa_policy"] == "passkey" and new_policy is None:
+                raise ValueError("Adding TOTP requires an upgraded MFA policy.")
             record["totps"].append(item)
+            if new_policy is not None:
+                record["mfa_policy"] = self._upgrade_policy(
+                    record["mfa_policy"], new_policy
+                )
             self._write(record)
             return item["id"]
 
@@ -618,6 +658,10 @@ class IdentityStore:
         """Consume the challenge and atomically persist both replay counters."""
         with self._lock:
             record = self._read()
+            if record["mfa_policy"] not in (
+                "passkey", "passkey_totp_any", "passkey_totp"
+            ):
+                raise IdentityStoreError("Passkeys are not enabled for this policy.")
             if not record["passkeys"]:
                 raise IdentityStoreError("Passkey is not registered.")
             saved = self._select_passkey(record, credential_id)

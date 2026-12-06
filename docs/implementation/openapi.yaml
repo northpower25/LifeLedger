@@ -423,6 +423,24 @@ paths:
         '400': *id001
       security:
       - HTTPBearer: []
+  /api/v1/owner/security/mfa-policy:
+    post:
+      tags:
+      - Owner
+      summary: Upgrade Mfa Policy
+      operationId: upgrade_mfa_policy_api_v1_owner_security_mfa_policy_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfaPolicyUpgradeRequest'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '400': *id001
+      security:
+      - HTTPBearer: []
   /api/v1/backup/windows/challenge:
     post:
       tags:
@@ -1514,6 +1532,15 @@ components:
           additionalProperties: true
           type: object
           title: Response
+        new_policy:
+          anyOf:
+          - type: string
+            enum:
+            - passkey
+            - passkey_totp_any
+            - passkey_totp
+          - type: 'null'
+          title: New Policy
       additionalProperties: false
       type: object
       required:
@@ -1588,6 +1615,15 @@ components:
           type: string
           pattern: ^\d{6}$
           title: Confirmation Code
+        new_policy:
+          anyOf:
+          - type: string
+            enum:
+            - totp
+            - passkey_totp_any
+            - passkey_totp
+          - type: 'null'
+          title: New Policy
       additionalProperties: false
       type: object
       required:
@@ -2786,6 +2822,67 @@ components:
       - effectiveDateTime
       - extension
       title: MedicationStatementResource
+    MfaPolicyUpgradeRequest:
+      properties:
+        password:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 14
+          - type: 'null'
+          title: Password
+        windows_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Windows Challenge
+        windows_signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Windows Signature
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        passkey_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Passkey Challenge
+        passkey_response:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Passkey Response
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+        new_policy:
+          type: string
+          const: passkey_totp
+          title: New Policy
+      additionalProperties: false
+      type: object
+      required:
+      - new_policy
+      title: MfaPolicyUpgradeRequest
     OwnerSetup:
       properties:
         display_name:
