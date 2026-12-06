@@ -557,7 +557,7 @@ export default function App() {
   }, [patients, selectedPatient]);
 
   async function setup(event: FormEvent) {
-    await submit(event, async () => {
+    return submit(event, async () => {
       const windowsSetup = isTauri() && setupMethod === "windows";
       const result = await api<{ totp_secret: string; totp_uri: string; recovery_secret?: string }>(
         windowsSetup ? "/owner/setup/windows" : "/owner/setup",
@@ -585,7 +585,6 @@ export default function App() {
         credential_kind: windowsSetup ? "recovery" : "password",
         mfa_policy: setupMfaPolicy,
       });
-      setSetupStep(3);
     });
   }
 
@@ -881,48 +880,18 @@ export default function App() {
     }
     setPasswordRegistrationBusy(true);
     try {
-      const challenge = await api<{ credential_id: string; challenge: string }>(
-        "/owner/password/challenge", { method: "POST" }, token,
-      );
-      const proof = await invoke<{ signature: string }>("windows_hello_sign", {
-        credentialId: challenge.credential_id, challenge: challenge.challenge,
-      });
-      let passkeyProof: Record<string, unknown> = {};
-      if (
-        ownerStatus?.passkey_registered
-        && (ownerStatus.mfa_policy !== "passkey_totp_any"
-          || loginSecondFactor === "passkey")
-      ) {
-        const passkeyChallenge = await api<{ credential_id: string; challenge: string }>(
-          "/backup/passkey/challenge",
-          {
-            method: "POST",
-            body: JSON.stringify({ passkey_credential_id: selectedPasskeyId || undefined }),
-          },
-          token,
-        );
-        const response = await invoke<unknown>("passkey_authenticate", {
-          credentialId: passkeyChallenge.credential_id,
-          challenge: passkeyChallenge.challenge,
-        });
-        passkeyProof = {
-          passkey_challenge: passkeyChallenge.challenge,
-          passkey_response: response,
-        };
-      }
+      const proof = await securityProof(passwordRegistrationCode);
+      const windowsChallenge = proof.windows_challenge as string | undefined;
+      const windowsSignature = proof.windows_signature as string | undefined;
       const result = await api<{ security_warning?: string | null }>(
         "/owner/password",
         {
           method: "POST",
           body: JSON.stringify({
             password: newLocalPassword,
-            ...(ownerStatus?.mfa_policy === "passkey_totp"
-              ? { code: passwordRegistrationCode }
-              : Object.keys(passkeyProof).length > 0 ? {} : { code: passwordRegistrationCode }),
-            challenge: challenge.challenge, signature: proof.signature,
-            ...passkeyProof,
-            passkey_credential_id: selectedPasskeyId || undefined,
-            totp_credential_id: selectedTotpId || undefined,
+            ...proof,
+            challenge: windowsChallenge,
+            signature: windowsSignature,
           }),
         },
         token,
@@ -933,6 +902,7 @@ export default function App() {
       setConfirmLocalPassword("");
       setPasswordRegistrationCode("");
       setCredentialDialog(null);
+      setSecurityPassword("");
     } catch (cause) {
       setError(`${text("addPasswordFailed")} (${errorCode(cause)})`);
     } finally {
@@ -940,7 +910,7 @@ export default function App() {
     }
   }
 
-  async function securityProof() {
+  async function securityProof(codeOverride = securityCode): Promise<Record<string, unknown>> {
     const challenge = await api<{
       windows_challenge?: string;
       windows_credential_id?: string;
@@ -984,7 +954,7 @@ export default function App() {
       ...(sessionMethod === "windows" ? windowsProof : { password: securityPassword }),
       ...passkeyProof,
       totp_credential_id: selectedTotpId || undefined,
-      ...(needsTotp ? { code: securityCode } : {}),
+      ...(needsTotp ? { code: codeOverride } : {}),
     };
   }
 
@@ -1916,6 +1886,16 @@ export default function App() {
         ? "windows" : ownerStatus.additional_password_registered ? "password" : "recovery"
       : "password"
   );
+  const canRemoveTotp =
+    ownerStatus?.mfa_policy === "passkey_totp_any"
+      ? (ownerStatus?.totps?.length ?? 0) > 1
+        || (ownerStatus?.passkeys?.length ?? 0) > 0
+      : (ownerStatus?.totps?.length ?? 0) > 1;
+  const canRemovePasskey =
+    ownerStatus?.mfa_policy === "passkey_totp_any"
+      ? (ownerStatus?.passkeys?.length ?? 0) > 1
+        || (ownerStatus?.totps?.length ?? 0) > 0
+      : (ownerStatus?.passkeys?.length ?? 0) > 1;
 
   return (
     <main className={`workspace-${workspace}`}>
@@ -2196,6 +2176,8 @@ export default function App() {
                       <div key={item.id} className="settings-row">
                         <div><strong>{item.label}</strong><small>{new Date(item.created_at).toLocaleString(locale)}</small></div>
                         <button type="button" className="icon-button danger" aria-label={`${text("remove")} ${item.label}`}
+                          disabled={!canRemoveTotp}
+                          title={canRemoveTotp ? undefined : text("removeLastFactorBlocked")}
                           onClick={() => { setPendingRemoval({ kind: "totp", id: item.id, label: item.label }); setCredentialDialog("remove"); }}>🗑</button>
                       </div>
                     ))}
@@ -2214,6 +2196,8 @@ export default function App() {
                       <div key={item.id} className="settings-row">
                         <div><strong>{item.label}</strong><small>{new Date(item.created_at).toLocaleString(locale)}</small></div>
                         <button type="button" className="icon-button danger" aria-label={`${text("remove")} ${item.label}`}
+                          disabled={!canRemovePasskey}
+                          title={canRemovePasskey ? undefined : text("removeLastFactorBlocked")}
                           onClick={() => { setPendingRemoval({ kind: "passkey", id: item.id, label: item.label }); setCredentialDialog("remove"); }}>🗑</button>
                       </div>
                     ))}
@@ -2772,12 +2756,7 @@ export default function App() {
       )}
       {setupWizardOpen && (
         <dialog open className="wizard-dialog" aria-labelledby="setup-dialog-title">
-          <form
-            onSubmit={async (event) => {
-              event.preventDefault();
-              await setup(event);
-            }}
-          >
+          <div className="wizard-content">
             <header className="dialog-header">
               <div>
                 <p className="eyebrow">{text("setupStepOf").replace("{step}", String(setupStep + 1)).replace("{total}", "4")}</p>
@@ -2901,7 +2880,16 @@ export default function App() {
                     setSetupStep((step) => step + 1);
                   }}>{text("next")}</button>
                 : setupStep === 2
-                  ? <button type="submit" disabled={recovering}>{text("prepareSelectedFactor")}</button>
+                  ? <button
+                      type="button"
+                      disabled={recovering}
+                      onClick={async (event) => {
+                        event.preventDefault();
+                        setSetupStep(2);
+                        const started = await setup(event);
+                        if (started) setSetupStep(3);
+                      }}
+                    >{text("prepareSelectedFactor")}</button>
                   : <button
                       type="button"
                       disabled={windowsBusy || (Boolean(recoverySecret) && !recoverySaved)}
@@ -2915,7 +2903,7 @@ export default function App() {
                       {windowsBusy ? text("windowsWorking") : text("confirmSetupFactors")}
                     </button>}
             </footer>
-          </form>
+          </div>
         </dialog>
       )}
       {credentialDialog && (

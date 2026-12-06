@@ -403,6 +403,14 @@ test("adds a password to the same Windows-first owner and exposes all available 
     };
     if (path === "/owner/windows/login/challenge" || path === "/owner/password/challenge")
       return { credential_id: "id", challenge: "challenge" };
+    if (path === "/owner/security/reauth/challenge")
+      return {
+        windows_challenge: "challenge",
+        windows_credential_id: "id",
+        passkeys: [],
+        totps: [],
+        mfa_policy: "totp",
+      };
     if (path === "/owner/windows/login") return { access_token: "synthetic-token" };
     if (path === "/owner/password") {
       added = true;

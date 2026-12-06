@@ -92,6 +92,14 @@ class IdentityStore:
     def _normalize_record(self, record: dict) -> dict:
         if record["version"] == 3:
             return record
+        try:
+            created_at = datetime.datetime.fromtimestamp(
+                self.path.stat().st_mtime, datetime.timezone.utc
+            ).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        except OSError:
+            created_at = datetime.datetime.now(datetime.timezone.utc).replace(
+                microsecond=0
+            ).isoformat().replace("+00:00", "Z")
         normalized = {
             "version": 3,
             "owner_id": self.owner_id,
@@ -101,7 +109,7 @@ class IdentityStore:
                 "label": "Primary authenticator",
                 "secret": record["totp_secret"],
                 "last_totp_step": record["last_totp_step"],
-                "created_at": "1970-01-01T00:00:00Z",
+                "created_at": created_at,
             }],
             "passkeys": [],
         }
@@ -115,7 +123,7 @@ class IdentityStore:
                 "credential_data": record["passkey"]["credential_data"],
                 "sign_count": record["passkey"]["sign_count"],
                 "backup_eligible": record["passkey"]["backup_eligible"],
-                "created_at": "1970-01-01T00:00:00Z",
+                "created_at": created_at,
                 "credential_id": b64encode(credential.credential_id),
             }]
         if "windows" in record:
