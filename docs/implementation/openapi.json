@@ -2327,6 +2327,102 @@
         ]
       }
     },
+    "/api/v1/backup/file/verify": {
+      "post": {
+        "tags": [
+          "Backup"
+        ],
+        "summary": "Verify Created File Backup",
+        "operationId": "verify_created_file_backup_api_v1_backup_file_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupFileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupFileVerification"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/backup/file/catalog": {
+      "post": {
+        "tags": [
+          "Backup"
+        ],
+        "summary": "Catalog Compatible Backups",
+        "operationId": "catalog_compatible_backups_api_v1_backup_file_catalog_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupCatalogRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BackupHistoryEntry"
+                  },
+                  "type": "array",
+                  "title": "Response Catalog Compatible Backups Api V1 Backup File Catalog Post"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/backup/file/validate": {
       "post": {
         "tags": [
@@ -2489,7 +2585,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/BackupSaved"
+                "$ref": "#/components/schemas/BackupFileRegistration"
               }
             }
           },
@@ -2563,7 +2659,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/BackupSaved"
+                "$ref": "#/components/schemas/BackupDelete"
               }
             }
           },
@@ -3097,6 +3193,33 @@
         ],
         "title": "AdditionalPasswordRegistration"
       },
+      "BackupCatalogRequest": {
+        "properties": {
+          "passphrase": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 14,
+            "title": "Passphrase"
+          },
+          "paths": {
+            "items": {
+              "type": "string",
+              "maxLength": 4096,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Paths"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "passphrase",
+          "paths"
+        ],
+        "title": "BackupCatalogRequest"
+      },
       "BackupCreate": {
         "properties": {
           "passphrase": {
@@ -3117,6 +3240,120 @@
           "passphrase"
         ],
         "title": "BackupCreate"
+      },
+      "BackupDelete": {
+        "properties": {
+          "password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256,
+                "minLength": 14
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "windows_challenge": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512,
+                "minLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Windows Challenge"
+          },
+          "windows_signature": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1024,
+                "minLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Windows Signature"
+          },
+          "passkey_credential_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passkey Credential Id"
+          },
+          "passkey_challenge": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512,
+                "minLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passkey Challenge"
+          },
+          "passkey_response": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passkey Response"
+          },
+          "totp_credential_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totp Credential Id"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{6}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "title": "BackupDelete"
       },
       "BackupFileCreate": {
         "properties": {
@@ -3145,6 +3382,34 @@
           "path"
         ],
         "title": "BackupFileCreate"
+      },
+      "BackupFileRegistration": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path"
+          },
+          "passphrase": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 14,
+            "title": "Passphrase"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "passphrase",
+          "sha256"
+        ],
+        "title": "BackupFileRegistration"
       },
       "BackupFileReplace": {
         "properties": {
@@ -3290,6 +3555,40 @@
         ],
         "title": "BackupFileRequest"
       },
+      "BackupFileVerification": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          },
+          "sha256": {
+            "type": "string",
+            "title": "Sha256"
+          },
+          "backup_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "size_bytes",
+          "sha256"
+        ],
+        "title": "BackupFileVerification"
+      },
       "BackupHistoryEntry": {
         "properties": {
           "saved_at": {
@@ -3300,6 +3599,17 @@
           "path": {
             "type": "string",
             "title": "Path"
+          },
+          "backup_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup Id"
           }
         },
         "type": "object",
@@ -3470,22 +3780,6 @@
           "backup_base64"
         ],
         "title": "BackupRestore"
-      },
-      "BackupSaved": {
-        "properties": {
-          "path": {
-            "type": "string",
-            "maxLength": 4096,
-            "minLength": 1,
-            "title": "Path"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "path"
-        ],
-        "title": "BackupSaved"
       },
       "ChangePasswordRequest": {
         "properties": {

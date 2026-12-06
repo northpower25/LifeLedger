@@ -66,6 +66,11 @@ and the same secret for manual entry.
 Fresh installations start with a guided Owner setup instead of one large form.
 Primary login and MFA choices use dropdowns with platform-neutral explanations
 so the same interaction model can be reused by future mobile and web clients.
+The setup step and non-secret option choices are persisted locally so a cancelled
+wizard can resume. Passwords, TOTP seeds and recovery secrets are never persisted
+in browser storage.
+After successful login, the UI displays the last successfully verified security
+method and timestamp from local device state.
 
 For Windows build, offline acceptance steps and a results form, see the
 [Windows test protocol](../docs/implementation/windows-testprotokoll.md).

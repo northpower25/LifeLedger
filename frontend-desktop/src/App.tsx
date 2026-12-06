@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { remove, writeTextFile } from "@tauri-apps/plugin-fs";
+import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { QRCodeSVG } from "qrcode.react";
 import { api, FhirResource } from "./api";
 import { backupAge, backupFilename, backupOverdue, BackupEntry } from "./backup";
@@ -225,9 +225,22 @@ export default function App() {
   const [credentialDialog, setCredentialDialog] = useState<
     "passkey" | "totp" | "remove" | "password" | "changePassword" | "hello" | null
   >(null);
-  const [backupDialog, setBackupDialog] = useState<"create" | "restore" | null>(null);
+  const [backupDialog, setBackupDialog] = useState<"create" | "restore" | "delete" | null>(null);
   const [selectedBackup, setSelectedBackup] = useState<BackupEntry | null>(null);
   const [pendingRemoval, setPendingRemoval] = useState<{ kind: "passkey" | "totp"; id: string; label: string } | null>(null);
+  const [pendingBackupRemoval, setPendingBackupRemoval] = useState<BackupEntry | null>(null);
+  const [pendingRestoreCatalog, setPendingRestoreCatalog] = useState<{
+    paths: string[];
+    passphrase: string;
+  } | null>(null);
+  const [lastSecurityCheck, setLastSecurityCheck] = useState(() => {
+    try {
+      const value = window.localStorage.getItem("lifeledger.last-security-check");
+      return value ? JSON.parse(value) as { method: string; at: string } : null;
+    } catch {
+      return null;
+    }
+  });
   const [locale, setLocale] = useState<Locale>("de");
   const [ownerStatus, setOwnerStatus] = useState<OwnerStatus>();
   const [displayName, setDisplayName] = useState("");
@@ -323,6 +336,65 @@ export default function App() {
   const [sqlcipherBusy, setSqlcipherBusy] = useState(false);
   const [sqlcipherError, setSqlcipherError] = useState(false);
   const text = useMemo(() => (key: Parameters<typeof message>[1]) => message(locale, key), [locale]);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("lifeledger.setup-progress");
+      if (saved) {
+        const progress = JSON.parse(saved) as {
+          step?: number;
+          method?: "password" | "windows";
+          mfa?: typeof setupMfaPolicy;
+        };
+        if (typeof progress.step === "number") setSetupStep(progress.step);
+        if (progress.method === "password" || progress.method === "windows") {
+          setSetupMethod(progress.method);
+        }
+        if (
+          progress.mfa === "totp"
+          || progress.mfa === "passkey"
+          || progress.mfa === "passkey_totp_any"
+          || progress.mfa === "passkey_totp"
+        ) {
+          setSetupMfaPolicy(progress.mfa);
+        }
+      }
+    } catch {
+      // A damaged optional progress hint must not block setup.
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!setupWizardOpen) return;
+    try {
+      window.localStorage.setItem("lifeledger.setup-progress", JSON.stringify({
+        step: setupStep,
+        method: setupMethod,
+        mfa: setupMfaPolicy,
+      }));
+    } catch {
+      // Setup remains usable when optional browser storage is unavailable.
+    }
+  }, [setupWizardOpen, setupStep, setupMethod, setupMfaPolicy]);
+
+  function recordSecurityCheck(method: string) {
+    const value = { method, at: new Date().toISOString() };
+    setLastSecurityCheck(value);
+    try {
+      window.localStorage.setItem(
+        "lifeledger.last-security-check",
+        JSON.stringify(value)
+      );
+    } catch {
+      // The in-memory status remains available even when optional persistence fails.
+    }
+  }
+
+  const selectedSecurityMethod = ownerStatus?.mfa_policy === "passkey_totp"
+    ? "Passkey + TOTP"
+    : ownerStatus?.mfa_policy === "passkey_totp_any"
+      ? loginSecondFactor === "passkey" ? "Passkey" : "TOTP"
+      : ownerStatus?.mfa_policy === "passkey" ? "Passkey" : "TOTP";
 
   useEffect(() => {
     api<OwnerStatus>("/owner/status")
@@ -512,6 +584,8 @@ export default function App() {
       setTotp("");
       setWindowsSetupPending(isTauri() && ownerStatus?.credential_kind === "recovery");
       setOwnerStatus(await api<OwnerStatus>("/owner/status"));
+      recordSecurityCheck("TOTP");
+      window.localStorage.removeItem("lifeledger.setup-progress");
       await refreshPatients(session.access_token);
     });
   }
@@ -537,7 +611,7 @@ export default function App() {
             password,
             challenge: challenge.challenge,
             response,
-            ...(setupMfaPolicy === "passkey_totp" ? { code: totp } : {}),
+            ...(setupMfaPolicy === "passkey" ? {} : { code: totp }),
           }),
         },
       );
@@ -550,6 +624,8 @@ export default function App() {
       setPassword("");
       setTotp("");
       setPasskeySetupPending(false);
+      recordSecurityCheck(`Passkey${setupMfaPolicy === "passkey" ? "" : " + TOTP"}`);
+      window.localStorage.removeItem("lifeledger.setup-progress");
       setWindowsSetupPending(isTauri() && ownerStatus?.credential_kind === "recovery");
       setOwnerStatus(await api<OwnerStatus>("/owner/status"));
       await refreshPatients(session.access_token);
@@ -621,7 +697,9 @@ export default function App() {
       setToken(session.access_token);
       setSessionMethod(activeLoginMethod === "recovery" ? "recovery" : "password");
       setAuthenticationAuditWarning(session.security_warning === "authentication_audit_unavailable");
+      recordSecurityCheck(`${activeLoginMethod === "recovery" ? "Recovery Secret" : "LifeLedger"} + ${passkey ? "Passkey" : selectedSecurityMethod}`);
       await refreshPatients(session.access_token);
+      await catalogRestoredBackups(session.access_token);
     });
   }
 
@@ -678,8 +756,10 @@ export default function App() {
       setToken(session.access_token);
       setSessionMethod("windows");
       setAuthenticationAuditWarning(session.security_warning === "authentication_audit_unavailable");
+      recordSecurityCheck(`Windows Hello + ${Object.keys(passkeyProof).length ? "Passkey" : selectedSecurityMethod}`);
       setTotp("");
       await refreshPatients(session.access_token);
+      await catalogRestoredBackups(session.access_token);
     } catch (cause) {
       setError(`${text("windowsLoginFailed")} (${errorCode(cause)})`);
     } finally {
@@ -910,6 +990,7 @@ export default function App() {
       setOwnerStatus(await api<OwnerStatus>("/owner/status"));
       setToken("");
       setCredentialDialog(null);
+      recordSecurityCheck(`${sessionMethod === "windows" ? "Windows Hello" : "Primary login"} + ${selectedSecurityMethod}`);
     } catch (cause) {
       setError(`${text("credentialChangeFailed")} (${errorCode(cause)})`);
     } finally {
@@ -958,6 +1039,7 @@ export default function App() {
       setOwnerStatus(await api<OwnerStatus>("/owner/status"));
       setToken("");
       setCredentialDialog(null);
+      recordSecurityCheck(`${sessionMethod === "windows" ? "Windows Hello" : "Primary login"} + ${selectedSecurityMethod}`);
     } catch (cause) {
       setError(`${text("credentialChangeFailed")} (${errorCode(cause)})`);
     } finally {
@@ -980,6 +1062,7 @@ export default function App() {
       setToken("");
       setCredentialDialog(null);
       setPendingRemoval(null);
+      recordSecurityCheck(`${sessionMethod === "windows" ? "Windows Hello" : "Primary login"} + ${selectedSecurityMethod}`);
     } catch (cause) {
       setError(`${text("credentialChangeFailed")} (${errorCode(cause)})`);
     } finally {
@@ -1005,6 +1088,7 @@ export default function App() {
       setSecurityPassword("");
       setSecurityCode("");
       setChangedPassword("");
+      recordSecurityCheck(`${sessionMethod === "windows" ? "Windows Hello" : "Primary login"} + ${selectedSecurityMethod}`);
     } catch (cause) {
       setError(`${text("passwordChangeFailed")} (${errorCode(cause)})`);
     } finally {
@@ -1336,16 +1420,39 @@ export default function App() {
               recovery_secret_confirmed: backupRecoveryAcknowledged,
             }),
           }, token);
+          const verification = await api<{
+            size_bytes: number;
+            sha256: string;
+          }>("/backup/file/verify", {
+            method: "POST",
+            body: JSON.stringify({ passphrase: backupPassword, path }),
+          }, token);
+          setBackupStatus(
+            `${text("backupVerified")} ${path} (${verification.size_bytes.toLocaleString(locale)} B)`
+          );
+          setBackupDialog(null);
+          await api<BackupEntry>("/backup/saved", {
+            method: "POST",
+            body: JSON.stringify({
+              path,
+              passphrase: backupPassword,
+              sha256: verification.sha256,
+            }),
+          }, token);
         }
-        setBackupStatus(path === null ? text("backupCancelled") : `${text("backupSaved")} ${path}`);
+        if (path === null) setBackupStatus(text("backupCancelled"));
         if (path !== null) {
           setBackupRecoveryAcknowledged(false);
           ++historyVersion.current;
           try {
-            await api<BackupEntry>("/backup/saved", {
+            const verification = await api<{
+              size_bytes: number;
+              sha256: string;
+            }>("/backup/file/verify", {
               method: "POST",
-              body: JSON.stringify({ path }),
+              body: JSON.stringify({ passphrase: backupPassword, path }),
             }, token);
+            if (!verification.sha256) throw new Error("backup_verification_missing");
           } catch {
             setHistoryError(true);
             setBackupError(text("backupRecordFailed"));
@@ -1493,6 +1600,20 @@ export default function App() {
           ...passkeyProof,
         }),
       }, token);
+      if (isTauri()) {
+        try {
+          const candidates = await invoke<Array<{ path: string }>>(
+            "list_backup_files",
+            { path: replacementBackup },
+          );
+          setPendingRestoreCatalog({
+            paths: candidates.map((item) => item.path),
+            passphrase: restorePassword,
+          });
+        } catch {
+          setHistoryError(true);
+        }
+      }
       setToken("");
       setAuthenticationAuditWarning(false);
       ++patientVersion.current;
@@ -1546,6 +1667,20 @@ export default function App() {
           backup_base64: (await file!.text()).trim(),
         }),
       });
+      if (isTauri()) {
+        try {
+          const candidates = await invoke<Array<{ path: string }>>(
+            "list_backup_files",
+            { path: backupFilePath },
+          );
+          setPendingRestoreCatalog({
+            paths: candidates.map((item) => item.path),
+            passphrase: backupPassword,
+          });
+        } catch {
+          setHistoryError(true);
+        }
+      }
       setBackupPassword("");
       setRestorePassword("");
       setReplacementBackup("");
@@ -1639,18 +1774,62 @@ export default function App() {
   }
 
   async function deleteBackup(entry: BackupEntry) {
-    if (!window.confirm(text("deleteBackupConfirm").replace("{name}", entry.path))) return;
     try {
-      await remove(entry.path);
+      const proof = await securityProof();
       await api("/backup/history", {
         method: "DELETE",
-        body: JSON.stringify({ path: entry.path }),
+        body: JSON.stringify({ path: entry.path, ...proof }),
       }, token);
       const entries = await api<BackupEntry[]>("/backup/history", {}, token);
       setBackupHistory(entries);
       ++historyVersion.current;
     } catch {
       setBackupError(text("deleteBackupFailed"));
+      return;
+    }
+    setPendingBackupRemoval(null);
+    setBackupDialog(null);
+  }
+
+  async function catalogRestoredBackups(sessionToken: string) {
+    if (!pendingRestoreCatalog) return;
+    try {
+      const entries = await api<BackupEntry[]>("/backup/file/catalog", {
+        method: "POST",
+        body: JSON.stringify(pendingRestoreCatalog),
+      }, sessionToken);
+      const current = new Set(
+        (await api<BackupEntry[]>("/backup/history", {}, sessionToken))
+          .map((entry) => entry.path)
+      );
+      for (const entry of entries) {
+        if (!current.has(entry.path)) {
+          const verification = await api<{ sha256: string }>(
+            "/backup/file/verify",
+            {
+              method: "POST",
+              body: JSON.stringify({
+                path: entry.path,
+                passphrase: pendingRestoreCatalog.passphrase,
+              }),
+            },
+            sessionToken,
+          );
+          await api("/backup/saved", {
+            method: "POST",
+            body: JSON.stringify({
+              path: entry.path,
+              passphrase: pendingRestoreCatalog.passphrase,
+              sha256: verification.sha256,
+            }),
+          }, sessionToken);
+        }
+      }
+      setBackupHistory(await api<BackupEntry[]>("/backup/history", {}, sessionToken));
+    } catch {
+      setHistoryError(true);
+    } finally {
+      setPendingRestoreCatalog(null);
     }
   }
 
@@ -1720,6 +1899,12 @@ export default function App() {
       </header>
 
       <p className="warning" role="note">{text("syntheticWarning")}</p>
+      {lastSecurityCheck && (
+        <p className="security-status" aria-label={text("lastSecurityCheck")}>
+          <strong>{text("lastSecurityCheck")}:</strong>{" "}
+          {lastSecurityCheck.method} · {new Date(lastSecurityCheck.at).toLocaleString(locale)}
+        </p>
+      )}
       {error && <p className="error" role="alert">{error}</p>}
       {token && authenticationAuditWarning && <p className="warning" role="alert">{text("authenticationAuditWarning")}</p>}
       {recoveryStatus && <p role="status">{recoveryStatus}</p>}
@@ -1803,7 +1988,7 @@ export default function App() {
               <p>{text("totpSetup")}</p>
               {totpUri && <QRCodeSVG value={totpUri} size={200} title={text("totpQr")} />}
               {totpSecret && <code className="secret">{totpSecret}</code>}
-              {setupMfaPolicy === "passkey_totp" && <label>{text("totp")}<input required inputMode="numeric" pattern="[0-9]{6}" value={totp} onChange={(event) => setTotp(event.target.value)} /></label>}
+              <label>{text("totp")}<input required inputMode="numeric" pattern="[0-9]{6}" value={totp} onChange={(event) => setTotp(event.target.value)} /></label>
             </>
           )}
           {recoverySecret && (
@@ -1943,6 +2128,8 @@ export default function App() {
               </details>
 
               {ownerStatus?.mfa_policy !== "passkey" && (
+                ownerStatus?.mfa_policy !== "passkey_totp_any" || loginSecondFactor === "totp"
+              ) && (
                 <details className="settings-group">
                   <summary>
                     <span>{text("totpAuthenticators")}</span>
@@ -2004,7 +2191,11 @@ export default function App() {
                           {text("restore")}
                         </button>
                         <button type="button" className="icon-button danger" aria-label={`${text("deleteBackup")} ${filename}`}
-                          onClick={() => void deleteBackup(entry)}>🗑</button>
+                          onClick={() => {
+                            setBackupError("");
+                            setPendingBackupRemoval(entry);
+                            setBackupDialog("delete");
+                          }}>🗑</button>
                       </div>
                     </div>;
                   })}
@@ -2035,7 +2226,7 @@ export default function App() {
             <h2>{text("securityCredentials")}</h2>
             <p className="warning" role="note">{text("securityCredentialsHint")}</p>
             {sessionMethod !== "windows" && (
-              <label>{text("currentPassword")}<PasswordInput normalize value={securityPassword}
+              <label>{text(sessionMethod === "recovery" ? "recoveryLogin" : "currentPassword")}<PasswordInput normalize value={securityPassword}
                 onChange={setSecurityPassword} errorMessage={text("passwordLengthError")} /></label>
             )}
             {(ownerStatus?.mfa_policy === "totp"
@@ -2644,7 +2835,7 @@ export default function App() {
               </ol>
             )}
             {sessionMethod !== "windows" && (
-              <label>{text("currentPassword")}<PasswordInput normalize value={securityPassword}
+              <label>{text(sessionMethod === "recovery" ? "recoveryLogin" : "currentPassword")}<PasswordInput normalize value={securityPassword}
                 onChange={setSecurityPassword} errorMessage={text("passwordLengthError")} /></label>
             )}
             {ownerStatus?.passkeys?.length ? <label>{text("selectPasskey")}<select
@@ -2758,13 +2949,57 @@ export default function App() {
             <div>
               <p className="eyebrow">{text("backupRestore")}</p>
               <h2 id="backup-dialog-title">{text(
-                backupDialog === "create" ? "createBackup" : "restoreBackup"
+                backupDialog === "create" ? "createBackup"
+                  : backupDialog === "delete" ? "deleteBackup" : "restoreBackup"
               )}</h2>
             </div>
             <button type="button" className="icon-button" aria-label={text("cancel")}
               onClick={() => { setBackupDialog(null); setSelectedBackup(null); }}>×</button>
           </header>
-          {backupDialog === "create" ? (
+          {backupDialog === "delete" && pendingBackupRemoval ? (
+            <div>
+              <div className="dialog-body">
+                <p className="warning" role="alert">
+                  {text("deleteBackupSecurityWarning")}
+                </p>
+                {backupError && <p className="error" role="alert">{backupError}</p>}
+                <code className="secret">{pendingBackupRemoval.path}</code>
+                {sessionMethod !== "windows" && (
+                  <label>{text(sessionMethod === "recovery" ? "recoveryLogin" : "currentPassword")}<PasswordInput normalize value={securityPassword}
+                    onChange={setSecurityPassword} errorMessage={text("passwordLengthError")} /></label>
+                )}
+                {ownerStatus?.passkeys?.length ? <label>{text("selectPasskey")}<select
+                  value={selectedPasskeyId} onChange={(event) => setSelectedPasskeyId(event.target.value)}>
+                  {ownerStatus.passkeys.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+                </select></label> : null}
+                {ownerStatus?.totps?.length ? <label>{text("selectTotp")}<select
+                  value={selectedTotpId} onChange={(event) => setSelectedTotpId(event.target.value)}>
+                  {ownerStatus.totps.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+                </select></label> : null}
+                {ownerStatus?.mfa_policy !== "passkey" && (
+                  <label>{text("freshTotp")}<input inputMode="numeric" pattern="[0-9]{6}"
+                    value={securityCode} onChange={(event) => setSecurityCode(event.target.value)} /></label>
+                )}
+                {ownerStatus?.mfa_policy === "passkey_totp_any" && (
+                  <label>{text("reauthSecondFactor")}<select
+                    value={loginSecondFactor}
+                    onChange={(event) => setLoginSecondFactor(event.target.value as "passkey" | "totp")}>
+                    <option value="passkey">{text("factorPasskey")}</option>
+                    <option value="totp">{text("factorTotp")}</option>
+                  </select></label>
+                )}
+              </div>
+              <footer className="dialog-actions">
+                <button type="button" className="secondary" onClick={() => {
+                  setBackupDialog(null); setPendingBackupRemoval(null);
+                }}>{text("cancel")}</button>
+                <button type="button" className="danger-button" disabled={securityBusy}
+                  onClick={() => void deleteBackup(pendingBackupRemoval)}>
+                  {text("confirmDeleteBackup")}
+                </button>
+              </footer>
+            </div>
+          ) : backupDialog === "create" ? (
             <form onSubmit={createBackup}>
               <div className="dialog-body">
                 <ol className="step-list">
@@ -2806,10 +3041,32 @@ export default function App() {
                   onChange={setRestorePassword} errorMessage={text("passwordLengthError")} /></label>
                 {replacementBackup && (
                   <>
-                    {sessionMethod !== "windows" && <label>{text("currentPassword")}<PasswordInput normalize
+                    {ownerStatus?.mfa_policy === "passkey_totp_any" && (
+                      <label>{text("reauthSecondFactor")}<select
+                        value={loginSecondFactor}
+                        onChange={(event) => setLoginSecondFactor(event.target.value as "passkey" | "totp")}>
+                        <option value="passkey">{text("factorPasskey")}</option>
+                        <option value="totp">{text("factorTotp")}</option>
+                      </select></label>
+                    )}
+                    {ownerStatus?.passkeys?.length ? <label>{text("selectPasskey")}<select
+                      value={selectedPasskeyId}
+                      onChange={(event) => setSelectedPasskeyId(event.target.value)}>
+                      {ownerStatus.passkeys.map((item) =>
+                        <option key={item.id} value={item.id}>{item.label}</option>)}
+                    </select></label> : null}
+                    {ownerStatus?.totps?.length ? <label>{text("selectTotp")}<select
+                      value={selectedTotpId}
+                      onChange={(event) => setSelectedTotpId(event.target.value)}>
+                      {ownerStatus.totps.map((item) =>
+                        <option key={item.id} value={item.id}>{item.label}</option>)}
+                    </select></label> : null}
+                    {sessionMethod !== "windows" && <label>{text(sessionMethod === "recovery" ? "recoveryLogin" : "currentPassword")}<PasswordInput normalize
                       value={replacementPassword} onChange={setReplacementPassword}
                       errorMessage={text("passwordLengthError")} /></label>}
-                    {ownerStatus?.mfa_policy !== "passkey" && (
+                    {ownerStatus?.mfa_policy !== "passkey"
+                      && (ownerStatus?.mfa_policy !== "passkey_totp_any"
+                        || loginSecondFactor === "totp") && (
                       <label>{text("freshTotp")}<input inputMode="numeric" pattern="[0-9]{6}"
                         value={replacementCode} onChange={(event) => setReplacementCode(event.target.value)} /></label>
                     )}

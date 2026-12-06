@@ -705,6 +705,14 @@ class BackupFileCreate(BackupFileRequest):
     recovery_secret_confirmed: bool = False
 
 
+class BackupCatalogRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    passphrase: BACKUP_PASSPHRASE
+    paths: list[Annotated[str, StringConstraints(min_length=1, max_length=4096)]] = Field(
+        max_length=200
+    )
+
+
 class BackupFileReplace(BackupFileRequest):
     password: PASSWORD | None = None
     challenge: Annotated[str, StringConstraints(min_length=32, max_length=512)] | None = None
@@ -726,6 +734,16 @@ class SecurityReauthRequest(BaseModel):
     passkey_response: dict[str, Any] | None = None
     totp_credential_id: str | None = None
     code: Annotated[str, StringConstraints(pattern=r"^\d{6}$")] | None = None
+
+
+class BackupDelete(SecurityReauthRequest):
+    path: Annotated[str, StringConstraints(min_length=1, max_length=4096)]
+
+
+class BackupFileRegistration(BaseModel):
+    path: Annotated[str, StringConstraints(min_length=1, max_length=4096)]
+    passphrase: BACKUP_PASSPHRASE
+    sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
 
 class SecurityChallengeRequest(BaseModel):
@@ -1111,6 +1129,14 @@ class BackupResponse(BaseModel):
 class BackupHistoryEntry(BaseModel):
     saved_at: datetime
     path: str
+    backup_id: str | None = None
+
+
+class BackupFileVerification(BaseModel):
+    path: str
+    size_bytes: int
+    sha256: str
+    backup_id: str | None = None
 
 
 class Session:
@@ -3354,7 +3380,7 @@ def create_app(
                     data_key, owner["totp_ciphertext"], f"owner-totp:{owner_id}".encode()
                 ).decode()
                 step = None
-                if policy == "passkey_totp":
+                if policy in ("passkey_totp_any", "passkey_totp"):
                     if request.code is None:
                         raise HTTPException(status.HTTP_400_BAD_REQUEST, "totp_required")
                     step = _totp_step(secret, request.code, owner["last_totp_step"])
@@ -4917,6 +4943,71 @@ def create_app(
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "backup_file_failed") from exc
         return Response(status_code=204)
 
+    @app.post(
+        "/api/v1/backup/file/verify",
+        response_model=BackupFileVerification,
+        tags=["Backup"],
+    )
+    def verify_created_file_backup(
+        request: BackupFileRequest, session: SessionDependency
+    ) -> BackupFileVerification:
+        with transaction(db_path, session.key) as db:
+            _authorize(db, session, "Backup", "create")
+        path = Path(request.path)
+        try:
+            with open_verified_backup_file(path, request.passphrase):
+                pass
+            content = path.read_bytes()
+        except (OSError, ValueError, BackupIntegrityError) as exc:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "backup_write_verification_failed",
+            ) from exc
+        return BackupFileVerification(
+            path=str(path),
+            size_bytes=len(content),
+            sha256=hashlib.sha256(content).hexdigest(),
+        )
+
+    @app.post(
+        "/api/v1/backup/file/catalog",
+        response_model=list[BackupHistoryEntry],
+        tags=["Backup"],
+    )
+    def catalog_compatible_backups(
+        request: BackupCatalogRequest, session: SessionDependency
+    ) -> list[BackupHistoryEntry]:
+        with transaction(db_path, session.key) as db:
+            _authorize(db, session, "Backup", "restore")
+            current_owner = _owner_row(db)
+            if current_owner is None:
+                raise HTTPException(status.HTTP_409_CONFLICT, "owner_setup_required")
+        compatible: list[BackupHistoryEntry] = []
+        for raw_path in request.paths:
+            path = Path(raw_path)
+            if path.suffix.lower() != ".llbackup" or not path.is_file():
+                continue
+            try:
+                with open_verified_backup_file(path, request.passphrase) as (source, _, key):
+                    candidate = _owner_row(source)
+                    if (
+                        candidate is None
+                        or candidate["owner_id"] != session.owner_id
+                        or not hmac.compare_digest(key, session.key)
+                    ):
+                        continue
+                    with transaction(db_path, session.key) as target:
+                        check_backup_schema(source, target)
+                modified = datetime.fromtimestamp(
+                    path.stat().st_mtime, timezone.utc
+                ).isoformat()
+                compatible.append(BackupHistoryEntry(
+                    path=str(path), saved_at=modified
+                ))
+            except (OSError, sqlite.Error, ValueError, BackupIntegrityError):
+                continue
+        return compatible
+
     @app.post("/api/v1/backup/file/validate", status_code=204, tags=["Backup"])
     @serialized_database_state
     def validate_file_backup(request: BackupFileRequest, session: SessionDependency) -> Response:
@@ -5085,14 +5176,64 @@ def create_app(
         return Response(status_code=204)
 
     @app.post("/api/v1/backup/saved", response_model=BackupHistoryEntry, tags=["Backup"])
-    def record_saved_backup(request: BackupSaved, session: SessionDependency) -> dict[str, str]:
+    def record_saved_backup(
+        request: BackupFileRegistration, session: SessionDependency
+    ) -> dict[str, str]:
         with transaction(db_path) as db:
             _authorize(db, session, "Backup", "create")
-            _audit(db, session.owner_id, session.key, "BACKUP_SAVED", {"path": request.path})
+        path = Path(request.path).resolve()
+        protected = {
+            db_path.resolve(),
+            bootstrap_path(db_path).resolve(),
+            identity_path.resolve(),
+            Path(f"{identity_path}.lock").resolve(),
+        }
+        if path in protected or path.suffix.lower() != ".llbackup" or path.is_symlink() or not path.is_file():
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, "backup_path_not_allowed"
+            )
+        try:
+            actual_digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError as exc:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, "backup_file_unavailable"
+            ) from exc
+        if not hmac.compare_digest(actual_digest, request.sha256):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "backup_file_changed"
+            )
+        try:
+            with open_verified_backup_file(path, request.passphrase) as (
+                source, _, backup_key
+            ):
+                owner = _owner_row(source)
+                if (
+                    owner is None
+                    or owner["owner_id"] != session.owner_id
+                    or not hmac.compare_digest(backup_key, session.key)
+                ):
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT, "backup_owner_mismatch"
+                    )
+        except HTTPException:
+            raise
+        except (OSError, sqlite.Error, ValueError) as exc:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, "backup_path_not_allowed"
+            ) from exc
+        backup_id = hashlib.sha256(
+            path.as_posix().encode() + b"\0" + bytes.fromhex(request.sha256)
+        ).hexdigest()
+        with transaction(db_path) as db:
+            _audit(db, session.owner_id, session.key, "BACKUP_SAVED", {
+                "path": str(path),
+                "sha256": request.sha256,
+                "backup_id": backup_id,
+            })
             saved_at = db.execute(
                 "SELECT occurred_at FROM audit WHERE rowid = last_insert_rowid()"
             ).fetchone()["occurred_at"]
-        return {"saved_at": saved_at, "path": request.path}
+        return {"saved_at": saved_at, "path": str(path), "backup_id": backup_id}
 
     @app.get("/api/v1/backup/history", response_model=list[BackupHistoryEntry], tags=["Backup"])
     def backup_history(session: SessionDependency) -> list[dict[str, str]]:
@@ -5114,22 +5255,122 @@ def create_app(
                 if event_type == "BACKUP_DELETED":
                     deleted.add(path)
                 elif path not in deleted and path not in current:
-                    current[path] = {"saved_at": row["occurred_at"], "path": path}
+                    payload = _open(
+                        session.key, "audit", row["event_id"], row["payload"]
+                    )
+                    current[path] = {
+                        "saved_at": row["occurred_at"],
+                        "path": path,
+                        "backup_id": payload.get("backup_id"),
+                    }
                 if len(current) >= 100:
                     break
             return list(current.values())
 
     @app.delete("/api/v1/backup/history", tags=["Backup"])
-    def delete_saved_backup(request: BackupSaved, session: SessionDependency) -> Response:
+    def delete_saved_backup(request: BackupDelete, session: SessionDependency) -> Response:
+        identity = IdentityStore(identity_path, session.owner_id)
+        verify_session_reauthentication(session, request, identity)
+        expected_sha256 = ""
+        backup_id = ""
         with transaction(db_path) as db:
             _authorize(db, session, "Backup", "create")
-            _audit(
-                db,
-                session.owner_id,
-                session.key,
-                "BACKUP_DELETED",
-                {"path": request.path},
+            for row in db.execute(
+                "SELECT event_id, event_type, payload FROM audit "
+                "WHERE owner_id = ? AND event_type IN ('BACKUP_SAVED', 'BACKUP_DELETED') "
+                "ORDER BY rowid ASC",
+                (session.owner_id,),
+            ).fetchall():
+                payload = _open(
+                    session.key, "audit", row["event_id"], row["payload"]
+                )
+                if payload["path"] != request.path:
+                    continue
+                if row["event_type"] == "BACKUP_DELETED":
+                    expected_sha256 = ""
+                    backup_id = ""
+                else:
+                    expected_sha256 = payload.get("sha256", "")
+                    backup_id = payload.get("backup_id", "")
+        if not expected_sha256 or not backup_id:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "backup_not_currently_recorded"
             )
+        target = Path(request.path)
+        target = target.resolve()
+        if (
+            target.suffix.lower() != ".llbackup"
+            or target.is_symlink()
+            or not expected_sha256
+            or not backup_id
+        ):
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, "backup_target_not_verified"
+            )
+        try:
+            if not hmac.compare_digest(
+                hashlib.sha256(target.read_bytes()).hexdigest(),
+                expected_sha256,
+            ):
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "backup_file_changed"
+                )
+        except FileNotFoundError:
+            pass
+        staged_delete = target.with_name(f".{target.name}.{uuid.uuid4().hex}.delete")
+        moved = False
+        try:
+            with transaction(db_path) as db:
+                _authorize(db, session, "Backup", "create")
+                known = False
+                deleted = False
+                expected_sha256 = ""
+                backup_id = ""
+                rows = db.execute(
+                    "SELECT event_id, event_type, payload FROM audit "
+                    "WHERE owner_id = ? AND event_type IN ('BACKUP_SAVED', 'BACKUP_DELETED') "
+                    "ORDER BY rowid ASC",
+                    (session.owner_id,),
+                ).fetchall()
+                for row in rows:
+                    path = _open(
+                        session.key, "audit", row["event_id"], row["payload"]
+                    )["path"]
+                    if path != request.path:
+                        continue
+                    known = row["event_type"] == "BACKUP_SAVED"
+                    deleted = row["event_type"] == "BACKUP_DELETED"
+                    payload = _open(
+                        session.key, "audit", row["event_id"], row["payload"]
+                    )
+                    expected_sha256 = payload.get("sha256", "")
+                    backup_id = payload.get("backup_id", "")
+                if not known or deleted:
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT, "backup_not_currently_recorded"
+                    )
+                try:
+                    os.replace(target, staged_delete)
+                    moved = True
+                except FileNotFoundError:
+                    pass
+                except OSError as exc:
+                    raise HTTPException(
+                        status.HTTP_503_SERVICE_UNAVAILABLE, "backup_delete_failed"
+                    ) from exc
+                _audit(
+                    db,
+                    session.owner_id,
+                    session.key,
+                    "BACKUP_DELETED",
+                    {"path": request.path, "backup_id": backup_id},
+                )
+        except Exception:
+            if moved and staged_delete.exists() and not target.exists():
+                os.replace(staged_delete, target)
+            raise
+        if moved:
+            staged_delete.unlink(missing_ok=True)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.post("/api/v1/backup/restore", status_code=status.HTTP_204_NO_CONTENT, tags=["Backup"])

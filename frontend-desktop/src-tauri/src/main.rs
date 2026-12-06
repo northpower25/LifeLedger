@@ -76,6 +76,34 @@ struct WindowsSignature {
     signature: String,
 }
 
+#[derive(Serialize)]
+struct BackupFileCandidate {
+    path: String,
+}
+
+#[tauri::command]
+fn list_backup_files(path: String) -> Result<Vec<BackupFileCandidate>, String> {
+    let selected = std::path::Path::new(&path);
+    let directory = selected.parent().unwrap_or(selected);
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(directory).map_err(|_| "backup_directory_unavailable")? {
+        let entry = entry.map_err(|_| "backup_directory_unavailable")?;
+        let path = entry.path();
+        if path.is_file()
+            && path
+                .extension()
+                .and_then(|value| value.to_str())
+                .is_some_and(|value| value.eq_ignore_ascii_case("llbackup"))
+        {
+            files.push(BackupFileCandidate {
+                path: path.to_string_lossy().into_owned(),
+            });
+        }
+    }
+    files.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok(files)
+}
+
 mod passkey_encoding;
 #[cfg(windows)]
 mod windows_hello;
@@ -370,7 +398,8 @@ fn main() {
             windows_hello_register,
             windows_hello_sign,
             passkey_register,
-            passkey_authenticate
+            passkey_authenticate,
+            list_backup_files
         ])
         .build(tauri::generate_context!())
         .expect("LifeLedger desktop host failed to start");

@@ -67,6 +67,7 @@ summary { cursor: pointer; }
 .credential-row { display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid #e8ebef; }
 .credential-row code { color: #5b6573; }
 .workspace-header { display: flex; justify-content: space-between; gap: 24px; margin: 8px 0 24px; }
+.security-status { margin: -8px 0 16px; padding: 8px 12px; border: 1px solid #b8d3c1; border-radius: 6px; color: #225b32; background: #f2faf4; }
 .eyebrow { margin-bottom: 4px; color: #5b6573; font-size: .8rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 .settings-workspace { max-width: 880px; }
 .settings-group { margin: 14px 0; padding: 0 20px 18px; border: 1px solid #dfe3e8; border-radius: 10px; background: #fff; }

@@ -18,6 +18,7 @@ afterEach(() => {
   mocks.save.mockReset();
   mocks.remove.mockReset();
   mocks.tauri = false;
+  window.localStorage.clear();
 });
 
 async function openSetupWizard() {
@@ -25,6 +26,26 @@ async function openSetupWizard() {
     name: "Datenbank-/Benutzeranlage starten",
   }));
 }
+
+test("guided setup offers all 2FA and 3FA policies with explanations", async () => {
+  mocks.api.mockResolvedValue({ owner_exists: false, owner_confirmed: false });
+  render(<App />);
+  await openSetupWizard();
+  fireEvent.click(screen.getByRole("button", { name: "Weiter" }));
+  fireEvent.change(screen.getByLabelText("Anzeigename"), { target: { value: "Test" } });
+  fireEvent.change(screen.getByLabelText("Passwort (mindestens 14 Zeichen)"), {
+    target: { value: "Synthetic-owner-password1" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Weiter" }));
+  const mfa = screen.getByLabelText("Zweiter Faktor") as HTMLSelectElement;
+  expect([...mfa.options].map((option) => option.value)).toEqual([
+    "totp", "passkey", "passkey_totp_any", "passkey_totp",
+  ]);
+  fireEvent.change(mfa, { target: { value: "passkey_totp_any" } });
+  expect(screen.getByText("Passkey oder TOTP wählen")).toBeTruthy();
+  fireEvent.change(mfa, { target: { value: "passkey_totp" } });
+  expect(screen.getByText("Passkey und TOTP verlangen")).toBeTruthy();
+});
 
 test("desktop creates a file backup and validates the selected file", async () => {
   mocks.tauri = true;
@@ -35,6 +56,7 @@ test("desktop creates a file backup and validates the selected file", async () =
     if (path === "/owner/unlock") return { access_token: "synthetic-token" };
     if (path === "/backup/history" || path === "/patients") return [];
     if (path === "/backup/file" || path === "/backup/file/validate") return undefined;
+    if (path === "/backup/file/verify") return { size_bytes: 12, sha256: "a".repeat(64) };
     if (path === "/backup/saved") return { saved_at: "2026-01-01", path: "C:\\synthetic.llbackup" };
     throw new Error(`Unexpected request: ${path}`);
   });
@@ -448,6 +470,7 @@ test("backup without a local password requires Recovery Secret confirmation", as
     if (path === "/owner/windows/login") return { access_token: "token" };
     if (path === "/backup/history" || path === "/patients") return [];
     if (path === "/backup/file") return undefined;
+    if (path === "/backup/file/verify") return { size_bytes: 12, sha256: "a".repeat(64) };
     throw new Error(`Unexpected request: ${path}`);
   });
   mocks.invoke.mockResolvedValue({ signature: "signature" });
@@ -484,6 +507,17 @@ test("backup without a local password requires Recovery Secret confirmation", as
     }),
     "token",
   ));
+  expect(mocks.api).toHaveBeenCalledWith(
+    "/backup/saved",
+    expect.objectContaining({
+      body: JSON.stringify({
+        path: "C:\\synthetic.llbackup",
+        passphrase: "Synthetic-backup-passphrase1",
+        sha256: "a".repeat(64),
+      }),
+    }),
+    "token",
+  );
 });
 
 test("empty backup recovery refreshes all restored sign-in methods immediately", async () => {

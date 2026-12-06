@@ -104,6 +104,14 @@ encrypted database. The DEK, health data, Recovery Secret, Passkeys and TOTP
 credentials are unchanged. Bootstrap publication is rolled back if database
 commit fails. A password change is never accepted from a session without the
 fresh configured reauthentication.
+Backup file creation is completed only after the desktop receives a verified
+open/decrypt result and digest from the local API. Backup deletion is an
+authenticated operation: the backend accepts only a currently recorded path,
+reauthenticates the configured primary and 2FA/3FA policy, stages the file
+rename, commits the audit event, and then permanently removes the staged file.
+After recovery, only backups in the source directory that open with the entered
+passphrase, match the Owner and DEK, and pass schema validation are added to the
+restored backup history.
 
 All current authenticated restore and replacement endpoints require the
 session's primary login method (password/recovery secret or Windows Hello)

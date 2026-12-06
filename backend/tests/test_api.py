@@ -1,4 +1,5 @@
 import base64
+import hashlib
 from contextlib import closing, contextmanager
 import ipaddress
 import json
@@ -180,7 +181,7 @@ def test_passkey_setup_and_password_login(tmp_path, policy):
         "password": PASSWORD,
         "challenge": challenge.json()["challenge"],
         "response": registration(key, raw_challenge),
-        **({"code": pyotp.TOTP(secret).now()} if policy == "passkey_totp" else {}),
+        **({"code": pyotp.TOTP(secret).now()} if policy != "passkey" else {}),
     })
     assert confirmation.status_code == 200, confirmation.text
     token = confirmation.json()["access_token"]
@@ -201,7 +202,7 @@ def test_passkey_setup_and_password_login(tmp_path, policy):
     assert login.status_code == 200, login.text
     assert client.post("/api/v1/owner/unlock", json={
         "password": PASSWORD,
-        "code": pyotp.TOTP(secret).now(),
+        "code": pyotp.TOTP(secret).at((int(time.time() // 30) + 1) * 30),
     }).status_code == (200 if policy == "passkey_totp_any" else 409)
 
 
@@ -227,6 +228,7 @@ def test_passkey_or_totp_allows_password_totp_without_passkey(tmp_path):
             "response": registration(
                 key, b64decode(challenge["challenge"])
             ),
+            "code": pyotp.TOTP(secret).now(),
         },
     )
     assert registration_result.status_code == 200
@@ -1572,8 +1574,16 @@ def test_backup_history_is_authorized_encrypted_and_part_of_the_snapshot(tmp_pat
     assert client.get("/api/v1/backup/history").json() == []
     assert client.post("/api/v1/backup", json={"passphrase": BACKUP_PASSWORD}).status_code == 200
     assert client.get("/api/v1/backup/history").json() == []
-    path = r"C:\SyntheticPrivatePath\first.llbackup"
-    saved = client.post("/api/v1/backup/saved", json={"path": path})
+    path = str(tmp_path / "first.llbackup")
+    assert client.post("/api/v1/backup/file", json={
+        "passphrase": BACKUP_PASSWORD, "path": path,
+    }).status_code == 204
+    verified = client.post("/api/v1/backup/file/verify", json={
+        "passphrase": BACKUP_PASSWORD, "path": path,
+    }).json()
+    saved = client.post("/api/v1/backup/saved", json={
+        "path": path, "passphrase": BACKUP_PASSWORD, "sha256": verified["sha256"],
+    })
     assert saved.status_code == 200
     assert saved.json()["path"] == path
     assert client.get("/api/v1/backup/history").json() == [saved.json()]
@@ -1581,32 +1591,169 @@ def test_backup_history_is_authorized_encrypted_and_part_of_the_snapshot(tmp_pat
         payload = db.execute("SELECT payload FROM audit WHERE event_type = 'BACKUP_SAVED'").fetchone()[0]
         assert path.encode() not in payload
     assert path.encode() not in database.read_bytes()
-    assert client.post("/api/v1/backup/saved", json={"path": ""}).status_code == 400
+    assert client.post(
+        "/api/v1/backup/saved", json={"path": "", "passphrase": BACKUP_PASSWORD, "sha256": "0" * 64}
+    ).status_code == 400
 
-    second = client.post("/api/v1/backup/saved", json={"path": "second.llbackup"}).json()
+    second_path = str(tmp_path / "second.llbackup")
+    assert client.post("/api/v1/backup/file", json={
+        "passphrase": BACKUP_PASSWORD, "path": second_path,
+    }).status_code == 204
+    second_verified = client.post("/api/v1/backup/file/verify", json={
+        "passphrase": BACKUP_PASSWORD, "path": second_path,
+    }).json()
+    second = client.post("/api/v1/backup/saved", json={
+        "path": second_path, "passphrase": BACKUP_PASSWORD, "sha256": second_verified["sha256"],
+    }).json()
     assert client.get("/api/v1/backup/history").json() == [second, saved.json()]
-    deleted = client.request("DELETE", "/api/v1/backup/history", json={"path": path})
+    owner_id, _ = unlock_database_key(database, PASSWORD)
+    app_module.IdentityStore(Path(f"{database}.identity"), owner_id).create(secret)
+    delete_time = (int(time.time() // 30)) * 30
+    deleted = client.request("DELETE", "/api/v1/backup/history", json={
+        "path": path,
+        "password": PASSWORD,
+        "code": pyotp.TOTP(secret).at(delete_time),
+    })
     assert deleted.status_code == 204
     assert client.get("/api/v1/backup/history").json() == [second]
     backup = client.post("/api/v1/backup", json={"passphrase": BACKUP_PASSWORD}).json()["backup_base64"]
-    client.post("/api/v1/backup/saved", json={"path": "third.llbackup"})
+    third_path = str(tmp_path / "third.llbackup")
 
     recovered = TestClient(create_app(tmp_path / "recovered.sqlite3", dev_api=True))
     assert recovered.get("/api/v1/backup/history").status_code == 401
-    assert recovered.post("/api/v1/backup/saved", json={"path": path}).status_code == 401
+    assert recovered.post("/api/v1/backup/saved", json={
+        "path": path, "passphrase": BACKUP_PASSWORD, "sha256": verified["sha256"]
+    }).status_code == 401
     assert recovered.post("/api/v1/backup/recover", json={
         "passphrase": BACKUP_PASSWORD, "backup_base64": backup,
     }).status_code == 204
     unlocked = recovered.post("/api/v1/owner/unlock", json={
         "password": PASSWORD,
-        "code": pyotp.TOTP(secret).at((int(time.time() // 30) + 1) * 30),
+        "code": pyotp.TOTP(secret).at(delete_time + 30),
     })
     assert unlocked.status_code == 200
     recovered.headers["Authorization"] = f"Bearer {unlocked.json()['access_token']}"
     assert recovered.get("/api/v1/backup/history").json() == [second]
     assert recovered.post("/api/v1/consent/revoke").status_code == 204
     assert recovered.get("/api/v1/backup/history").status_code == 403
-    assert recovered.post("/api/v1/backup/saved", json={"path": path}).status_code == 403
+    assert recovered.post("/api/v1/backup/saved", json={
+        "path": path, "passphrase": BACKUP_PASSWORD, "sha256": verified["sha256"]
+    }).status_code == 403
+
+
+def test_created_file_backup_is_verified_and_unverifiable_file_fails(tmp_path):
+    client, database, _, _ = create_client(tmp_path)
+    path = tmp_path / "verified.llbackup"
+    assert client.post("/api/v1/backup/file", json={
+        "passphrase": BACKUP_PASSWORD,
+        "path": str(path),
+    }).status_code == 204
+    verified = client.post("/api/v1/backup/file/verify", json={
+        "passphrase": BACKUP_PASSWORD,
+        "path": str(path),
+    })
+    assert verified.status_code == 200, verified.text
+    assert verified.json()["size_bytes"] == path.stat().st_size
+    assert len(verified.json()["sha256"]) == 64
+    path.write_bytes(b"corrupt")
+    assert client.post("/api/v1/backup/file/verify", json={
+        "passphrase": BACKUP_PASSWORD,
+        "path": str(path),
+    }).status_code == 400
+
+
+def test_backup_delete_requires_reauthentication_and_removes_recorded_file(
+    tmp_path
+):
+    client, database, secret, _ = create_client(tmp_path)
+    owner_id, _ = unlock_database_key(database, PASSWORD)
+    app_module.IdentityStore(Path(f"{database}.identity"), owner_id).create(secret)
+    path = tmp_path / "delete-me.llbackup"
+    assert client.post("/api/v1/backup/file", json={
+        "passphrase": BACKUP_PASSWORD,
+        "path": str(path),
+    }).status_code == 204
+    verification = client.post("/api/v1/backup/file/verify", json={
+        "passphrase": BACKUP_PASSWORD, "path": str(path),
+    }).json()
+    assert client.post("/api/v1/backup/saved", json={
+        "path": str(path), "passphrase": BACKUP_PASSWORD, "sha256": verification["sha256"],
+    }).status_code == 200
+    step = int(time.time() // 30) * 30
+    denied = client.request("DELETE", "/api/v1/backup/history", json={
+        "path": str(path),
+        "password": PASSWORD,
+        "code": "000000",
+    })
+    assert denied.status_code in (400, 401)
+    assert path.exists()
+    accepted = client.request("DELETE", "/api/v1/backup/history", json={
+        "path": str(path),
+        "password": PASSWORD,
+        "code": pyotp.TOTP(secret).at(step),
+    })
+    assert accepted.status_code == 204, accepted.text
+    assert not path.exists()
+    assert client.get("/api/v1/backup/history").json() == []
+    assert client.request("DELETE", "/api/v1/backup/history", json={
+        "path": str(path),
+        "password": PASSWORD,
+        "code": pyotp.TOTP(secret).at(step + 30),
+    }).status_code == 409
+
+
+def test_backup_history_refuses_arbitrary_paths_without_verified_backup(tmp_path):
+    client, database, _, _ = create_client(tmp_path)
+    arbitrary = tmp_path / "important.sqlite3"
+    arbitrary.write_bytes(b"not a LifeLedger backup")
+    digest = hashlib.sha256(arbitrary.read_bytes()).hexdigest()
+    result = client.post("/api/v1/backup/saved", json={
+        "path": str(arbitrary),
+        "passphrase": BACKUP_PASSWORD,
+        "sha256": digest,
+    })
+    assert result.status_code == 400
+    assert arbitrary.exists()
+    assert client.post("/api/v1/backup/saved", json={
+        "path": str(database),
+        "passphrase": BACKUP_PASSWORD,
+        "sha256": hashlib.sha256(database.read_bytes()).hexdigest(),
+    }).status_code == 400
+    assert database.exists()
+
+
+def test_backup_catalog_lists_only_compatible_files_after_restore(tmp_path):
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    source, database, secret, _ = create_client(source_dir)
+    first = source_dir / "first.llbackup"
+    second = source_dir / "second.llbackup"
+    invalid = source_dir / "invalid.llbackup"
+    for path in (first, second):
+        assert source.post("/api/v1/backup/file", json={
+            "passphrase": BACKUP_PASSWORD,
+            "path": str(path),
+        }).status_code == 204
+    invalid.write_bytes(b"not-a-backup")
+    recovered = TestClient(create_app(tmp_path / "recovered.sqlite3", dev_api=True))
+    assert recovered.post("/api/v1/backup/file/recover", json={
+        "passphrase": BACKUP_PASSWORD,
+        "path": str(second),
+    }).status_code == 204
+    login = recovered.post("/api/v1/owner/unlock", json={
+        "password": PASSWORD,
+        "code": pyotp.TOTP(secret).at((int(time.time() // 30) + 1) * 30),
+    })
+    assert login.status_code == 200, login.text
+    recovered.headers["Authorization"] = f"Bearer {login.json()['access_token']}"
+    catalog = recovered.post("/api/v1/backup/file/catalog", json={
+        "passphrase": BACKUP_PASSWORD,
+        "paths": [str(first), str(second), str(invalid)],
+    })
+    assert catalog.status_code == 200, catalog.text
+    assert {Path(item["path"]).name for item in catalog.json()} == {
+        "first.llbackup", "second.llbackup"
+    }
 
 
 def test_offline_health_record_journey_and_encrypted_backup_restore(tmp_path, monkeypatch):

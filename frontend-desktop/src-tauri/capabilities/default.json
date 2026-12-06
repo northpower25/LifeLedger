@@ -8,7 +8,6 @@
     "core:window:allow-close",
     "dialog:allow-save",
     "dialog:allow-open",
-    "fs:allow-write-text-file",
-    "fs:allow-remove"
+    "fs:allow-write-text-file"
   ]
 }
