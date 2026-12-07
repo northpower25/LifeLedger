@@ -1898,6 +1898,36 @@ export default function App() {
         ? "windows" : ownerStatus.additional_password_registered ? "password" : "recovery"
       : "password"
   );
+  const chooseFactor = (value: string) => {
+    const [kind, id] = value.split(":");
+    if (kind === "passkey") {
+      setLoginSecondFactor("passkey");
+      setSelectedPasskeyId(id);
+    } else if (kind === "totp") {
+      setLoginSecondFactor("totp");
+      setSelectedTotpId(id);
+    }
+  };
+  const factorOptions = [
+    ...(ownerStatus?.passkeys ?? []).map((item) => ({
+      kind: "passkey" as const,
+      id: item.id,
+      label: `${text("factorPasskey")}: ${item.label}`,
+    })),
+    ...(ownerStatus?.totps ?? []).map((item) => ({
+      kind: "totp" as const,
+      id: item.id,
+      label: `${text("factorTotp")}: ${item.label}`,
+    })),
+  ];
+  const secondFactorValue =
+    `${loginSecondFactor}:${loginSecondFactor === "passkey" ? selectedPasskeyId : selectedTotpId}`;
+  const thirdFactorOptions = factorOptions.filter(
+    (item) => item.kind !== loginSecondFactor
+  );
+  const thirdFactorValue = loginSecondFactor === "passkey"
+    ? `totp:${selectedTotpId}`
+    : `passkey:${selectedPasskeyId}`;
 
   return (
     <main className={`workspace-${workspace}`}>
@@ -2061,56 +2091,33 @@ export default function App() {
                 && <option value="windows">{text("windowsHelloLogin")}</option>}
             </select>
           </label>
-          {ownerStatus.mfa_policy === "passkey_totp_any" && (
-            <label>{text("selectSecondFactor")}
-              <select
-                value={`${loginSecondFactor}:${loginSecondFactor === "passkey" ? selectedPasskeyId : selectedTotpId}`}
-                onChange={(event) => {
-                  const [kind, id] = event.target.value.split(":");
-                  if (kind === "passkey") {
-                    setLoginSecondFactor("passkey");
-                    setSelectedPasskeyId(id);
-                  } else if (kind === "totp") {
-                    setLoginSecondFactor("totp");
-                    setSelectedTotpId(id);
-                  }
-                }}
-              >
-                {ownerStatus.passkeys?.map((item) =>
-                  <option key={`passkey:${item.id}`} value={`passkey:${item.id}`}>
-                    {text("factorPasskey")}: {item.label}
-                  </option>)}
-                {ownerStatus.totps?.map((item) =>
-                  <option key={`totp:${item.id}`} value={`totp:${item.id}`}>
-                    {text("factorTotp")}: {item.label}
-                  </option>)}
+          <label>{text("selectSecondFactor")}
+            <select value={secondFactorValue} onChange={(event) =>
+              chooseFactor(event.target.value)}>
+              {factorOptions.filter((item) =>
+                ownerStatus.mfa_policy !== "passkey"
+                || item.kind === "passkey"
+              ).filter((item) =>
+                ownerStatus.mfa_policy !== "totp"
+                || item.kind === "totp"
+              ).map((item) =>
+                <option key={`${item.kind}:${item.id}`}
+                  value={`${item.kind}:${item.id}`}>{item.label}</option>)}
+            </select>
+          </label>
+          {ownerStatus.mfa_policy === "passkey_totp" && thirdFactorOptions.length > 0 && (
+            <label>{text("selectThirdFactor")}
+              <select value={thirdFactorValue} onChange={(event) => {
+                const [kind, id] = event.target.value.split(":");
+                if (kind === "passkey") setSelectedPasskeyId(id);
+                if (kind === "totp") setSelectedTotpId(id);
+              }}>
+                {thirdFactorOptions.map((item) =>
+                  <option key={`${item.kind}:${item.id}`}
+                    value={`${item.kind}:${item.id}`}>{item.label}</option>)}
               </select>
             </label>
           )}
-          {(ownerStatus.mfa_policy === "passkey"
-            || ownerStatus.mfa_policy === "passkey_totp"
-            || (ownerStatus.mfa_policy === "passkey_totp_any" && loginSecondFactor === "passkey"))
-            && ownerStatus.passkeys?.length ? (
-            <label>{text("selectPasskey")}
-              <select value={selectedPasskeyId}
-                onChange={(event) => setSelectedPasskeyId(event.target.value)}>
-                {ownerStatus.passkeys.map((credential) =>
-                  <option key={credential.id} value={credential.id}>{credential.label}</option>)}
-              </select>
-            </label>
-          ) : null}
-          {(ownerStatus.mfa_policy === "totp"
-            || ownerStatus.mfa_policy === "passkey_totp"
-            || (ownerStatus.mfa_policy === "passkey_totp_any" && loginSecondFactor === "totp"))
-            && ownerStatus.totps?.length ? (
-            <label>{text("selectTotp")}
-              <select value={selectedTotpId}
-                onChange={(event) => setSelectedTotpId(event.target.value)}>
-                {ownerStatus.totps.map((credential) =>
-                  <option key={credential.id} value={credential.id}>{credential.label}</option>)}
-              </select>
-            </label>
-          ) : null}
           {activeLoginMethod === "windows" && isTauri() && ownerStatus.windows_registered ? (
             <form onSubmit={(event) => { event.preventDefault(); void unlockWithWindows(); }}>
               {ownerStatus.mfa_policy !== "passkey" && (ownerStatus.mfa_policy !== "passkey_totp_any" || loginSecondFactor === "totp") && <label>{text("totp")}<input required inputMode="numeric" pattern="[0-9]{6}" value={totp} onChange={(event) => setTotp(event.target.value)} /></label>}
@@ -2973,27 +2980,36 @@ export default function App() {
               <label>{text(sessionMethod === "recovery" ? "recoveryLogin" : "currentPassword")}<PasswordInput normalize value={securityPassword}
                 onChange={setSecurityPassword} errorMessage={text("passwordLengthError")} /></label>
             )}
-            {credentialDialogStep === 0 && ownerStatus?.passkeys?.length ? <label>{text("selectPasskey")}<select
-              value={selectedPasskeyId} onChange={(event) => setSelectedPasskeyId(event.target.value)}>
-              {ownerStatus.passkeys.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-            </select></label> : null}
-            {credentialDialogStep === 0 && ownerStatus?.totps?.length ? <label>{text("selectTotp")}<select
-              value={selectedTotpId} onChange={(event) => setSelectedTotpId(event.target.value)}>
-              {ownerStatus.totps.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-            </select></label> : null}
+            {credentialDialogStep === 0 && (
+              <label>{text("selectSecondFactor")}
+                <select value={secondFactorValue} onChange={(event) =>
+                  chooseFactor(event.target.value)}>
+                  {factorOptions.map((item) =>
+                    <option key={`${item.kind}:${item.id}`}
+                      value={`${item.kind}:${item.id}`}>{item.label}</option>)}
+                </select>
+              </label>
+            )}
+            {credentialDialogStep === 0
+              && ownerStatus?.mfa_policy === "passkey_totp"
+              && thirdFactorOptions.length > 0 && (
+              <label>{text("selectThirdFactor")}
+                <select value={thirdFactorValue} onChange={(event) => {
+                  const [kind, id] = event.target.value.split(":");
+                  if (kind === "passkey") setSelectedPasskeyId(id);
+                  if (kind === "totp") setSelectedTotpId(id);
+                }}>
+                  {thirdFactorOptions.map((item) =>
+                    <option key={`${item.kind}:${item.id}`}
+                      value={`${item.kind}:${item.id}`}>{item.label}</option>)}
+                </select>
+              </label>
+            )}
             {credentialDialogStep === 0 && (ownerStatus?.mfa_policy === "totp"
               || ownerStatus?.mfa_policy === "passkey_totp"
               || (ownerStatus?.mfa_policy === "passkey_totp_any" && loginSecondFactor === "totp")) && (
               <label>{text("freshTotp")}<input required inputMode="numeric" pattern="[0-9]{6}"
                 value={securityCode} onChange={(event) => setSecurityCode(event.target.value)} /></label>
-            )}
-            {credentialDialogStep === 0 && ownerStatus?.mfa_policy === "passkey_totp_any" && (
-              <label>{text("reauthSecondFactor")}<select
-                value={loginSecondFactor}
-                onChange={(event) => setLoginSecondFactor(event.target.value as "passkey" | "totp")}>
-                <option value="passkey">{text("factorPasskey")}</option>
-                <option value="totp">{text("factorTotp")}</option>
-              </select></label>
             )}
             {credentialDialogStep === 0 && credentialDialog === "passkey" && (
               <label>{text("newPasskeyLabel")}<input value={newPasskeyLabel}
@@ -3127,14 +3143,28 @@ export default function App() {
                   <label>{text(sessionMethod === "recovery" ? "recoveryLogin" : "currentPassword")}<PasswordInput normalize value={securityPassword}
                     onChange={setSecurityPassword} errorMessage={text("passwordLengthError")} /></label>
                 )}
-                {ownerStatus?.passkeys?.length ? <label>{text("selectPasskey")}<select
-                  value={selectedPasskeyId} onChange={(event) => setSelectedPasskeyId(event.target.value)}>
-                  {ownerStatus.passkeys.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-                </select></label> : null}
-                {ownerStatus?.totps?.length ? <label>{text("selectTotp")}<select
-                  value={selectedTotpId} onChange={(event) => setSelectedTotpId(event.target.value)}>
-                  {ownerStatus.totps.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-                </select></label> : null}
+                <label>{text("selectSecondFactor")}
+                  <select value={secondFactorValue}
+                    onChange={(event) => chooseFactor(event.target.value)}>
+                    {factorOptions.map((item) =>
+                      <option key={`${item.kind}:${item.id}`}
+                        value={`${item.kind}:${item.id}`}>{item.label}</option>)}
+                  </select>
+                </label>
+                {ownerStatus?.mfa_policy === "passkey_totp"
+                  && thirdFactorOptions.length > 0 && (
+                  <label>{text("selectThirdFactor")}
+                    <select value={thirdFactorValue} onChange={(event) => {
+                      const [kind, id] = event.target.value.split(":");
+                      if (kind === "passkey") setSelectedPasskeyId(id);
+                      if (kind === "totp") setSelectedTotpId(id);
+                    }}>
+                      {thirdFactorOptions.map((item) =>
+                        <option key={`${item.kind}:${item.id}`}
+                          value={`${item.kind}:${item.id}`}>{item.label}</option>)}
+                    </select>
+                  </label>
+                )}
                 {ownerStatus?.mfa_policy !== "passkey" && (
                   <label>{text("freshTotp")}<input inputMode="numeric" pattern="[0-9]{6}"
                     value={securityCode} onChange={(event) => setSecurityCode(event.target.value)} /></label>
@@ -3200,26 +3230,28 @@ export default function App() {
                   onChange={setRestorePassword} errorMessage={text("passwordLengthError")} /></label>
                 {replacementBackup && (
                   <>
-                    {ownerStatus?.mfa_policy === "passkey_totp_any" && (
-                      <label>{text("reauthSecondFactor")}<select
-                        value={loginSecondFactor}
-                        onChange={(event) => setLoginSecondFactor(event.target.value as "passkey" | "totp")}>
-                        <option value="passkey">{text("factorPasskey")}</option>
-                        <option value="totp">{text("factorTotp")}</option>
-                      </select></label>
+                    <label>{text("selectSecondFactor")}
+                      <select value={secondFactorValue}
+                        onChange={(event) => chooseFactor(event.target.value)}>
+                        {factorOptions.map((item) =>
+                          <option key={`${item.kind}:${item.id}`}
+                            value={`${item.kind}:${item.id}`}>{item.label}</option>)}
+                      </select>
+                    </label>
+                    {ownerStatus?.mfa_policy === "passkey_totp"
+                      && thirdFactorOptions.length > 0 && (
+                      <label>{text("selectThirdFactor")}
+                        <select value={thirdFactorValue} onChange={(event) => {
+                          const [kind, id] = event.target.value.split(":");
+                          if (kind === "passkey") setSelectedPasskeyId(id);
+                          if (kind === "totp") setSelectedTotpId(id);
+                        }}>
+                          {thirdFactorOptions.map((item) =>
+                            <option key={`${item.kind}:${item.id}`}
+                              value={`${item.kind}:${item.id}`}>{item.label}</option>)}
+                        </select>
+                      </label>
                     )}
-                    {ownerStatus?.passkeys?.length ? <label>{text("selectPasskey")}<select
-                      value={selectedPasskeyId}
-                      onChange={(event) => setSelectedPasskeyId(event.target.value)}>
-                      {ownerStatus.passkeys.map((item) =>
-                        <option key={item.id} value={item.id}>{item.label}</option>)}
-                    </select></label> : null}
-                    {ownerStatus?.totps?.length ? <label>{text("selectTotp")}<select
-                      value={selectedTotpId}
-                      onChange={(event) => setSelectedTotpId(event.target.value)}>
-                      {ownerStatus.totps.map((item) =>
-                        <option key={item.id} value={item.id}>{item.label}</option>)}
-                    </select></label> : null}
                     {sessionMethod !== "windows" && <label>{text(sessionMethod === "recovery" ? "recoveryLogin" : "currentPassword")}<PasswordInput normalize
                       value={replacementPassword} onChange={setReplacementPassword}
                       errorMessage={text("passwordLengthError")} /></label>}

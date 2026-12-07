@@ -218,6 +218,44 @@ test("burger menu separates patient view and guided security settings", async ()
   expect(screen.getByText(/Primäre Anmeldung/)).toBeTruthy();
 });
 
+test("2FA uses one credential dropdown and 3FA restricts the second to the other kind", async () => {
+  mocks.tauri = true;
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") return {
+      owner_exists: true,
+      owner_confirmed: true,
+      credential_kind: "password",
+      mfa_policy: "passkey_totp",
+      passkeys: [
+        { id: "old-passkey", label: "Old passkey", credential_id: "old", created_at: "2026-01-01T00:00:00Z" },
+        { id: "new-passkey", label: "New passkey", credential_id: "new", created_at: "2026-01-02T00:00:00Z" },
+      ],
+      totps: [
+        { id: "old-totp", label: "Old TOTP", created_at: "2026-01-01T00:00:00Z" },
+        { id: "new-totp", label: "New TOTP", created_at: "2026-01-02T00:00:00Z" },
+      ],
+    };
+    if (path === "/owner/passkey/login/challenge") return {
+      credential_id: "new", challenge: "challenge",
+    };
+    if (path === "/owner/passkey/login") return { access_token: "token" };
+    if (path === "/patients" || path === "/backup/history") return [];
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  const second = await screen.findByLabelText("2FA-Nachweis auswählen") as HTMLSelectElement;
+  expect([...second.options].map((option) => option.text)).toEqual([
+    "Passkey: Old passkey",
+    "Passkey: New passkey",
+    "TOTP-Authenticator: Old TOTP",
+    "TOTP-Authenticator: New TOTP",
+  ]);
+  const third = screen.getByLabelText("3FA-Nachweis auswählen") as HTMLSelectElement;
+  expect([...third.options].every((option) => option.text.startsWith("TOTP-Authenticator:"))).toBe(true);
+  fireEvent.change(second, { target: { value: "totp:new-totp" } });
+  expect([...third.options].every((option) => option.text.startsWith("Passkey:"))).toBe(true);
+});
+
 test("Windows login reauthenticates replacement with Hello and TOTP, not a password", async () => {
   mocks.tauri = true;
   mocks.open.mockResolvedValue("C:\\synthetic.llbackup");
