@@ -1634,22 +1634,51 @@ components:
       title: AddTotpRequest
     AdditionalPasswordRegistration:
       properties:
-        challenge:
+        password:
           type: string
-          maxLength: 512
-          minLength: 32
-          title: Challenge
-        signature:
-          type: string
-          maxLength: 1024
-          minLength: 256
-          title: Signature
-        code:
+          maxLength: 256
+          minLength: 14
+          title: Password
+        password_proof:
           anyOf:
           - type: string
-            pattern: ^\d{6}$
+            maxLength: 256
+            minLength: 14
           - type: 'null'
-          title: Code
+          title: Password Proof
+        windows_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Windows Challenge
+        windows_signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Windows Signature
+        challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Challenge
+        signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Signature
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
         passkey_challenge:
           anyOf:
           - type: string
@@ -1663,26 +1692,20 @@ components:
             type: object
           - type: 'null'
           title: Passkey Response
-        passkey_credential_id:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Passkey Credential Id
         totp_credential_id:
           anyOf:
           - type: string
           - type: 'null'
           title: Totp Credential Id
-        password:
-          type: string
-          maxLength: 256
-          minLength: 14
-          title: Password
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
       additionalProperties: false
       type: object
       required:
-      - challenge
-      - signature
       - password
       title: AdditionalPasswordRegistration
     BackupCatalogRequest:
