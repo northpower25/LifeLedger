@@ -1430,6 +1430,8 @@ def test_legacy_database_requires_explicit_reset_before_setup_or_recovery(tmp_pa
         "mfa_policy": "totp",
         "passkeys": [],
         "totps": [],
+        "removable_passkey_ids": [],
+        "removable_totp_ids": [],
     }
     assert client.post("/api/v1/owner/setup", json={
         "display_name": "Synthetic Owner",
@@ -2027,6 +2029,7 @@ def test_recover_backup_into_empty_database_without_owner(tmp_path):
         "additional_password_registered": False,
         "passkey_registered": False, "mfa_policy": "totp",
         "passkeys": [], "totps": [],
+        "removable_passkey_ids": [], "removable_totp_ids": [],
     }
     assert recovered.get("/api/v1/patients").status_code == 401
     unlock = recovered.post("/api/v1/owner/unlock", json={

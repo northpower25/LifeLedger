@@ -169,6 +169,24 @@ def test_passkey_or_totp_policy_accepts_either_factor(tmp_path, local_protection
     )
 
 
+def test_passkey_only_does_not_expose_unregistered_totp(
+    tmp_path, local_protection
+):
+    store = IdentityStore(tmp_path / "identity", str(uuid.uuid4()))
+    store.create(pyotp.random_base32())
+    key = ec.generate_private_key(ec.SECP256R1())
+    challenge = os.urandom(32)
+    store.install_passkey(
+        verify_registration(
+            registration(key, challenge),
+            challenge=challenge, rp_id=RP_ID, origin=ORIGIN,
+        ),
+        "passkey",
+    )
+    assert store.totps() == []
+    assert store.passkeys()
+
+
 @pytest.mark.parametrize(
     ("start", "target"),
     [

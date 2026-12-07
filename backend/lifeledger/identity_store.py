@@ -481,6 +481,8 @@ class IdentityStore:
             record["passkeys"].append(self._passkey_record(
                 credential, label if not record["passkeys"] else label
             ))
+            if policy == "passkey":
+                record["totps"] = []
             self._write(record)
 
     @staticmethod
@@ -515,7 +517,10 @@ class IdentityStore:
                     "credential_id": item["credential_id"],
                     "created_at": item["created_at"],
                 }
-                for item in self._read()["passkeys"]
+                for item in sorted(
+                    self._read()["passkeys"],
+                    key=lambda item: (item["created_at"], item["id"]),
+                )
             ]
 
     def passkey_hardware_id(self, credential_id: str | None = None) -> bytes:
@@ -532,7 +537,10 @@ class IdentityStore:
                     "label": item["label"],
                     "created_at": item["created_at"],
                 }
-                for item in self._read()["totps"]
+                for item in sorted(
+                    self._read()["totps"],
+                    key=lambda item: (item["created_at"], item["id"]),
+                )
             ]
 
     def rename_totp(self, credential_id: str, label: str) -> None:
@@ -651,6 +659,34 @@ class IdentityStore:
             self._ensure_lockout_safe(record, totps=remaining)
             record["totps"] = remaining
             self._write(record)
+
+    def can_remove_totp(self, credential_id: str) -> bool:
+        with self._lock:
+            record = self._read()
+            remaining = [
+                item for item in record["totps"] if item["id"] != credential_id
+            ]
+            if len(remaining) == len(record["totps"]):
+                return False
+            try:
+                self._ensure_lockout_safe(record, totps=remaining)
+            except ValueError:
+                return False
+            return True
+
+    def can_remove_passkey(self, credential_id: str) -> bool:
+        with self._lock:
+            record = self._read()
+            remaining = [
+                item for item in record["passkeys"] if item["id"] != credential_id
+            ]
+            if len(remaining) == len(record["passkeys"]):
+                return False
+            try:
+                self._ensure_lockout_safe(record, passkeys=remaining)
+            except ValueError:
+                return False
+            return True
 
     @staticmethod
     def _ensure_lockout_safe(

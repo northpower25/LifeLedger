@@ -2987,6 +2987,16 @@ components:
             type: object
           type: array
           title: Totps
+        removable_passkey_ids:
+          items:
+            type: string
+          type: array
+          title: Removable Passkey Ids
+        removable_totp_ids:
+          items:
+            type: string
+          type: array
+          title: Removable Totp Ids
       type: object
       required:
       - owner_exists

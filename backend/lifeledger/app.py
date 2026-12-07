@@ -1028,6 +1028,8 @@ class OwnerStatusResponse(BaseModel):
     mfa_policy: Literal["totp", "passkey", "passkey_totp_any", "passkey_totp"] = "totp"
     passkeys: list[dict[str, str]] = Field(default_factory=list)
     totps: list[dict[str, str]] = Field(default_factory=list)
+    removable_passkey_ids: list[str] = Field(default_factory=list)
+    removable_totp_ids: list[str] = Field(default_factory=list)
 
 
 class SqlcipherDiagnosticResponse(BaseModel):
@@ -2344,6 +2346,8 @@ def create_app(
         passkey_registered = False
         passkeys: list[dict[str, str]] = []
         totps: list[dict[str, str]] = []
+        removable_passkey_ids: list[str] = []
+        removable_totp_ids: list[str] = []
         mfa_policy: Literal["totp", "passkey", "passkey_totp_any", "passkey_totp"] = "totp"
         if owner_exists:
             mfa_policy = read_bootstrap_mfa_policy(db_path)
@@ -2353,6 +2357,12 @@ def create_app(
                 windows_registered = identity.has_windows_binding()
                 passkeys = identity.passkeys()
                 totps = identity.totps()
+                removable_passkey_ids = [
+                    item["id"] for item in passkeys if identity.can_remove_passkey(item["id"])
+                ]
+                removable_totp_ids = [
+                    item["id"] for item in totps if identity.can_remove_totp(item["id"])
+                ]
                 try:
                     policy, _ = identity.passkey_info()
                     passkey_registered = True
@@ -2379,6 +2389,8 @@ def create_app(
             mfa_policy=mfa_policy,
             passkeys=passkeys,
             totps=totps,
+            removable_passkey_ids=removable_passkey_ids,
+            removable_totp_ids=removable_totp_ids,
         )
 
     @app.post("/api/v1/owner/passkey/login/challenge", tags=["Owner"])
