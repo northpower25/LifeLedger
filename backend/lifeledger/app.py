@@ -462,8 +462,29 @@ class WindowsLoginRequest(BaseModel):
     totp_credential_id: str | None = None
 
 
-class AdditionalPasswordRegistration(WindowsLoginRequest):
+class AdditionalPasswordRegistration(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     password: NEW_PASSWORD
+    password_proof: PASSWORD | None = None
+    windows_challenge: Annotated[
+        str, StringConstraints(min_length=32, max_length=512)
+    ] | None = None
+    windows_signature: Annotated[
+        str, StringConstraints(min_length=256, max_length=1024)
+    ] | None = None
+    challenge: Annotated[
+        str, StringConstraints(min_length=32, max_length=512)
+    ] | None = None
+    signature: Annotated[
+        str, StringConstraints(min_length=256, max_length=1024)
+    ] | None = None
+    passkey_credential_id: str | None = None
+    passkey_challenge: Annotated[
+        str, StringConstraints(min_length=32, max_length=512)
+    ] | None = None
+    passkey_response: dict[str, Any] | None = None
+    totp_credential_id: str | None = None
+    code: Annotated[str, StringConstraints(pattern=r"^\d{6}$")] | None = None
 
 
 class SetupResume(BaseModel):
@@ -2197,7 +2218,7 @@ def create_app(
             owner = _owner_row(connection)
             if owner is None or owner["owner_id"] != session.owner_id:
                 raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
-            if session.method == "windows":
+            if request.windows_challenge is not None or request.windows_signature is not None:
                 binding = identity.windows_binding()
                 if request.windows_challenge is None or request.windows_signature is None:
                     raise HTTPException(
@@ -2215,6 +2236,10 @@ def create_app(
                     raise HTTPException(
                         status.HTTP_401_UNAUTHORIZED, "windows_authentication_failed"
                     )
+            elif session.method == "windows":
+                raise HTTPException(
+                    status.HTTP_400_BAD_REQUEST, "windows_hello_proof_required"
+                )
             elif (
                 request.password is None
                 or unlock_owner_credential(owner, request.password, session.key) is None
@@ -2742,6 +2767,7 @@ def create_app(
             challenge = hello_challenges.issue(
                 session.owner_id, binding["credential_id"], "reauthenticate",
                 binding["public_key"], binding["algorithm"],
+                binding=session.challenge_binding,
             )
         except (OSError, RuntimeError, ValueError) as exc:
             raise HTTPException(
@@ -2846,13 +2872,35 @@ def create_app(
 
     @app.post("/api/v1/owner/security/totp/options", tags=["Owner"])
     def add_totp_options(session: SessionDependency) -> dict[str, str]:
+        with transaction(db_path, session.key) as connection:
+            owner = _owner_row(connection)
+            if owner is None or owner["owner_id"] != session.owner_id:
+                raise HTTPException(
+                    status.HTTP_401_UNAUTHORIZED, "invalid_credentials"
+                )
+            owner_created = connection.execute(
+                "SELECT event_id, payload FROM audit WHERE owner_id = ? "
+                "AND event_type = 'OWNER_CREATED' ORDER BY rowid ASC LIMIT 1",
+                (session.owner_id,),
+            ).fetchone()
+            display_name = session.owner_id
+            if owner_created is not None:
+                try:
+                    display_name = _open(
+                        session.key,
+                        "audit",
+                        owner_created["event_id"],
+                        owner_created["payload"],
+                    )["display_name"]
+                except (KeyError, ValueError, TypeError):
+                    pass
         secret = pyotp.random_base32()
         credential_id = str(uuid.uuid4())
         return {
             "credential_id": credential_id,
             "secret": secret,
             "uri": pyotp.TOTP(secret).provisioning_uri(
-                name="Additional authenticator", issuer_name="LifeLedger"
+                name=display_name, issuer_name="LifeLedger"
             ),
         }
 
@@ -3122,50 +3170,20 @@ def create_app(
     ) -> dict[str, str | None]:
         try:
             identity = IdentityStore(identity_path, session.owner_id)
-            binding = identity.windows_binding()
-            challenge = b64decode(request.challenge)
-            signature = b64decode(request.signature)
-            if not hello_challenges.verify(
-                challenge, signature, session.owner_id, binding["credential_id"],
-                "reauthenticate", binding["public_key"],
-            ):
-                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "windows_authentication_failed")
-            try:
-                policy, _ = identity.passkey_info()
-            except IdentityStoreError:
-                if request.code is None or not identity.verify_and_consume(request.code):
-                    raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code")
-            else:
-                if (
-                    policy == "passkey_totp_any"
-                    and (
-                        request.passkey_challenge is None
-                        or request.passkey_response is None
-                    )
-                ):
-                    if request.code is None or not identity.verify_totp_for_any_policy(
-                        request.code,
-                        credential_id=request.totp_credential_id,
-                    ):
-                        raise HTTPException(
-                            status.HTTP_401_UNAUTHORIZED, "invalid_mfa_code"
-                        )
-                elif request.passkey_challenge is None or request.passkey_response is None:
-                    raise HTTPException(
-                        status.HTTP_400_BAD_REQUEST, "passkey_proof_required"
-                    )
-                elif not identity.verify_passkey_factors(
-                    request.passkey_response,
-                    challenge=b64decode(request.passkey_challenge),
-                    ceremonies=passkey_ceremonies,
-                    purpose="reauthenticate",
-                    code=request.code,
-                    credential_id=request.passkey_credential_id,
+            verify_session_reauthentication(
+                session,
+                SecurityReauthRequest(
+                    password=request.password_proof,
+                    windows_challenge=request.windows_challenge or request.challenge,
+                    windows_signature=request.windows_signature or request.signature,
+                    passkey_credential_id=request.passkey_credential_id,
+                    passkey_challenge=request.passkey_challenge,
+                    passkey_response=request.passkey_response,
                     totp_credential_id=request.totp_credential_id,
-                ):
-                    raise HTTPException(
-                        status.HTTP_401_UNAUTHORIZED, "passkey_authentication_failed"
-                    )
+                    code=request.code,
+                ),
+                identity,
+            )
             if read_bootstrap_credential_kind(db_path) != "recovery":
                 raise HTTPException(status.HTTP_409_CONFLICT, "password_setup_not_available")
             if read_additional_password_wrapper(db_path) is not None:

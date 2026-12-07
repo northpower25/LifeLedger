@@ -893,8 +893,9 @@ export default function App() {
           body: JSON.stringify({
             password: newLocalPassword,
             ...proof,
-            challenge: windowsChallenge,
-            signature: windowsSignature,
+            password_proof: sessionMethod === "windows" ? undefined : securityPassword,
+            windows_challenge: windowsChallenge,
+            windows_signature: windowsSignature,
           }),
         },
         token,
@@ -2968,7 +2969,7 @@ export default function App() {
                 <li>{text("helloDialogStep3")}</li>
               </ol>
             )}
-            {sessionMethod !== "windows" && credentialDialogStep === 0 && (
+            {sessionMethod !== "windows" && (
               <label>{text(sessionMethod === "recovery" ? "recoveryLogin" : "currentPassword")}<PasswordInput normalize value={securityPassword}
                 onChange={setSecurityPassword} errorMessage={text("passwordLengthError")} /></label>
             )}

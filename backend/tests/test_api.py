@@ -2041,6 +2041,15 @@ def test_recover_backup_into_empty_database_without_owner(tmp_path):
     assert recovered.get("/api/v1/patients").json()[0]["id"] == patient["id"]
 
 
+def test_additional_totp_uses_owner_display_name(tmp_path):
+    client, _, _, _ = create_client(tmp_path)
+    result = client.post(
+        "/api/v1/owner/security/totp/options", json={}
+    )
+    assert result.status_code == 200, result.text
+    assert "LifeLedger:Synthetic%20Owner" in result.json()["uri"]
+
+
 def test_recovery_refuses_existing_owner_without_changing_data(tmp_path):
     source_dir = tmp_path / "source"
     source_dir.mkdir()
