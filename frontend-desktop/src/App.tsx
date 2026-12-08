@@ -1549,8 +1549,8 @@ export default function App() {
       }, token);
       setReplacementBackup(backupBase64);
       setReplacementConfirmed(false);
-    } catch {
-      setBackupError(text("recoveryFailed"));
+    } catch (cause) {
+      setBackupError(`${text("recoveryFailed")} (${errorCode(cause)})`);
     } finally {
       setReplacementBusy(false);
     }
@@ -1679,13 +1679,22 @@ export default function App() {
       setBackupFilePath("");
       setReplacementPassword("");
       setReplacementCode("");
-      setOwnerStatus(await api<OwnerStatus>("/owner/status"));
+      setBackupDialog(null);
+      setSelectedBackup(null);
+      setPendingBackupRemoval(null);
+      setReplacementConfirmed(false);
+      setBackupError("");
       setLoginMethod(null);
       setPassword("");
       setTotp("");
       setRecoveryStatus(text("recoverySucceeded"));
-    } catch {
-      setBackupError(text("replacementFailed"));
+      try {
+        setOwnerStatus(await api<OwnerStatus>("/owner/status"));
+      } catch (cause) {
+        setError(`${text("error")} (${errorCode(cause)})`);
+      }
+    } catch (cause) {
+      setBackupError(`${text("replacementFailed")} (${errorCode(cause)})`);
     } finally {
       setReplacementBusy(false);
     }
@@ -3247,6 +3256,7 @@ export default function App() {
                   <li>{text("restoreDialogStep3")}</li>
                 </ol>
                 <p className="warning" role="alert">{text("replacementWarning")}</p>
+                {backupError && <p className="error" role="alert">{backupError}</p>}
                 {!selectedBackup && <button type="button" onClick={() => void chooseBackupFile()}>{text("chooseBackupFile")}</button>}
                 {(selectedBackup || backupFilePath) && <code className="secret">{selectedBackup?.path ?? backupFilePath}</code>}
                 <label>{text("backupPassword")}<PasswordInput value={restorePassword}

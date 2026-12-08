@@ -295,6 +295,106 @@ test("Windows login reauthenticates replacement with Hello and TOTP, not a passw
       }),
     }), "windows-token",
   ));
+  expect(await screen.findByText(/Backup wiederhergestellt/)).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Backup wiederherstellen" })).toBeNull();
+});
+
+test("shows backend restore errors without discarding the replacement form", async () => {
+  mocks.tauri = true;
+  mocks.open.mockResolvedValue("C:\\synthetic.llbackup");
+  mocks.invoke.mockResolvedValue({ signature: "signature" });
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") return {
+      owner_exists: true, owner_confirmed: true, credential_kind: "recovery",
+      windows_registered: true,
+    };
+    if (path === "/owner/windows/login/challenge" || path === "/backup/windows/challenge")
+      return { credential_id: "id", challenge: "challenge" };
+    if (path === "/owner/windows/login") return { access_token: "windows-token" };
+    if (path === "/backup/history" || path === "/patients") return [];
+    if (path === "/backup/file/validate") return undefined;
+    if (path === "/backup/file/replace") throw new Error("invalid_backup");
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Authenticator-Code"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByRole("button", { name: "Windows Hello" }));
+  await screen.findByRole("button", { name: "Backup-Datei auswählen" });
+  fireEvent.click(screen.getByRole("button", { name: "Backup-Datei auswählen" }));
+  await screen.findByText("C:\\synthetic.llbackup");
+  const restore = screen.getByRole("button", { name: "Backup-Datei wiederherstellen" }).closest("form")!;
+  fireEvent.change(within(restore).getByLabelText("Backup-Passphrase"), {
+    target: { value: "Synthetic-backup-passphrase1" },
+  });
+  fireEvent.submit(restore);
+  const replace = (await screen.findByRole("button", { name: "Lokale Daten ersetzen" })).closest("form")!;
+  fireEvent.change(within(replace).getByLabelText("Neuer Authenticator-Code des aktuellen Owners"), {
+    target: { value: "234567" },
+  });
+  fireEvent.click(within(replace).getByRole("checkbox"));
+  fireEvent.submit(replace);
+  expect(await screen.findByText(/invalid_backup/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Lokale Daten ersetzen" })).toBeTruthy();
+});
+
+test("successful restore closes the settings dialog after Passkey and Windows Hello", async () => {
+  mocks.tauri = true;
+  mocks.invoke.mockResolvedValue({ signature: "signature" });
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") return {
+      owner_exists: true,
+      owner_confirmed: true,
+      credential_kind: "recovery",
+      windows_registered: true,
+      passkey_registered: true,
+      mfa_policy: "passkey_totp",
+      passkeys: [
+        { id: "passkey", label: "Primary passkey", credential_id: "hardware", created_at: "2026-01-01T00:00:00Z" },
+      ],
+      totps: [
+        { id: "totp", label: "Primary TOTP", created_at: "2026-01-01T00:00:00Z" },
+      ],
+    };
+    if (
+      path === "/owner/windows/login/challenge"
+      || path === "/backup/windows/challenge"
+    ) return { credential_id: "id", challenge: "challenge" };
+    if (
+      path === "/owner/passkey/login/challenge"
+      || path === "/backup/passkey/challenge"
+    ) return { credential_id: "hardware", challenge: "passkey-challenge" };
+    if (path === "/owner/windows/login") return { access_token: "windows-token" };
+    if (path === "/backup/history") return [
+      { path: "C:\\current.llbackup", saved_at: "2026-01-01T00:00:00Z" },
+    ];
+    if (path === "/patients") return [];
+    if (path === "/backup/file/validate" || path === "/backup/file/replace") return undefined;
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Authenticator-Code"), {
+    target: { value: "123456" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Windows Hello" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Anwendungsmenü öffnen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Einstellungen" }));
+  await screen.findByText("current.llbackup");
+  fireEvent.click(screen.getAllByRole("button", { name: "Backup-Datei wiederherstellen" })[0]);
+  const dialog = screen.getByRole("heading", { name: "Backup wiederherstellen" }).closest("dialog")!;
+  fireEvent.change(within(dialog).getByLabelText("Backup-Passphrase"), {
+    target: { value: "Synthetic-backup-passphrase1" },
+  });
+  fireEvent.submit(within(dialog).getByRole("button", { name: "Backup prüfen" }).closest("form")!);
+  const replace = (await within(dialog).findByRole("button", { name: "Lokale Daten ersetzen" })).closest("form")!;
+  fireEvent.change(within(replace).getByLabelText("Neuer Authenticator-Code des aktuellen Owners"), {
+    target: { value: "234567" },
+  });
+  fireEvent.click(within(replace).getByRole("checkbox"));
+  fireEvent.submit(replace);
+  await waitFor(() =>
+    expect(screen.queryByRole("heading", { name: "Backup wiederherstellen" })).toBeNull()
+  );
+  expect(await screen.findByText(/Backup wiederhergestellt/)).toBeTruthy();
 });
 
 test("an audit failure during login is visible in both languages", async () => {
