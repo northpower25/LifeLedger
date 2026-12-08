@@ -333,6 +333,7 @@ test("prepares a new TOTP before freshly proving existing 3FA factors", async ()
         credential_id: "new-totp",
         secret: "NEWSECRET",
         confirmation_code: "345678",
+        restore_existing: false,
       }),
     }),
     "token",
@@ -481,6 +482,8 @@ test("restores a TOTP from its existing recovery secret without generating a rep
   expect(mocks.api).not.toHaveBeenCalledWith(
     "/owner/security/totp/options", expect.anything(), "token",
   );
+  expect(await within(dialog).findByText(/erfolgreich wieder verbunden/)).toBeTruthy();
+  expect(within(dialog).queryByLabelText("Neuer Authenticator-Code des aktuellen Owners")).toBeNull();
 });
 
 test("reconnects a provider passkey from its recovery key", async () => {
@@ -528,7 +531,7 @@ test("reconnects a provider passkey from its recovery key", async () => {
     name: "Vorhandenen Nachweis wiederherstellen",
   }));
   fireEvent.change(within(dialog).getByLabelText("Passkey-Wiederherstellungsschlüssel"), {
-    target: { value: "existing-recovery-key" },
+    target: { value: " existing-\nrecovery-key " },
   });
   fireEvent.click(within(dialog).getByRole("button", { name: "Passkey registrieren" }));
   await within(dialog).findByRole("button", { name: "Vorhandene Faktoren bestätigen" });
@@ -547,6 +550,52 @@ test("reconnects a provider passkey from its recovery key", async () => {
       body: expect.stringContaining("\"recovery_key\":\"existing-recovery-key\""),
     }),
     "token",
+  );
+});
+
+test("shows an existing passkey recovery key without requesting another TOTP", async () => {
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") return {
+      owner_exists: true,
+      owner_confirmed: true,
+      credential_kind: "password",
+      mfa_policy: "totp",
+      totps: [
+        { id: "current", label: "Current TOTP", created_at: "2026-01-01T00:00:00Z" },
+      ],
+      passkeys: [
+        { id: "passkey", label: "Saved passkey", credential_id: "hardware", created_at: "2026-01-01T00:00:00Z" },
+      ],
+    };
+    if (path === "/owner/unlock") return { access_token: "token" };
+    if (path.endsWith("/passkeys/passkey/recovery")) return {
+      recovery_key: "displayed-recovery-key",
+    };
+    if (path === "/backup/history" || path === "/patients") return [];
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), {
+    target: { value: "synthetic-owner-password" },
+  });
+  fireEvent.change(screen.getByLabelText("Authenticator-Code"), {
+    target: { value: "123456" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Anwendungsmenü öffnen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Einstellungen" }));
+  fireEvent.click(screen.getByRole("button", {
+    name: "Passkey-Wiederherstellungsschlüssel anzeigen",
+  }));
+  const dialog = screen.getByRole("dialog");
+  expect(within(dialog).queryByLabelText("Neuer Authenticator-Code des aktuellen Owners")).toBeNull();
+  fireEvent.click(within(dialog).getByRole("button", {
+    name: "Passkey-Wiederherstellungsschlüssel anzeigen",
+  }));
+  expect(await within(dialog).findByDisplayValue("displayed-recovery-key")).toBeTruthy();
+  expect(within(dialog).queryByLabelText("Neuer Authenticator-Code des aktuellen Owners")).toBeNull();
+  expect(mocks.api).not.toHaveBeenCalledWith(
+    "/owner/security/reauth/challenge", expect.anything(), "token",
   );
 });
 

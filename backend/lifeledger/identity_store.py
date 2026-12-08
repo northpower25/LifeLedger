@@ -629,6 +629,7 @@ class IdentityStore:
     def add_totp(
         self, secret: str, label: str, *, credential_id: str | None = None,
         last_totp_step: int | None = None, new_policy: str | None = None,
+        restore_existing: bool = False,
     ) -> str:
         if (
             not isinstance(secret, str)
@@ -641,7 +642,15 @@ class IdentityStore:
             record = self._read()
             if len(record["totps"]) >= 16:
                 raise ValueError("Too many TOTP credentials.")
-            if any(item["secret"] == secret for item in record["totps"]):
+            existing = next(
+                (item for item in record["totps"] if item["secret"] == secret),
+                None,
+            )
+            if existing is not None and restore_existing:
+                existing["label"] = label
+                self._write(record)
+                return existing["id"]
+            if existing is not None:
                 raise ValueError("TOTP credential already exists.")
             item = {
                 "id": str(uuid.UUID(credential_id)) if credential_id else str(uuid.uuid4()),

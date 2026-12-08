@@ -741,16 +741,6 @@
             }
           }
         ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SecurityReauthRequest"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3308,6 +3298,11 @@
             "type": "string",
             "pattern": "^\\d{6}$",
             "title": "Confirmation Code"
+          },
+          "restore_existing": {
+            "type": "boolean",
+            "title": "Restore Existing",
+            "default": false
           },
           "new_policy": {
             "anyOf": [
@@ -6337,111 +6332,6 @@
         "additionalProperties": false,
         "type": "object",
         "title": "SecurityChallengeRequest"
-      },
-      "SecurityReauthRequest": {
-        "properties": {
-          "password": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 256,
-                "minLength": 14
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Password"
-          },
-          "windows_challenge": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 512,
-                "minLength": 32
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Windows Challenge"
-          },
-          "windows_signature": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 1024,
-                "minLength": 256
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Windows Signature"
-          },
-          "passkey_credential_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Passkey Credential Id"
-          },
-          "passkey_challenge": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 512,
-                "minLength": 32
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Passkey Challenge"
-          },
-          "passkey_response": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Passkey Response"
-          },
-          "totp_credential_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Totp Credential Id"
-          },
-          "code": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^\\d{6}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Code"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "title": "SecurityReauthRequest"
       },
       "SessionResponse": {
         "properties": {

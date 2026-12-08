@@ -810,6 +810,7 @@ class AddTotpRequest(SecurityReauthRequest):
     credential_id: str
     secret: str
     confirmation_code: Annotated[str, StringConstraints(pattern=r"^\d{6}$")]
+    restore_existing: bool = False
     new_policy: Literal["totp", "passkey_totp_any", "passkey_totp"] | None = None
 
 
@@ -2903,7 +2904,7 @@ def create_app(
                     b"lifeledger-passkey-recovery-key-v1:" + session.owner_id.encode(),
                     "sha256",
                 ),
-                b64decode(recovery_key),
+                b64decode(re.sub(r"\s+", "", recovery_key)),
                 b"lifeledger-passkey-recovery-v1",
             )
             if (
@@ -3073,17 +3074,24 @@ def create_app(
     )
     def passkey_recovery_key(
         credential_id: str,
-        request: SecurityReauthRequest,
         session: SessionDependency,
     ) -> dict[str, str]:
         identity = IdentityStore(identity_path, session.owner_id)
-        verify_session_reauthentication(session, request, identity)
         try:
             record = identity.passkey_recovery_record(credential_id)
         except ValueError as exc:
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND, "passkey_not_found"
             ) from exc
+        with transaction(db_path, session.key) as connection:
+            audit_recorded = _authentication_audit(
+                connection,
+                session.owner_id,
+                session.key,
+                "PASSKEY_RECOVERY_KEY_VIEWED",
+            )
+        if not audit_recorded:
+            _report_authentication_audit_failure("PASSKEY_RECOVERY_KEY_VIEWED")
         return {
             "recovery_key": b64encode(encrypt_json(
                 hmac.digest(
@@ -3146,6 +3154,7 @@ def create_app(
                 credential_id=request.credential_id,
                 last_totp_step=confirmation_step,
                 new_policy=request.new_policy,
+                restore_existing=request.restore_existing,
             )
         except ValueError as exc:
             raise HTTPException(

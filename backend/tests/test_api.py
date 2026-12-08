@@ -390,6 +390,34 @@ def test_authenticated_totp_management_and_password_change_are_atomic(
     )
     assert added.status_code == 200, added.text
     clock[0] += 30
+    relogin = client.post(
+        "/api/v1/owner/unlock",
+        json={
+            "password": PASSWORD,
+            "totp_credential_id": original_id,
+            "code": pyotp.TOTP(initial_secret).at(clock[0]),
+        },
+    )
+    assert relogin.status_code == 200, relogin.text
+    headers = {"Authorization": f"Bearer {relogin.json()['access_token']}"}
+    clock[0] += 30
+    restored_existing = client.post(
+        "/api/v1/owner/security/totps",
+        headers=headers,
+        json={
+            "password": PASSWORD,
+            "totp_credential_id": original_id,
+            "code": pyotp.TOTP(initial_secret).at(clock[0]),
+            "label": "Restored replacement phone",
+            "credential_id": "00000000-0000-0000-0000-000000000001",
+            "secret": options["secret"],
+            "confirmation_code": pyotp.TOTP(options["secret"]).at(clock[0]),
+            "restore_existing": True,
+        },
+    )
+    assert restored_existing.status_code == 200, restored_existing.text
+    assert restored_existing.json()["credential_id"] == options["credential_id"]
+    clock[0] += 30
     next_code = pyotp.TOTP(options["secret"]).at(clock[0])
     relogin = client.post(
         "/api/v1/owner/unlock",
@@ -720,7 +748,7 @@ def test_passkey_recovery_key_reconnects_existing_provider_credential(tmp_path):
     recovery = client.post(
         "/api/v1/owner/security/passkeys/restore/challenge",
         headers=headers,
-        json={"recovery_key": recovery_key},
+        json={"recovery_key": recovery_key[:120] + "\n" + recovery_key[120:]},
     )
     assert recovery.status_code == 200, recovery.text
     recovery_proof = recovery.json()

@@ -994,7 +994,9 @@ export default function App() {
           "/owner/security/passkeys/restore/challenge",
           {
             method: "POST",
-            body: JSON.stringify({ recovery_key: passkeyRecoveryKey.trim() }),
+            body: JSON.stringify({
+              recovery_key: passkeyRecoveryKey.replace(/\s+/g, ""),
+            }),
           },
           token,
         );
@@ -1005,7 +1007,7 @@ export default function App() {
         setPreparedPasskeyRegistration({
           challenge: recovery.challenge,
           response,
-          recoveryKey: passkeyRecoveryKey.trim(),
+          recoveryKey: passkeyRecoveryKey.replace(/\s+/g, ""),
         });
         return;
       }
@@ -1098,7 +1100,7 @@ export default function App() {
     try {
       if (restoreCredential) {
         setNewTotpId(crypto.randomUUID());
-        setNewTotpSecret(passkeyRecoveryKey.trim());
+        setNewTotpSecret(passkeyRecoveryKey.replace(/\s+/g, "").toUpperCase());
         setNewTotpUri("");
       } else {
         const result = await api<{ credential_id: string; secret: string; uri: string }>(
@@ -1164,13 +1166,13 @@ export default function App() {
           credential_id: newTotpId,
           secret: newTotpSecret,
           confirmation_code: newTotpCode,
+          restore_existing: restoreCredential,
           new_policy: credentialTargetPolicy === "same"
             ? undefined
             : credentialTargetPolicy,
         }),
       }, token);
       setNewTotpLabel("");
-      setNewTotpSecret("");
       setNewTotpUri("");
       setNewTotpId("");
       setNewTotpCode("");
@@ -1178,7 +1180,7 @@ export default function App() {
       setSecurityPassword("");
       setSecurityCode("");
       setToken("");
-      setCredentialDialog(null);
+      setCredentialDialogStep(2);
       recordSecurityCheck(`${sessionMethod === "windows" ? "Windows Hello" : "Primary login"} + ${selectedSecurityMethod}`);
     } catch (cause) {
       setPreparedCredentialProof(null);
@@ -1199,7 +1201,6 @@ export default function App() {
         `/owner/security/passkeys/${pendingPasskeyRecoveryId}/recovery`,
         {
           method: "POST",
-          body: JSON.stringify(await securityProof()),
         },
         token,
       );
@@ -3304,7 +3305,7 @@ export default function App() {
                 value={changedPassword} onChange={setChangedPassword}
                 errorMessage={text("passwordStrengthError")} /></label>
             )}
-            {!preparedCredentialProof
+            {credentialDialog !== "passkeyRecovery" && !preparedCredentialProof
               && (credentialDialog === "passkey"
                 ? Boolean(preparedPasskeyRegistration)
                 : credentialDialog === "password" || credentialDialog === "changePassword"
@@ -3314,7 +3315,7 @@ export default function App() {
               <label>{text(sessionMethod === "recovery" ? "recoveryLogin" : "currentPassword")}<PasswordInput normalize value={securityPassword}
                 onChange={setSecurityPassword} errorMessage={text("passwordLengthError")} /></label>
             )}
-            {!preparedCredentialProof
+            {credentialDialog !== "passkeyRecovery" && !preparedCredentialProof
               && (credentialDialog === "passkey"
                 ? Boolean(preparedPasskeyRegistration)
                 : credentialDialog === "password" || credentialDialog === "changePassword"
@@ -3331,7 +3332,7 @@ export default function App() {
                 </select>
               </label>
             )}
-            {!preparedCredentialProof
+            {credentialDialog !== "passkeyRecovery" && !preparedCredentialProof
               && (credentialDialog === "passkey"
                 ? Boolean(preparedPasskeyRegistration)
                 : credentialDialog === "password" || credentialDialog === "changePassword"
@@ -3353,7 +3354,7 @@ export default function App() {
                 </select>
               </label>
             )}
-            {(credentialDialog === "passkey"
+            {credentialDialog !== "passkeyRecovery" && credentialDialogStep !== 2 && (credentialDialog === "passkey"
               ? Boolean(preparedCredentialProof)
               : credentialDialog === "password" || credentialDialog === "changePassword"
                 ? Boolean(preparedCredentialProof)
@@ -3399,6 +3400,17 @@ export default function App() {
                 </label>
               </>
             )}
+            {credentialDialog === "totp" && credentialDialogStep === 2
+              && newTotpSecret && (
+              <>
+                <p className="success-note">{text(restoreCredential
+                  ? "credentialRecovered" : "totpAddedSuccess")}</p>
+                <p>{text("credentialChangedRelogin")}</p>
+                <label>{text("totpRecoveryKey")}
+                  <code className="secret">{newTotpSecret}</code>
+                </label>
+              </>
+            )}
           </div>
           <footer className="dialog-actions">
             <button type="button" className="secondary"
@@ -3428,13 +3440,15 @@ export default function App() {
               }
                 onClick={() => void registerAdditionalPasskey()}>{text("addPasskey")}</button>
             )}
-            {credentialDialog === "totp" && newTotpSecret && !preparedCredentialProof && (
+            {credentialDialog === "totp" && credentialDialogStep === 1
+              && newTotpSecret && !preparedCredentialProof && (
               <button type="button" disabled={securityBusy}
                 onClick={() => void prepareAdditionalTotpProof()}>
                 {text("prepareTotpProof")}
               </button>
             )}
-            {credentialDialog === "totp" && newTotpSecret && preparedCredentialProof && (
+            {credentialDialog === "totp" && credentialDialogStep === 1
+              && newTotpSecret && preparedCredentialProof && (
               <button type="button" disabled={
                 securityBusy || !newTotpCode || (currentTotpRequired && !securityCode)
               }
@@ -3480,6 +3494,11 @@ export default function App() {
                   </button>
             )}
             {credentialDialog === "passkey" && credentialDialogStep === 2 && (
+              <button type="button" onClick={closeCredentialDialog}>
+                {text("finishCredentialSetup")}
+              </button>
+            )}
+            {credentialDialog === "totp" && credentialDialogStep === 2 && (
               <button type="button" onClick={closeCredentialDialog}>
                 {text("finishCredentialSetup")}
               </button>
