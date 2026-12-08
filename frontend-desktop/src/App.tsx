@@ -297,6 +297,10 @@ export default function App() {
   const [securityCode, setSecurityCode] = useState("");
   const [securityBusy, setSecurityBusy] = useState(false);
   const [newPasskeyLabel, setNewPasskeyLabel] = useState("");
+  const [preparedPasskeyRegistration, setPreparedPasskeyRegistration] = useState<{
+    challenge: string;
+    response: unknown;
+  } | null>(null);
   const [newTotpLabel, setNewTotpLabel] = useState("");
   const [newTotpSecret, setNewTotpSecret] = useState("");
   const [newTotpUri, setNewTotpUri] = useState("");
@@ -343,6 +347,7 @@ export default function App() {
   const [replacementCode, setReplacementCode] = useState("");
   const [replacementConfirmed, setReplacementConfirmed] = useState(false);
   const [replacementBusy, setReplacementBusy] = useState(false);
+  const [preparedBackupProof, setPreparedBackupProof] = useState<Record<string, unknown> | null>(null);
   const [sqlcipherDiagnostic, setSqlcipherDiagnostic] = useState<SqlcipherDiagnostic>();
   const [sqlcipherBusy, setSqlcipherBusy] = useState(false);
   const [sqlcipherError, setSqlcipherError] = useState(false);
@@ -890,9 +895,7 @@ export default function App() {
     }
     setPasswordRegistrationBusy(true);
     try {
-      const proof = await securityProof(
-        credentialDialog === "password" ? securityCode : passwordRegistrationCode
-      );
+      const proof = preparedCredentialProof ?? await securityProof(passwordRegistrationCode);
       const reauthenticationProof = { ...proof };
       const passwordProof = reauthenticationProof.password as string | undefined;
       delete reauthenticationProof.password;
@@ -902,6 +905,7 @@ export default function App() {
           method: "POST",
           body: JSON.stringify({
             ...reauthenticationProof,
+            code: securityCode || undefined,
             password: newLocalPassword,
             password_proof: passwordProof,
           }),
@@ -917,6 +921,8 @@ export default function App() {
       setCredentialDialog(null);
       setSecurityPassword("");
     } catch (cause) {
+      setPreparedCredentialProof(null);
+      setSecurityCode("");
       setCredentialDialogError(
         `${text("addPasswordFailed")} (${errorCode(cause)})`
       );
@@ -974,11 +980,10 @@ export default function App() {
     };
   }
 
-  async function registerAdditionalPasskey() {
+  async function prepareAdditionalPasskey() {
     setSecurityBusy(true);
     setCredentialDialogError("");
     try {
-      const proof = await securityProof();
       const registrationChallenge = await api<{ owner_id: string; challenge: string }>(
         "/owner/security/passkey/challenge", { method: "POST" }, token,
       );
@@ -986,19 +991,58 @@ export default function App() {
         ownerId: registrationChallenge.owner_id,
         challenge: registrationChallenge.challenge,
       });
+      setPreparedPasskeyRegistration({
+        challenge: registrationChallenge.challenge,
+        response,
+      });
+    } catch (cause) {
+      setCredentialDialogError(
+        `${text("credentialChangeFailed")} (${errorCode(cause)})`
+      );
+    } finally {
+      setSecurityBusy(false);
+    }
+  }
+
+  async function prepareAdditionalPasskeyProof() {
+    setSecurityBusy(true);
+    setCredentialDialogError("");
+    try {
+      const proof = await securityProof();
+      delete proof.code;
+      setPreparedCredentialProof(proof);
+    } catch (cause) {
+      setCredentialDialogError(
+        `${text("credentialChangeFailed")} (${errorCode(cause)})`
+      );
+    } finally {
+      setSecurityBusy(false);
+    }
+  }
+
+  async function registerAdditionalPasskey() {
+    setSecurityBusy(true);
+    setCredentialDialogError("");
+    try {
+      if (!preparedPasskeyRegistration || !preparedCredentialProof) {
+        throw new Error("security_reauth_required");
+      }
       await api("/owner/security/passkeys", {
         method: "POST",
         body: JSON.stringify({
-          ...proof,
+          ...preparedCredentialProof,
+          code: securityCode || undefined,
           label: newPasskeyLabel,
-          challenge: registrationChallenge.challenge,
-          response,
+          challenge: preparedPasskeyRegistration.challenge,
+          response: preparedPasskeyRegistration.response,
           new_policy: credentialTargetPolicy === "same"
             ? undefined
             : credentialTargetPolicy,
         }),
       }, token);
       setNewPasskeyLabel("");
+      setPreparedPasskeyRegistration(null);
+      setPreparedCredentialProof(null);
       setSecurityPassword("");
       setSecurityCode("");
       setOwnerStatus(await api<OwnerStatus>("/owner/status"));
@@ -1006,6 +1050,8 @@ export default function App() {
       setCredentialDialog(null);
       recordSecurityCheck(`${sessionMethod === "windows" ? "Windows Hello" : "Primary login"} + ${selectedSecurityMethod}`);
     } catch (cause) {
+      setPreparedCredentialProof(null);
+      setSecurityCode("");
       setCredentialDialogError(
         `${text("credentialChangeFailed")} (${errorCode(cause)})`
       );
@@ -1018,7 +1064,6 @@ export default function App() {
     setSecurityBusy(true);
     setCredentialDialogError("");
     try {
-      setPreparedCredentialProof(await securityProof());
       const result = await api<{ credential_id: string; secret: string; uri: string }>(
         "/owner/security/totp/options", { method: "POST" }, token,
       );
@@ -1026,6 +1071,38 @@ export default function App() {
       setNewTotpSecret(result.secret);
       setNewTotpUri(result.uri);
       setCredentialDialogStep(1);
+    } catch (cause) {
+      setCredentialDialogError(
+        `${text("credentialChangeFailed")} (${errorCode(cause)})`
+      );
+    } finally {
+      setSecurityBusy(false);
+    }
+  }
+
+  async function prepareAdditionalTotpProof() {
+    setSecurityBusy(true);
+    setCredentialDialogError("");
+    try {
+      const proof = await securityProof();
+      delete proof.code;
+      setPreparedCredentialProof(proof);
+    } catch (cause) {
+      setCredentialDialogError(
+        `${text("credentialChangeFailed")} (${errorCode(cause)})`
+      );
+    } finally {
+      setSecurityBusy(false);
+    }
+  }
+
+  async function prepareCredentialProof() {
+    setSecurityBusy(true);
+    setCredentialDialogError("");
+    try {
+      const proof = await securityProof();
+      delete proof.code;
+      setPreparedCredentialProof(proof);
     } catch (cause) {
       setCredentialDialogError(
         `${text("credentialChangeFailed")} (${errorCode(cause)})`
@@ -1044,6 +1121,7 @@ export default function App() {
         method: "POST",
         body: JSON.stringify({
           ...preparedCredentialProof,
+          code: securityCode || undefined,
           label: newTotpLabel,
           credential_id: newTotpId,
           secret: newTotpSecret,
@@ -1066,7 +1144,11 @@ export default function App() {
       setCredentialDialog(null);
       recordSecurityCheck(`${sessionMethod === "windows" ? "Windows Hello" : "Primary login"} + ${selectedSecurityMethod}`);
     } catch (cause) {
-      setError(`${text("credentialChangeFailed")} (${errorCode(cause)})`);
+      setPreparedCredentialProof(null);
+      setSecurityCode("");
+      setCredentialDialogError(
+        `${text("credentialChangeFailed")} (${errorCode(cause)})`
+      );
     } finally {
       setSecurityBusy(false);
     }
@@ -1100,10 +1182,12 @@ export default function App() {
     setSecurityBusy(true);
     setCredentialDialogError("");
     try {
+      if (!preparedCredentialProof) throw new Error("security_reauth_required");
       await api("/owner/password/change", {
         method: "POST",
         body: JSON.stringify({
-          ...(await securityProof()),
+          ...preparedCredentialProof,
+          code: securityCode || undefined,
           ...(sessionMethod === "windows" ? {} : { current_password: securityPassword }),
           new_password: changedPassword,
         }),
@@ -1116,6 +1200,8 @@ export default function App() {
       setCredentialDialog(null);
       recordSecurityCheck(`${sessionMethod === "windows" ? "Windows Hello" : "Primary login"} + ${selectedSecurityMethod}`);
     } catch (cause) {
+      setPreparedCredentialProof(null);
+      setSecurityCode("");
       setCredentialDialogError(
         `${text("passwordChangeFailed")} (${errorCode(cause)})`
       );
@@ -1554,6 +1640,8 @@ export default function App() {
       }, token);
       setReplacementBackup(backupBase64);
       setReplacementConfirmed(false);
+      setPreparedBackupProof(null);
+      setReplacementCode("");
     } catch (cause) {
       setBackupError(`${text("recoveryFailed")} (${errorCode(cause)})`);
     } finally {
@@ -1594,61 +1682,23 @@ export default function App() {
     setBackupError("");
     setReplacementBusy(true);
     try {
-      let helloProof: { challenge: string; signature: string } | undefined;
-      let passkeyProof: Record<string, unknown> = {};
-      if (
-        ownerStatus?.passkey_registered
-        && (ownerStatus.mfa_policy !== "passkey_totp_any"
-          || loginSecondFactor === "passkey")
-      ) {
-        const challenge = await api<{ credential_id: string; challenge: string }>(
-          "/backup/passkey/challenge",
-          {
-            method: "POST",
-            body: JSON.stringify({ passkey_credential_id: selectedPasskeyId || undefined }),
-          },
-          token,
-        );
-        const response = await invoke<unknown>("passkey_authenticate", {
-          credentialId: challenge.credential_id,
-          challenge: challenge.challenge,
-        });
-        passkeyProof = {
-          passkey_challenge: challenge.challenge,
-          passkey_response: response,
-        };
-      }
-      if (sessionMethod === "windows") {
-        const challenge = await api<{ credential_id: string; challenge: string }>(
-          "/backup/windows/challenge", { method: "POST" }, token,
-        );
-        const proof = await invoke<{ signature: string }>("windows_hello_sign", {
-          credentialId: challenge.credential_id, challenge: challenge.challenge,
-        });
-        helloProof = { challenge: challenge.challenge, signature: proof.signature };
-      }
-      const authentication = sessionMethod === "windows"
-        ? helloProof : { password: replacementPassword };
+      if (!preparedBackupProof) throw new Error("security_reauth_required");
       await api(isTauri() ? "/backup/file/replace" : "/backup/replace", {
         method: "POST",
         body: JSON.stringify(isTauri() ? {
           passphrase: restorePassword,
           path: replacementBackup,
-          ...authentication,
+          ...preparedBackupProof,
           ...(ownerStatus?.mfa_policy === "passkey_totp"
             ? { code: replacementCode }
-            : Object.keys(passkeyProof).length > 0 ? {} : { code: replacementCode }),
-          ...passkeyProof,
-          passkey_credential_id: selectedPasskeyId || undefined,
-          totp_credential_id: selectedTotpId || undefined,
+            : preparedBackupProof.passkey_challenge ? {} : { code: replacementCode }),
         } : {
           passphrase: restorePassword,
           backup_base64: replacementBackup,
-          ...authentication,
+          ...preparedBackupProof,
           ...(ownerStatus?.mfa_policy === "passkey_totp"
             ? { code: replacementCode }
-            : Object.keys(passkeyProof).length > 0 ? {} : { code: replacementCode }),
-          ...passkeyProof,
+            : preparedBackupProof.passkey_challenge ? {} : { code: replacementCode }),
         }),
       }, token);
       if (isTauri()) {
@@ -1684,6 +1734,7 @@ export default function App() {
       setBackupFilePath("");
       setReplacementPassword("");
       setReplacementCode("");
+      setPreparedBackupProof(null);
       setBackupDialog(null);
       setSelectedBackup(null);
       setPendingBackupRemoval(null);
@@ -1699,6 +1750,65 @@ export default function App() {
         setError(`${text("error")} (${errorCode(cause)})`);
       }
     } catch (cause) {
+      setPreparedBackupProof(null);
+      setReplacementCode("");
+      setBackupError(`${text("replacementFailed")} (${errorCode(cause)})`);
+    } finally {
+      setReplacementBusy(false);
+    }
+  }
+
+  async function prepareBackupReplacementProof() {
+    setBackupError("");
+    setReplacementBusy(true);
+    try {
+      let helloProof: Record<string, unknown> = {};
+      let passkeyProof: Record<string, unknown> = {};
+      if (
+        ownerStatus?.passkey_registered
+        && (ownerStatus.mfa_policy !== "passkey_totp_any"
+          || loginSecondFactor === "passkey")
+      ) {
+        const challenge = await api<{ credential_id: string; challenge: string }>(
+          "/backup/passkey/challenge",
+          {
+            method: "POST",
+            body: JSON.stringify({ passkey_credential_id: selectedPasskeyId || undefined }),
+          },
+          token,
+        );
+        const response = await invoke<unknown>("passkey_authenticate", {
+          credentialId: challenge.credential_id,
+          challenge: challenge.challenge,
+        });
+        passkeyProof = {
+          passkey_credential_id: selectedPasskeyId || undefined,
+          passkey_challenge: challenge.challenge,
+          passkey_response: response,
+        };
+      }
+      if (sessionMethod === "windows") {
+        const challenge = await api<{ credential_id: string; challenge: string }>(
+          "/backup/windows/challenge", { method: "POST" }, token,
+        );
+        const proof = await invoke<{ signature: string }>("windows_hello_sign", {
+          credentialId: challenge.credential_id, challenge: challenge.challenge,
+        });
+        helloProof = {
+          challenge: challenge.challenge,
+          signature: proof.signature,
+        };
+      }
+      setPreparedBackupProof({
+        ...(sessionMethod === "windows"
+          ? helloProof
+          : { password: replacementPassword }),
+        ...passkeyProof,
+        totp_credential_id: selectedTotpId || undefined,
+      });
+      setReplacementCode("");
+    } catch (cause) {
+      setPreparedBackupProof(null);
       setBackupError(`${text("replacementFailed")} (${errorCode(cause)})`);
     } finally {
       setReplacementBusy(false);
@@ -1920,6 +2030,8 @@ export default function App() {
       : "password"
   );
   const chooseFactor = (value: string) => {
+    setPreparedBackupProof(null);
+    setReplacementCode("");
     const [kind, id] = value.split(":");
     if (kind === "passkey") {
       setLoginSecondFactor("passkey");
@@ -1937,6 +2049,7 @@ export default function App() {
     setCredentialDialogError("");
     setSecurityPassword("");
     setSecurityCode("");
+    setPreparedPasskeyRegistration(null);
     setNewLocalPassword("");
     setConfirmLocalPassword("");
     setChangedPassword("");
@@ -1958,6 +2071,7 @@ export default function App() {
     setReplacementBackup("");
     setReplacementPassword("");
     setReplacementCode("");
+    setPreparedBackupProof(null);
     setReplacementConfirmed(false);
   };
   const factorOptions = [
@@ -1984,6 +2098,10 @@ export default function App() {
   const thirdFactorValue = loginSecondFactor === "passkey"
     ? `totp:${selectedTotpId}`
     : `passkey:${selectedPasskeyId}`;
+  const currentTotpRequired = ownerStatus?.mfa_policy === "totp"
+    || ownerStatus?.mfa_policy === "passkey_totp"
+    || (ownerStatus?.mfa_policy === "passkey_totp_any"
+      && loginSecondFactor === "totp");
 
   return (
     <main className={`workspace-${workspace}`}>
@@ -2808,11 +2926,25 @@ export default function App() {
               {sessionMethod === "windows"
                 ? <p>{text("restoreWindowsHello")}</p>
                 : <label>{text(sessionMethod === "recovery" ? "recoveryLogin" : "currentPassword")}<PasswordInput normalize value={replacementPassword} onChange={setReplacementPassword} errorMessage={text("passwordLengthError")} /></label>}
-              {ownerStatus?.mfa_policy !== "passkey" && (ownerStatus?.mfa_policy !== "passkey_totp_any" || loginSecondFactor === "totp") && <label>{text("freshTotp")}<input required inputMode="numeric" pattern="[0-9]{6}" value={replacementCode} onChange={(event) => setReplacementCode(event.target.value)} /></label>}
+              {preparedBackupProof && ownerStatus?.mfa_policy !== "passkey" && (ownerStatus?.mfa_policy !== "passkey_totp_any" || loginSecondFactor === "totp") && <label>{text("freshTotp")}<input required inputMode="numeric" pattern="[0-9]{6}" value={replacementCode} onChange={(event) => setReplacementCode(event.target.value)} /></label>}
               <label><span><input required type="checkbox" checked={replacementConfirmed} onChange={(event) => setReplacementConfirmed(event.target.checked)} /> {text("replacementConfirm")}</span></label>
               <div className="actions">
-                <button disabled={replacementBusy || savingBackup || !replacementConfirmed}>{text("replacementAction")}</button>
-                <button type="button" className="secondary" disabled={replacementBusy} onClick={() => { setReplacementBackup(""); setReplacementPassword(""); setReplacementCode(""); setBackupError(""); }}>{text("cancel")}</button>
+                {preparedBackupProof
+                  ? <button disabled={
+                      replacementBusy || savingBackup || !replacementConfirmed
+                      || (currentTotpRequired && !replacementCode)
+                    }>{text("replacementAction")}</button>
+                  : <button type="button" disabled={replacementBusy || savingBackup}
+                      onClick={() => void prepareBackupReplacementProof()}>
+                      {text("prepareTotpProof")}
+                    </button>}
+                <button type="button" className="secondary" disabled={replacementBusy} onClick={() => {
+                  setReplacementBackup("");
+                  setReplacementPassword("");
+                  setReplacementCode("");
+                  setPreparedBackupProof(null);
+                  setBackupError("");
+                }}>{text("cancel")}</button>
               </div>
             </form>}
           </section>
@@ -3005,7 +3137,11 @@ export default function App() {
             {credentialDialog !== "remove" && (
               <ol className="step-list">
                 <li>{text("credentialDialogStep1")}</li>
-                <li>{text(credentialDialog === "passkey" ? "credentialDialogStepPasskey" : "credentialDialogStepTotp")}</li>
+                {(credentialDialog === "passkey" || credentialDialog === "totp") && (
+                  <li>{text(credentialDialog === "passkey"
+                    ? "credentialDialogStepPasskey"
+                    : "credentialDialogStepTotp")}</li>
+                )}
                 <li>{text("credentialDialogStep3")}</li>
               </ol>
             )}
@@ -3025,44 +3161,13 @@ export default function App() {
                 <li>{text("helloDialogStep3")}</li>
               </ol>
             )}
-            {sessionMethod !== "windows" && (
-              <label>{text(sessionMethod === "recovery" ? "recoveryLogin" : "currentPassword")}<PasswordInput normalize value={securityPassword}
-                onChange={setSecurityPassword} errorMessage={text("passwordLengthError")} /></label>
-            )}
-            {credentialDialogStep === 0 && (
-              <label>{text("selectSecondFactor")}
-                <select value={secondFactorValue} onChange={(event) =>
-                  chooseFactor(event.target.value)}>
-                  {factorOptions.map((item) =>
-                    <option key={`${item.kind}:${item.id}`}
-                      value={`${item.kind}:${item.id}`}>{item.label}</option>)}
-                </select>
-              </label>
-            )}
-            {credentialDialogStep === 0
-              && ownerStatus?.mfa_policy === "passkey_totp"
-              && thirdFactorOptions.length > 0 && (
-              <label>{text("selectThirdFactor")}
-                <select value={thirdFactorValue} onChange={(event) => {
-                  const [kind, id] = event.target.value.split(":");
-                  if (kind === "passkey") setSelectedPasskeyId(id);
-                  if (kind === "totp") setSelectedTotpId(id);
-                }}>
-                  {thirdFactorOptions.map((item) =>
-                    <option key={`${item.kind}:${item.id}`}
-                      value={`${item.kind}:${item.id}`}>{item.label}</option>)}
-                </select>
-              </label>
-            )}
-            {credentialDialogStep === 0 && (ownerStatus?.mfa_policy === "totp"
-              || ownerStatus?.mfa_policy === "passkey_totp"
-              || (ownerStatus?.mfa_policy === "passkey_totp_any" && loginSecondFactor === "totp")) && (
-              <label>{text("freshTotp")}<input required inputMode="numeric" pattern="[0-9]{6}"
-                value={securityCode} onChange={(event) => setSecurityCode(event.target.value)} /></label>
-            )}
             {credentialDialogStep === 0 && credentialDialog === "passkey" && (
               <label>{text("newPasskeyLabel")}<input value={newPasskeyLabel}
                 onChange={(event) => setNewPasskeyLabel(event.target.value)} /></label>
+            )}
+            {credentialDialogStep === 0 && credentialDialog === "totp" && (
+              <label>{text("newTotpLabel")}<input value={newTotpLabel}
+                onChange={(event) => setNewTotpLabel(event.target.value)} /></label>
             )}
             {credentialDialogStep === 0 && (credentialDialog === "passkey" || credentialDialog === "totp")
               && ownerStatus?.mfa_policy !== "passkey_totp" && (
@@ -3082,29 +3187,6 @@ export default function App() {
                 </select>
               </label>
             )}
-            {credentialDialogStep === 0 && credentialDialog === "totp" && !newTotpSecret && (
-              <>
-                <label>{text("newTotpLabel")}<input value={newTotpLabel}
-                  onChange={(event) => setNewTotpLabel(event.target.value)} /></label>
-                <button type="button" disabled={securityBusy || !newTotpLabel.trim()}
-                  onClick={() => void prepareAdditionalTotp()}>{text("prepareTotp")}</button>
-              </>
-            )}
-            {credentialDialogStep === 1 && credentialDialog === "totp" && newTotpSecret && (
-              <>
-                <p>{text("totpNewDeviceExplain")}</p>
-                {newTotpUri && <QRCodeSVG value={newTotpUri} size={190} title={text("totpQr")} />}
-                <code className="secret">{newTotpSecret}</code>
-                <label>{text("confirmNewTotp")}<input inputMode="numeric" pattern="[0-9]{6}"
-                  value={newTotpCode} onChange={(event) => setNewTotpCode(event.target.value)} /></label>
-              </>
-            )}
-            {credentialDialog === "remove" && pendingRemoval && (
-              <div className="warning" role="alert">
-                <strong>{pendingRemoval.label}</strong>
-                <p>{text("removeCredentialWarning")}</p>
-              </div>
-            )}
             {credentialDialog === "password" && (
               <>
                 <label>{text("newPassword")}<PasswordInput strong normalize
@@ -3120,18 +3202,122 @@ export default function App() {
                 value={changedPassword} onChange={setChangedPassword}
                 errorMessage={text("passwordStrengthError")} /></label>
             )}
+            {!preparedCredentialProof
+              && (credentialDialog === "passkey"
+                ? Boolean(preparedPasskeyRegistration)
+                : credentialDialog === "password" || credentialDialog === "changePassword"
+                  ? true
+                : credentialDialog !== "totp" || credentialDialogStep === 1)
+              && sessionMethod !== "windows" && (
+              <label>{text(sessionMethod === "recovery" ? "recoveryLogin" : "currentPassword")}<PasswordInput normalize value={securityPassword}
+                onChange={setSecurityPassword} errorMessage={text("passwordLengthError")} /></label>
+            )}
+            {!preparedCredentialProof
+              && (credentialDialog === "passkey"
+                ? Boolean(preparedPasskeyRegistration)
+                : credentialDialog === "password" || credentialDialog === "changePassword"
+                  ? true
+                : credentialDialog === "totp"
+                  ? credentialDialogStep === 1
+                  : credentialDialogStep === 0) && (
+              <label>{text("selectSecondFactor")}
+                <select value={secondFactorValue} onChange={(event) =>
+                  chooseFactor(event.target.value)}>
+                  {factorOptions.map((item) =>
+                    <option key={`${item.kind}:${item.id}`}
+                      value={`${item.kind}:${item.id}`}>{item.label}</option>)}
+                </select>
+              </label>
+            )}
+            {!preparedCredentialProof
+              && (credentialDialog === "passkey"
+                ? Boolean(preparedPasskeyRegistration)
+                : credentialDialog === "password" || credentialDialog === "changePassword"
+                  ? true
+                : credentialDialog === "totp"
+                  ? credentialDialogStep === 1
+                  : credentialDialogStep === 0)
+              && ownerStatus?.mfa_policy === "passkey_totp"
+              && thirdFactorOptions.length > 0 && (
+              <label>{text("selectThirdFactor")}
+                <select value={thirdFactorValue} onChange={(event) => {
+                  const [kind, id] = event.target.value.split(":");
+                  if (kind === "passkey") setSelectedPasskeyId(id);
+                  if (kind === "totp") setSelectedTotpId(id);
+                }}>
+                  {thirdFactorOptions.map((item) =>
+                    <option key={`${item.kind}:${item.id}`}
+                      value={`${item.kind}:${item.id}`}>{item.label}</option>)}
+                </select>
+              </label>
+            )}
+            {(credentialDialog === "passkey"
+              ? Boolean(preparedCredentialProof)
+              : credentialDialog === "password" || credentialDialog === "changePassword"
+                ? Boolean(preparedCredentialProof)
+              : credentialDialog !== "totp" || Boolean(preparedCredentialProof))
+              && (ownerStatus?.mfa_policy === "totp"
+              || ownerStatus?.mfa_policy === "passkey_totp"
+              || (ownerStatus?.mfa_policy === "passkey_totp_any" && loginSecondFactor === "totp")) && (
+              <label>{text("freshTotp")}<input required inputMode="numeric" pattern="[0-9]{6}"
+                value={securityCode} onChange={(event) => setSecurityCode(event.target.value)} /></label>
+            )}
+            {credentialDialogStep === 0 && credentialDialog === "totp" && !newTotpSecret && (
+              <>
+                <button type="button" disabled={securityBusy || !newTotpLabel.trim()}
+                  onClick={() => void prepareAdditionalTotp()}>{text("prepareTotp")}</button>
+              </>
+            )}
+            {credentialDialogStep === 1 && credentialDialog === "totp" && newTotpSecret && (
+              <>
+                <p>{text("totpNewDeviceExplain")}</p>
+                {newTotpUri && <QRCodeSVG value={newTotpUri} size={190} title={text("totpQr")} />}
+                <code className="secret">{newTotpSecret}</code>
+                {preparedCredentialProof && (
+                  <label>{text("confirmNewTotp")}<input inputMode="numeric" pattern="[0-9]{6}"
+                    value={newTotpCode} onChange={(event) => setNewTotpCode(event.target.value)} /></label>
+                )}
+              </>
+            )}
+            {credentialDialog === "remove" && pendingRemoval && (
+              <div className="warning" role="alert">
+                <strong>{pendingRemoval.label}</strong>
+                <p>{text("removeCredentialWarning")}</p>
+              </div>
+            )}
           </div>
           <footer className="dialog-actions">
             <button type="button" className="secondary"
               onClick={closeCredentialDialog}>
               {text("cancel")}
             </button>
-            {credentialDialog === "passkey" && (
+            {credentialDialog === "passkey" && !preparedPasskeyRegistration && (
               <button type="button" disabled={securityBusy || !newPasskeyLabel.trim()}
+                onClick={() => void prepareAdditionalPasskey()}>{text("registerPasskey")}</button>
+            )}
+            {credentialDialog === "passkey" && preparedPasskeyRegistration && !preparedCredentialProof && (
+              <button type="button" disabled={securityBusy}
+                onClick={() => void prepareAdditionalPasskeyProof()}>
+                {text("prepareTotpProof")}
+              </button>
+            )}
+            {credentialDialog === "passkey" && preparedPasskeyRegistration && preparedCredentialProof && (
+              <button type="button" disabled={
+                securityBusy || !newPasskeyLabel.trim()
+                || (currentTotpRequired && !securityCode)
+              }
                 onClick={() => void registerAdditionalPasskey()}>{text("addPasskey")}</button>
             )}
-            {credentialDialog === "totp" && newTotpSecret && (
-              <button type="button" disabled={securityBusy || !newTotpCode}
+            {credentialDialog === "totp" && newTotpSecret && !preparedCredentialProof && (
+              <button type="button" disabled={securityBusy}
+                onClick={() => void prepareAdditionalTotpProof()}>
+                {text("prepareTotpProof")}
+              </button>
+            )}
+            {credentialDialog === "totp" && newTotpSecret && preparedCredentialProof && (
+              <button type="button" disabled={
+                securityBusy || !newTotpCode || (currentTotpRequired && !securityCode)
+              }
                 onClick={() => void registerAdditionalTotp()}>{text("addTotp")}</button>
             )}
             {credentialDialog === "remove" && pendingRemoval && (
@@ -3147,16 +3333,31 @@ export default function App() {
               </button>
             )}
             {credentialDialog === "password" && (
-              <button type="button" disabled={passwordRegistrationBusy}
-                onClick={(event) => void addLocalPassword(event)}>
-                {text("addPassword")}
-              </button>
+              preparedCredentialProof
+                ? <button type="button" disabled={
+                    passwordRegistrationBusy || (currentTotpRequired && !securityCode)
+                  }
+                    onClick={(event) => void addLocalPassword(event)}>
+                    {text("addPassword")}
+                  </button>
+                : <button type="button" disabled={securityBusy}
+                    onClick={() => void prepareCredentialProof()}>
+                    {text("prepareTotpProof")}
+                  </button>
             )}
             {credentialDialog === "changePassword" && (
-              <button type="button" disabled={securityBusy || !changedPassword}
-                onClick={(event) => void rotatePassword(event)}>
-                {text("changePassword")}
-              </button>
+              preparedCredentialProof
+                ? <button type="button" disabled={
+                    securityBusy || !changedPassword
+                    || (currentTotpRequired && !securityCode)
+                  }
+                    onClick={(event) => void rotatePassword(event)}>
+                    {text("changePassword")}
+                  </button>
+                : <button type="button" disabled={securityBusy || !changedPassword}
+                    onClick={() => void prepareCredentialProof()}>
+                    {text("prepareTotpProof")}
+                  </button>
             )}
           </footer>
         </dialog>
@@ -3269,32 +3470,34 @@ export default function App() {
                   onChange={setRestorePassword} errorMessage={text("passwordLengthError")} /></label>
                 {replacementBackup && (
                   <>
-                    <label>{text("selectSecondFactor")}
-                      <select value={secondFactorValue}
-                        onChange={(event) => chooseFactor(event.target.value)}>
-                        {factorOptions.map((item) =>
-                          <option key={`${item.kind}:${item.id}`}
-                            value={`${item.kind}:${item.id}`}>{item.label}</option>)}
-                      </select>
-                    </label>
-                    {ownerStatus?.mfa_policy === "passkey_totp"
-                      && thirdFactorOptions.length > 0 && (
-                      <label>{text("selectThirdFactor")}
-                        <select value={thirdFactorValue} onChange={(event) => {
-                          const [kind, id] = event.target.value.split(":");
-                          if (kind === "passkey") setSelectedPasskeyId(id);
-                          if (kind === "totp") setSelectedTotpId(id);
-                        }}>
-                          {thirdFactorOptions.map((item) =>
+                    {!preparedBackupProof && <>
+                      {sessionMethod !== "windows" && <label>{text(sessionMethod === "recovery" ? "recoveryLogin" : "currentPassword")}<PasswordInput normalize
+                        value={replacementPassword} onChange={setReplacementPassword}
+                        errorMessage={text("passwordLengthError")} /></label>}
+                      <label>{text("selectSecondFactor")}
+                        <select value={secondFactorValue}
+                          onChange={(event) => chooseFactor(event.target.value)}>
+                          {factorOptions.map((item) =>
                             <option key={`${item.kind}:${item.id}`}
                               value={`${item.kind}:${item.id}`}>{item.label}</option>)}
                         </select>
                       </label>
-                    )}
-                    {sessionMethod !== "windows" && <label>{text(sessionMethod === "recovery" ? "recoveryLogin" : "currentPassword")}<PasswordInput normalize
-                      value={replacementPassword} onChange={setReplacementPassword}
-                      errorMessage={text("passwordLengthError")} /></label>}
-                    {ownerStatus?.mfa_policy !== "passkey"
+                      {ownerStatus?.mfa_policy === "passkey_totp"
+                        && thirdFactorOptions.length > 0 && (
+                        <label>{text("selectThirdFactor")}
+                          <select value={thirdFactorValue} onChange={(event) => {
+                            const [kind, id] = event.target.value.split(":");
+                            if (kind === "passkey") setSelectedPasskeyId(id);
+                            if (kind === "totp") setSelectedTotpId(id);
+                          }}>
+                            {thirdFactorOptions.map((item) =>
+                              <option key={`${item.kind}:${item.id}`}
+                                value={`${item.kind}:${item.id}`}>{item.label}</option>)}
+                          </select>
+                        </label>
+                      )}
+                    </>}
+                    {preparedBackupProof && ownerStatus?.mfa_policy !== "passkey"
                       && (ownerStatus?.mfa_policy !== "passkey_totp_any"
                         || loginSecondFactor === "totp") && (
                       <label>{text("freshTotp")}<input inputMode="numeric" pattern="[0-9]{6}"
@@ -3310,9 +3513,20 @@ export default function App() {
               </div>
               <footer className="dialog-actions">
                 <button type="button" className="secondary" onClick={closeBackupDialog}>{text("cancel")}</button>
-                <button disabled={replacementBusy || (replacementBackup !== "" && !replacementConfirmed)}>
-                  {text(replacementBackup ? "replacementAction" : "validateBackup")}
-                </button>
+                {replacementBackup && !preparedBackupProof
+                  ? <button type="button" disabled={replacementBusy}
+                      onClick={() => void prepareBackupReplacementProof()}>
+                      {text("prepareTotpProof")}
+                    </button>
+                  : <button disabled={
+                      replacementBusy
+                      || (replacementBackup !== "" && !replacementConfirmed)
+                      || Boolean(
+                        replacementBackup && currentTotpRequired && !replacementCode
+                      )
+                    }>
+                      {text(replacementBackup ? "replacementAction" : "validateBackup")}
+                    </button>}
               </footer>
             </form>
           )}

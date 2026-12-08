@@ -2931,12 +2931,12 @@ def create_app(
     @serialized_database_state
     def add_totp(request: AddTotpRequest, session: SessionDependency) -> dict[str, str]:
         identity = IdentityStore(identity_path, session.owner_id)
-        verify_session_reauthentication(session, request, identity)
         confirmation_step = _totp_step(
             request.secret, request.confirmation_code, None
         )
         if confirmation_step is None:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_new_totp_code")
+        verify_session_reauthentication(session, request, identity)
         try:
             credential_id = identity.add_totp(
                 request.secret, request.label,

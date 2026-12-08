@@ -215,7 +215,7 @@ test("burger menu separates patient view and guided security settings", async ()
   expect(screen.getByRole("button", { name: "Weiteren Passkey registrieren" })).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "TOTP-Authenticator hinzufügen" }));
   expect(screen.getByRole("dialog")).toBeTruthy();
-  expect(screen.getByText(/Primäre Anmeldung/)).toBeTruthy();
+  expect(screen.getByText(/Nicht zeitkritische Angaben/)).toBeTruthy();
 });
 
 test("2FA uses one credential dropdown and 3FA restricts the second to the other kind", async () => {
@@ -256,6 +256,163 @@ test("2FA uses one credential dropdown and 3FA restricts the second to the other
   expect([...third.options].every((option) => option.text.startsWith("Passkey:"))).toBe(true);
 });
 
+test("prepares a new TOTP before freshly proving existing 3FA factors", async () => {
+  mocks.invoke.mockResolvedValue({ signature: "signature" });
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") return {
+      owner_exists: true,
+      owner_confirmed: true,
+      credential_kind: "password",
+      windows_registered: false,
+      mfa_policy: "passkey_totp",
+      passkey_registered: true,
+      passkeys: [
+        { id: "passkey", label: "Primary passkey", credential_id: "hardware", created_at: "2026-01-01T00:00:00Z" },
+      ],
+      totps: [
+        { id: "totp", label: "Primary TOTP", created_at: "2026-01-01T00:00:00Z" },
+      ],
+    };
+    if (path === "/owner/passkey/login/challenge")
+      return { credential_id: "hardware", challenge: "login-challenge" };
+    if (path === "/owner/passkey/login") return { access_token: "token" };
+    if (path === "/owner/security/totp/options") return {
+      credential_id: "new-totp", secret: "NEWSECRET", uri: "otpauth://totp/new",
+    };
+    if (path === "/owner/security/reauth/challenge") return {
+      passkey_challenge: "reauth-challenge",
+      mfa_policy: "passkey_totp",
+    };
+    if (path === "/owner/security/totps") return { credential_id: "new-totp" };
+    if (path === "/backup/history" || path === "/patients") return [];
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), {
+    target: { value: "synthetic-owner-password" },
+  });
+  fireEvent.change(screen.getByLabelText("Authenticator-Code"), {
+    target: { value: "123456" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Anwendungsmenü öffnen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Einstellungen" }));
+  fireEvent.click(screen.getByRole("button", { name: "TOTP-Authenticator hinzufügen" }));
+  const dialog = screen.getByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("Name des neuen Authenticators"), {
+    target: { value: "Replacement phone" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Zusätzlichen TOTP vorbereiten" }));
+  await within(dialog).findByText("NEWSECRET");
+  expect(mocks.api).not.toHaveBeenCalledWith(
+    "/owner/security/reauth/challenge", expect.anything(), "token",
+  );
+  fireEvent.change(within(dialog).getByLabelText("Passwort des aktuellen Owners"), {
+    target: { value: "synthetic-owner-password" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Vorhandene Faktoren bestätigen" }));
+  await within(dialog).findByLabelText("Neuer Authenticator-Code des aktuellen Owners");
+  fireEvent.change(within(dialog).getByLabelText("Neuer Authenticator-Code des aktuellen Owners"), {
+    target: { value: "234567" },
+  });
+  fireEvent.change(within(dialog).getByLabelText("Code des neuen Authenticators"), {
+    target: { value: "345678" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "TOTP-Authenticator hinzufügen" }));
+  await waitFor(() => expect(mocks.api).toHaveBeenCalledWith(
+    "/owner/security/totps",
+    expect.objectContaining({
+      body: JSON.stringify({
+        password: "synthetic-owner-password",
+        passkey_credential_id: "passkey",
+        passkey_challenge: "reauth-challenge",
+        passkey_response: { signature: "signature" },
+        totp_credential_id: "totp",
+        code: "234567",
+        label: "Replacement phone",
+        credential_id: "new-totp",
+        secret: "NEWSECRET",
+        confirmation_code: "345678",
+      }),
+    }),
+    "token",
+  ));
+});
+
+test("prepares a new passkey before requesting the current authenticator code", async () => {
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === "passkey_register") return { id: "new-passkey" };
+    return { signature: "signature" };
+  });
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") return {
+      owner_exists: true,
+      owner_confirmed: true,
+      credential_kind: "password",
+      windows_registered: false,
+      mfa_policy: "totp",
+      passkeys: [],
+      totps: [
+        { id: "totp", label: "Primary TOTP", created_at: "2026-01-01T00:00:00Z" },
+      ],
+    };
+    if (path === "/owner/unlock") return { access_token: "token" };
+    if (path === "/owner/security/passkey/challenge") return {
+      owner_id: "owner", challenge: "registration-challenge",
+    };
+    if (path === "/owner/security/reauth/challenge") return {
+      mfa_policy: "totp",
+    };
+    if (path === "/owner/security/passkeys") return { credential_id: "new-passkey" };
+    if (path === "/backup/history" || path === "/patients") return [];
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), {
+    target: { value: "synthetic-owner-password" },
+  });
+  fireEvent.change(screen.getByLabelText("Authenticator-Code"), {
+    target: { value: "123456" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Anwendungsmenü öffnen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Einstellungen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Weiteren Passkey registrieren" }));
+  const dialog = screen.getByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("Name des neuen Passkeys"), {
+    target: { value: "Replacement passkey" },
+  });
+  expect(within(dialog).queryByLabelText("Neuer Authenticator-Code des aktuellen Owners")).toBeNull();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Passkey registrieren" }));
+  await within(dialog).findByRole("button", { name: "Vorhandene Faktoren bestätigen" });
+  expect(mocks.api).not.toHaveBeenCalledWith(
+    "/owner/security/reauth/challenge", expect.anything(), "token",
+  );
+  fireEvent.change(within(dialog).getByLabelText("Passwort des aktuellen Owners"), {
+    target: { value: "synthetic-owner-password" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Vorhandene Faktoren bestätigen" }));
+  fireEvent.change(await within(dialog).findByLabelText("Neuer Authenticator-Code des aktuellen Owners"), {
+    target: { value: "234567" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Weiteren Passkey registrieren" }));
+  await waitFor(() => expect(mocks.api).toHaveBeenCalledWith(
+    "/owner/security/passkeys",
+    expect.objectContaining({
+      body: JSON.stringify({
+        password: "synthetic-owner-password",
+        totp_credential_id: "totp",
+        code: "234567",
+        label: "Replacement passkey",
+        challenge: "registration-challenge",
+        response: { id: "new-passkey" },
+        new_policy: "passkey_totp_any",
+      }),
+    }),
+    "token",
+  ));
+});
+
 test("Windows login reauthenticates replacement with Hello and TOTP, not a password", async () => {
   mocks.tauri = true;
   mocks.open.mockResolvedValue("C:\\synthetic.llbackup");
@@ -281,6 +438,7 @@ test("Windows login reauthenticates replacement with Hello and TOTP, not a passw
   const restore = screen.getByRole("button", { name: "Backup-Datei wiederherstellen" }).closest("form")!;
   fireEvent.change(within(restore).getByLabelText("Backup-Passphrase"), { target: { value: "Synthetic-backup-passphrase1" } });
   fireEvent.submit(restore);
+  fireEvent.click((await screen.findByRole("button", { name: "Vorhandene Faktoren bestätigen" })));
   const replace = (await screen.findByRole("button", { name: "Lokale Daten ersetzen" })).closest("form")!;
   expect(within(replace).queryByLabelText("Passwort des aktuellen Owners")).toBeNull();
   expect(within(replace).getByText(/aktuellen Windows-Hello-Anmeldung/)).toBeTruthy();
@@ -327,6 +485,7 @@ test("shows backend restore errors without discarding the replacement form", asy
     target: { value: "Synthetic-backup-passphrase1" },
   });
   fireEvent.submit(restore);
+  fireEvent.click((await screen.findByRole("button", { name: "Vorhandene Faktoren bestätigen" })));
   const replace = (await screen.findByRole("button", { name: "Lokale Daten ersetzen" })).closest("form")!;
   fireEvent.change(within(replace).getByLabelText("Neuer Authenticator-Code des aktuellen Owners"), {
     target: { value: "234567" },
@@ -334,7 +493,7 @@ test("shows backend restore errors without discarding the replacement form", asy
   fireEvent.click(within(replace).getByRole("checkbox"));
   fireEvent.submit(replace);
   expect(await screen.findByText(/invalid_backup/)).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Lokale Daten ersetzen" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Vorhandene Faktoren bestätigen" })).toBeTruthy();
 });
 
 test("successful restore closes the settings dialog after Passkey and Windows Hello", async () => {
@@ -385,6 +544,7 @@ test("successful restore closes the settings dialog after Passkey and Windows He
     target: { value: "Synthetic-backup-passphrase1" },
   });
   fireEvent.submit(within(dialog).getByRole("button", { name: "Backup prüfen" }).closest("form")!);
+  fireEvent.click(await within(dialog).findByRole("button", { name: "Vorhandene Faktoren bestätigen" }));
   const replace = (await within(dialog).findByRole("button", { name: "Lokale Daten ersetzen" })).closest("form")!;
   fireEvent.change(within(replace).getByLabelText("Neuer Authenticator-Code des aktuellen Owners"), {
     target: { value: "234567" },
@@ -538,6 +698,7 @@ test("adds a password to the same Windows-first owner and exposes all available 
     if (path === "/owner/status") return {
       owner_exists: true, owner_confirmed: true, credential_kind: "recovery",
       windows_registered: true, additional_password_registered: added,
+      mfa_policy: "totp",
     };
     if (path === "/owner/windows/login/challenge" || path === "/owner/password/challenge")
       return { credential_id: "id", challenge: "challenge" };
@@ -561,11 +722,28 @@ test("adds a password to the same Windows-first owner and exposes all available 
   render(<App />);
   fireEvent.change(await screen.findByLabelText("Authenticator-Code"), { target: { value: "123456" } });
   fireEvent.click(screen.getByRole("button", { name: "Windows Hello" }));
-  const form = (await screen.findByRole("button", { name: "LifeLedger-Passwort hinzufügen" })).closest("form")!;
-  fireEvent.change(within(form).getByLabelText("Passwort (mindestens 14 Zeichen)"), { target: { value: "Synthetic-Password-42!" } });
-  fireEvent.change(within(form).getByLabelText("Passwort wiederholen"), { target: { value: "Synthetic-Password-42!" } });
-  fireEvent.change(within(form).getByLabelText("Authenticator-Code"), { target: { value: "234567" } });
-  fireEvent.submit(form);
+  fireEvent.click(await screen.findByRole("button", { name: "Anwendungsmenü öffnen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Einstellungen" }));
+  const settings = screen.getByText("Identität und Schutz").closest(".settings-workspace")!;
+  fireEvent.click(within(settings).getByRole("button", {
+    name: "LifeLedger-Passwort hinzufügen",
+  }));
+  const dialog = screen.getByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("Neues LifeLedger-Passwort"), {
+    target: { value: "Synthetic-Password-42!" },
+  });
+  fireEvent.change(within(dialog).getByLabelText("Passwort wiederholen"), {
+    target: { value: "Synthetic-Password-42!" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", {
+    name: "Vorhandene Faktoren bestätigen",
+  }));
+  fireEvent.change(await within(dialog).findByLabelText(
+    "Neuer Authenticator-Code des aktuellen Owners",
+  ), { target: { value: "234567" } });
+  fireEvent.click(within(dialog).getByRole("button", {
+    name: "LifeLedger-Passwort hinzufügen",
+  }));
   await waitFor(() => expect(mocks.api).toHaveBeenCalledWith(
     "/owner/password", expect.objectContaining({ method: "POST" }), "synthetic-token",
   ));

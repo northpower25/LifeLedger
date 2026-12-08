@@ -360,6 +360,21 @@ def test_authenticated_totp_management_and_password_change_are_atomic(
     ).json()
     clock[0] += 30
     code = pyotp.TOTP(initial_secret).at(clock[0])
+    invalid_new_code = client.post(
+        "/api/v1/owner/security/totps",
+        headers=headers,
+        json={
+            "password": PASSWORD,
+            "totp_credential_id": original_id,
+            "code": code,
+            "label": "Replacement phone",
+            "credential_id": options["credential_id"],
+            "secret": options["secret"],
+            "confirmation_code": "000000",
+        },
+    )
+    assert invalid_new_code.status_code == 401
+    assert invalid_new_code.json()["detail"] == "invalid_new_totp_code"
     added = client.post(
         "/api/v1/owner/security/totps",
         headers=headers,
