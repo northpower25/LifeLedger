@@ -455,7 +455,12 @@ export default function App() {
     setHistoryError(false);
     if (token) {
       api<BackupEntry[]>("/backup/history", {}, token)
-        .then((entries) => { if (active && historyVersion.current === version) setBackupHistory(entries); })
+        .then((entries) => {
+          if (active && historyVersion.current === version) {
+            setNow(Date.now());
+            setBackupHistory(entries);
+          }
+        })
         .catch(() => { if (active && historyVersion.current === version) setHistoryError(true); });
     }
     return () => { active = false; };
@@ -1882,6 +1887,7 @@ export default function App() {
           }, sessionToken);
         }
       }
+      setNow(Date.now());
       setBackupHistory(await api<BackupEntry[]>("/backup/history", {}, sessionToken));
     } catch {
       setHistoryError(true);

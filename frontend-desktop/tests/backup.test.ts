@@ -16,9 +16,11 @@ test("reminder triggers strictly after 14 days and flags future or invalid times
   assert.equal(backupOverdue(saved, start + 14 * 86_400_000), false);
   assert.equal(backupOverdue(saved, start + 14 * 86_400_000 + 1), true);
   assert.equal(backupAge(saved, start + 15 * 86_400_000), 15);
-  assert.equal(backupAge(saved, start - 1), "future");
+  assert.equal(backupAge(saved, start - 1), 0);
   assert.equal(backupAge("invalid", start), "invalid");
   assert.equal(backupOverdue("invalid", start), false);
+  assert.equal(backupAge(new Date(start + 60_000).toISOString(), start), 0);
+  assert.equal(backupAge(new Date(start + 6 * 60_000).toISOString(), start), "future");
 });
 
 test("saves the encrypted backup at the selected path", async () => {
