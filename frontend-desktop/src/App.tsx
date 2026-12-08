@@ -226,13 +226,14 @@ export default function App() {
   const [setupWizardOpen, setSetupWizardOpen] = useState(false);
   const [setupStep, setSetupStep] = useState(0);
   const [credentialDialog, setCredentialDialog] = useState<
-    "passkey" | "totp" | "remove" | "password" | "changePassword" | "hello" | null
+    "passkey" | "totp" | "passkeyRecovery" | "remove" | "password" | "changePassword" | "hello" | null
   >(null);
   const [credentialDialogError, setCredentialDialogError] = useState("");
   const [credentialDialogStep, setCredentialDialogStep] = useState(0);
   const [backupDialog, setBackupDialog] = useState<"create" | "restore" | "delete" | null>(null);
   const [selectedBackup, setSelectedBackup] = useState<BackupEntry | null>(null);
   const [pendingRemoval, setPendingRemoval] = useState<{ kind: "passkey" | "totp"; id: string; label: string } | null>(null);
+  const [pendingPasskeyRecoveryId, setPendingPasskeyRecoveryId] = useState("");
   const [pendingBackupRemoval, setPendingBackupRemoval] = useState<BackupEntry | null>(null);
   const [pendingRestoreCatalog, setPendingRestoreCatalog] = useState<{
     paths: string[];
@@ -300,7 +301,11 @@ export default function App() {
   const [preparedPasskeyRegistration, setPreparedPasskeyRegistration] = useState<{
     challenge: string;
     response: unknown;
+    recoveryKey?: string;
   } | null>(null);
+  const [newPasskeyRecoveryKey, setNewPasskeyRecoveryKey] = useState("");
+  const [passkeyRecoveryKey, setPasskeyRecoveryKey] = useState("");
+  const [restoreCredential, setRestoreCredential] = useState(false);
   const [newTotpLabel, setNewTotpLabel] = useState("");
   const [newTotpSecret, setNewTotpSecret] = useState("");
   const [newTotpUri, setNewTotpUri] = useState("");
@@ -984,6 +989,26 @@ export default function App() {
     setSecurityBusy(true);
     setCredentialDialogError("");
     try {
+      if (restoreCredential) {
+        const recovery = await api<{ credential_id: string; challenge: string }>(
+          "/owner/security/passkeys/restore/challenge",
+          {
+            method: "POST",
+            body: JSON.stringify({ recovery_key: passkeyRecoveryKey.trim() }),
+          },
+          token,
+        );
+        const response = await invoke<unknown>("passkey_authenticate", {
+          credentialId: recovery.credential_id,
+          challenge: recovery.challenge,
+        });
+        setPreparedPasskeyRegistration({
+          challenge: recovery.challenge,
+          response,
+          recoveryKey: passkeyRecoveryKey.trim(),
+        });
+        return;
+      }
       const registrationChallenge = await api<{ owner_id: string; challenge: string }>(
         "/owner/security/passkey/challenge", { method: "POST" }, token,
       );
@@ -1027,7 +1052,11 @@ export default function App() {
       if (!preparedPasskeyRegistration || !preparedCredentialProof) {
         throw new Error("security_reauth_required");
       }
-      await api("/owner/security/passkeys", {
+      const result = await api<{ credential_id: string; recovery_key: string }>(
+        preparedPasskeyRegistration.recoveryKey
+          ? "/owner/security/passkeys/restore"
+          : "/owner/security/passkeys",
+        {
         method: "POST",
         body: JSON.stringify({
           ...preparedCredentialProof,
@@ -1035,6 +1064,9 @@ export default function App() {
           label: newPasskeyLabel,
           challenge: preparedPasskeyRegistration.challenge,
           response: preparedPasskeyRegistration.response,
+          ...(preparedPasskeyRegistration.recoveryKey
+            ? { recovery_key: preparedPasskeyRegistration.recoveryKey }
+            : {}),
           new_policy: credentialTargetPolicy === "same"
             ? undefined
             : credentialTargetPolicy,
@@ -1043,11 +1075,11 @@ export default function App() {
       setNewPasskeyLabel("");
       setPreparedPasskeyRegistration(null);
       setPreparedCredentialProof(null);
+      setNewPasskeyRecoveryKey(result.recovery_key);
       setSecurityPassword("");
       setSecurityCode("");
-      setOwnerStatus(await api<OwnerStatus>("/owner/status"));
       setToken("");
-      setCredentialDialog(null);
+      setCredentialDialogStep(2);
       recordSecurityCheck(`${sessionMethod === "windows" ? "Windows Hello" : "Primary login"} + ${selectedSecurityMethod}`);
     } catch (cause) {
       setPreparedCredentialProof(null);
@@ -1064,12 +1096,18 @@ export default function App() {
     setSecurityBusy(true);
     setCredentialDialogError("");
     try {
-      const result = await api<{ credential_id: string; secret: string; uri: string }>(
-        "/owner/security/totp/options", { method: "POST" }, token,
-      );
-      setNewTotpId(result.credential_id);
-      setNewTotpSecret(result.secret);
-      setNewTotpUri(result.uri);
+      if (restoreCredential) {
+        setNewTotpId(crypto.randomUUID());
+        setNewTotpSecret(passkeyRecoveryKey.trim());
+        setNewTotpUri("");
+      } else {
+        const result = await api<{ credential_id: string; secret: string; uri: string }>(
+          "/owner/security/totp/options", { method: "POST" }, token,
+        );
+        setNewTotpId(result.credential_id);
+        setNewTotpSecret(result.secret);
+        setNewTotpUri(result.uri);
+      }
       setCredentialDialogStep(1);
     } catch (cause) {
       setCredentialDialogError(
@@ -1139,13 +1177,37 @@ export default function App() {
       setPreparedCredentialProof(null);
       setSecurityPassword("");
       setSecurityCode("");
-      setOwnerStatus(await api<OwnerStatus>("/owner/status"));
       setToken("");
       setCredentialDialog(null);
       recordSecurityCheck(`${sessionMethod === "windows" ? "Windows Hello" : "Primary login"} + ${selectedSecurityMethod}`);
     } catch (cause) {
       setPreparedCredentialProof(null);
       setSecurityCode("");
+      setCredentialDialogError(
+        `${text("credentialChangeFailed")} (${errorCode(cause)})`
+      );
+    } finally {
+      setSecurityBusy(false);
+    }
+  }
+
+  async function loadPasskeyRecoveryKey() {
+    setSecurityBusy(true);
+    setCredentialDialogError("");
+    try {
+      const result = await api<{ recovery_key: string }>(
+        `/owner/security/passkeys/${pendingPasskeyRecoveryId}/recovery`,
+        {
+          method: "POST",
+          body: JSON.stringify(await securityProof()),
+        },
+        token,
+      );
+      setNewPasskeyRecoveryKey(result.recovery_key);
+      setSecurityPassword("");
+      setSecurityCode("");
+      setCredentialDialogStep(2);
+    } catch (cause) {
       setCredentialDialogError(
         `${text("credentialChangeFailed")} (${errorCode(cause)})`
       );
@@ -1169,6 +1231,7 @@ export default function App() {
       setToken("");
       setCredentialDialog(null);
       setPendingRemoval(null);
+      setPendingPasskeyRecoveryId("");
       recordSecurityCheck(`${sessionMethod === "windows" ? "Windows Hello" : "Primary login"} + ${selectedSecurityMethod}`);
     } catch (cause) {
       setError(`${text("credentialChangeFailed")} (${errorCode(cause)})`);
@@ -2050,6 +2113,9 @@ export default function App() {
     setSecurityPassword("");
     setSecurityCode("");
     setPreparedPasskeyRegistration(null);
+    setNewPasskeyRecoveryKey("");
+    setPasskeyRecoveryKey("");
+    setRestoreCredential(false);
     setNewLocalPassword("");
     setConfirmLocalPassword("");
     setChangedPassword("");
@@ -2391,6 +2457,14 @@ export default function App() {
                           disabled={!ownerStatus?.removable_passkey_ids?.includes(item.id)}
                           title={ownerStatus?.removable_passkey_ids?.includes(item.id) ? undefined : text("removeLastFactorBlocked")}
                           onClick={() => { setPendingRemoval({ kind: "passkey", id: item.id, label: item.label }); setCredentialDialog("remove"); }}>🗑</button>
+                        <button type="button" className="secondary"
+                          onClick={() => {
+                            setPendingPasskeyRecoveryId(item.id);
+                            setCredentialDialogStep(0);
+                            setCredentialDialog("passkeyRecovery");
+                          }}>
+                          {text("showPasskeyRecoveryKey")}
+                        </button>
                       </div>
                     ))}
                   </div>
@@ -3120,6 +3194,7 @@ export default function App() {
               <h2 id="credential-dialog-title">
                 {text(credentialDialog === "passkey" ? "addPasskey"
                   : credentialDialog === "totp" ? "addTotp"
+                    : credentialDialog === "passkeyRecovery" ? "showPasskeyRecoveryKey"
                     : credentialDialog === "password" ? "addPassword"
                       : credentialDialog === "changePassword" ? "changePassword"
                       : credentialDialog === "hello" ? "registerWindowsHello"
@@ -3134,7 +3209,7 @@ export default function App() {
               <p className="error" role="alert">{credentialDialogError}</p>
             )}
             <p className="wizard-intro">{text("credentialDialogExplain")}</p>
-            {credentialDialog !== "remove" && (
+            {credentialDialog !== "remove" && credentialDialog !== "passkeyRecovery" && (
               <ol className="step-list">
                 <li>{text("credentialDialogStep1")}</li>
                 {(credentialDialog === "passkey" || credentialDialog === "totp") && (
@@ -3186,6 +3261,33 @@ export default function App() {
                   <option value="passkey_totp">{text("mfaPasskeyTotp")}</option>
                 </select>
               </label>
+            )}
+            {credentialDialogStep === 0
+              && (credentialDialog === "passkey" || credentialDialog === "totp") && (
+              <>
+                <label className="authentication-choice">
+                  <input type="checkbox" checked={restoreCredential}
+                    onChange={(event) => {
+                      setRestoreCredential(event.target.checked);
+                      setPreparedPasskeyRegistration(null);
+                      setPreparedCredentialProof(null);
+                      setPasskeyRecoveryKey("");
+                      setSecurityCode("");
+                    }} />
+                  {text("restoreExistingCredential")}
+                </label>
+                {restoreCredential && (
+                  <label>
+                    <span>{text(credentialDialog === "passkey"
+                      ? "passkeyRecoveryKey" : "totpRecoveryKey")}</span>
+                    <textarea value={passkeyRecoveryKey}
+                      onChange={(event) => setPasskeyRecoveryKey(event.target.value)} />
+                  </label>
+                )}
+                {restoreCredential && credentialDialog === "passkey" && (
+                  <p className="option-explanation">{text("passkeyRecoveryKeyHint")}</p>
+                )}
+              </>
             )}
             {credentialDialog === "password" && (
               <>
@@ -3264,7 +3366,10 @@ export default function App() {
             )}
             {credentialDialogStep === 0 && credentialDialog === "totp" && !newTotpSecret && (
               <>
-                <button type="button" disabled={securityBusy || !newTotpLabel.trim()}
+                <button type="button" disabled={
+                    securityBusy || !newTotpLabel.trim()
+                    || (restoreCredential && !passkeyRecoveryKey.trim())
+                  }
                   onClick={() => void prepareAdditionalTotp()}>{text("prepareTotp")}</button>
               </>
             )}
@@ -3285,23 +3390,38 @@ export default function App() {
                 <p>{text("removeCredentialWarning")}</p>
               </div>
             )}
+            {credentialDialogStep === 2 && newPasskeyRecoveryKey && (
+              <>
+                <p className="success-note">{text(restoreCredential
+                  ? "credentialRecovered" : "credentialRecoveryKeySaved")}</p>
+                <label>{text("passkeyRecoveryKey")}
+                  <textarea readOnly value={newPasskeyRecoveryKey} />
+                </label>
+              </>
+            )}
           </div>
           <footer className="dialog-actions">
             <button type="button" className="secondary"
               onClick={closeCredentialDialog}>
               {text("cancel")}
             </button>
-            {credentialDialog === "passkey" && !preparedPasskeyRegistration && (
-              <button type="button" disabled={securityBusy || !newPasskeyLabel.trim()}
+            {credentialDialog === "passkey" && credentialDialogStep === 0
+              && !preparedPasskeyRegistration && (
+              <button type="button" disabled={
+                  securityBusy || !newPasskeyLabel.trim()
+                  || (restoreCredential && !passkeyRecoveryKey.trim())
+                }
                 onClick={() => void prepareAdditionalPasskey()}>{text("registerPasskey")}</button>
             )}
-            {credentialDialog === "passkey" && preparedPasskeyRegistration && !preparedCredentialProof && (
+            {credentialDialog === "passkey" && credentialDialogStep === 0
+              && preparedPasskeyRegistration && !preparedCredentialProof && (
               <button type="button" disabled={securityBusy}
                 onClick={() => void prepareAdditionalPasskeyProof()}>
                 {text("prepareTotpProof")}
               </button>
             )}
-            {credentialDialog === "passkey" && preparedPasskeyRegistration && preparedCredentialProof && (
+            {credentialDialog === "passkey" && credentialDialogStep === 0
+              && preparedPasskeyRegistration && preparedCredentialProof && (
               <button type="button" disabled={
                 securityBusy || !newPasskeyLabel.trim()
                 || (currentTotpRequired && !securityCode)
@@ -3358,6 +3478,22 @@ export default function App() {
                     onClick={() => void prepareCredentialProof()}>
                     {text("prepareTotpProof")}
                   </button>
+            )}
+            {credentialDialog === "passkey" && credentialDialogStep === 2 && (
+              <button type="button" onClick={closeCredentialDialog}>
+                {text("finishCredentialSetup")}
+              </button>
+            )}
+            {credentialDialog === "passkeyRecovery" && credentialDialogStep === 0 && (
+              <button type="button" disabled={securityBusy}
+                onClick={() => void loadPasskeyRecoveryKey()}>
+                {text("showPasskeyRecoveryKey")}
+              </button>
+            )}
+            {credentialDialog === "passkeyRecovery" && credentialDialogStep === 2 && (
+              <button type="button" onClick={closeCredentialDialog}>
+                {text("finishCredentialSetup")}
+              </button>
             )}
           </footer>
         </dialog>

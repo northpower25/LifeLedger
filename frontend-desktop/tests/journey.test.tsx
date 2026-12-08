@@ -413,6 +413,143 @@ test("prepares a new passkey before requesting the current authenticator code", 
   ));
 });
 
+test("restores a TOTP from its existing recovery secret without generating a replacement", async () => {
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") return {
+      owner_exists: true,
+      owner_confirmed: true,
+      credential_kind: "password",
+      mfa_policy: "totp",
+      totps: [
+        { id: "current", label: "Current TOTP", created_at: "2026-01-01T00:00:00Z" },
+      ],
+    };
+    if (path === "/owner/unlock") return { access_token: "token" };
+    if (path === "/owner/security/totp/options")
+      throw new Error("restore_must_not_generate_new_totp");
+    if (path === "/owner/security/reauth/challenge") return { mfa_policy: "totp" };
+    if (path === "/owner/security/totps") return { credential_id: "restored-totp" };
+    if (path === "/backup/history" || path === "/patients") return [];
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), {
+    target: { value: "synthetic-owner-password" },
+  });
+  fireEvent.change(screen.getByLabelText("Authenticator-Code"), {
+    target: { value: "123456" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Anwendungsmenü öffnen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Einstellungen" }));
+  fireEvent.click(screen.getByRole("button", { name: "TOTP-Authenticator hinzufügen" }));
+  const dialog = screen.getByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("Name des neuen Authenticators"), {
+    target: { value: "Existing phone" },
+  });
+  fireEvent.click(within(dialog).getByRole("checkbox", {
+    name: "Vorhandenen Nachweis wiederherstellen",
+  }));
+  fireEvent.change(within(dialog).getByLabelText("TOTP-Wiederherstellungsschlüssel / vorhandenes Geheimnis"), {
+    target: { value: "JBSWY3DPEHPK3PXP" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", {
+    name: "Zusätzlichen TOTP vorbereiten",
+  }));
+  fireEvent.click(await within(dialog).findByRole("button", {
+    name: "Vorhandene Faktoren bestätigen",
+  }));
+  fireEvent.change(within(dialog).getByLabelText("Passwort des aktuellen Owners"), {
+    target: { value: "synthetic-owner-password" },
+  });
+  fireEvent.change(await within(dialog).findByLabelText("Neuer Authenticator-Code des aktuellen Owners"), {
+    target: { value: "234567" },
+  });
+  fireEvent.change(within(dialog).getByLabelText("Code des neuen Authenticators"), {
+    target: { value: "345678" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", {
+    name: "TOTP-Authenticator hinzufügen",
+  }));
+  await waitFor(() => expect(mocks.api).toHaveBeenCalledWith(
+    "/owner/security/totps",
+    expect.objectContaining({
+      body: expect.stringContaining("\"secret\":\"JBSWY3DPEHPK3PXP\""),
+    }),
+    "token",
+  ));
+  expect(mocks.api).not.toHaveBeenCalledWith(
+    "/owner/security/totp/options", expect.anything(), "token",
+  );
+});
+
+test("reconnects a provider passkey from its recovery key", async () => {
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === "passkey_authenticate") return { id: "recovered-passkey" };
+    return { signature: "signature" };
+  });
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") return {
+      owner_exists: true,
+      owner_confirmed: true,
+      credential_kind: "password",
+      mfa_policy: "totp",
+      totps: [
+        { id: "current", label: "Current TOTP", created_at: "2026-01-01T00:00:00Z" },
+      ],
+    };
+    if (path === "/owner/unlock") return { access_token: "token" };
+    if (path === "/owner/security/passkeys/restore/challenge") return {
+      credential_id: "provider-hardware-id", challenge: "restore-challenge",
+    };
+    if (path === "/owner/security/reauth/challenge") return { mfa_policy: "totp" };
+    if (path === "/owner/security/passkeys/restore") return {
+      credential_id: "restored-passkey", recovery_key: "renewed-recovery-key",
+    };
+    if (path === "/backup/history" || path === "/patients") return [];
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), {
+    target: { value: "synthetic-owner-password" },
+  });
+  fireEvent.change(screen.getByLabelText("Authenticator-Code"), {
+    target: { value: "123456" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Anwendungsmenü öffnen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Einstellungen" }));
+  fireEvent.click(screen.getByRole("button", { name: "Weiteren Passkey registrieren" }));
+  const dialog = screen.getByRole("dialog");
+  fireEvent.change(within(dialog).getByLabelText("Name des neuen Passkeys"), {
+    target: { value: "Synced phone" },
+  });
+  fireEvent.click(within(dialog).getByRole("checkbox", {
+    name: "Vorhandenen Nachweis wiederherstellen",
+  }));
+  fireEvent.change(within(dialog).getByLabelText("Passkey-Wiederherstellungsschlüssel"), {
+    target: { value: "existing-recovery-key" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Passkey registrieren" }));
+  await within(dialog).findByRole("button", { name: "Vorhandene Faktoren bestätigen" });
+  fireEvent.change(within(dialog).getByLabelText("Passwort des aktuellen Owners"), {
+    target: { value: "synthetic-owner-password" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Vorhandene Faktoren bestätigen" }));
+  fireEvent.change(await within(dialog).findByLabelText("Neuer Authenticator-Code des aktuellen Owners"), {
+    target: { value: "234567" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Weiteren Passkey registrieren" }));
+  expect(await within(dialog).findByDisplayValue("renewed-recovery-key")).toBeTruthy();
+  expect(mocks.api).toHaveBeenCalledWith(
+    "/owner/security/passkeys/restore",
+    expect.objectContaining({
+      body: expect.stringContaining("\"recovery_key\":\"existing-recovery-key\""),
+    }),
+    "token",
+  );
+});
+
 test("Windows login reauthenticates replacement with Hello and TOTP, not a password", async () => {
   mocks.tauri = true;
   mocks.open.mockResolvedValue("C:\\synthetic.llbackup");

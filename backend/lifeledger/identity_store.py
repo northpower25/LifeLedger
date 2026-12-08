@@ -11,7 +11,7 @@ import re
 import tempfile
 import uuid
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from fido2.webauthn import AttestedCredentialData
 from cryptography.exceptions import InvalidTag
@@ -528,6 +528,19 @@ class IdentityStore:
             return b64decode(
                 self._select_passkey(self._read(), credential_id)["credential_id"]
             )
+
+    def passkey_recovery_record(self, credential_id: str) -> dict[str, Any]:
+        with self._lock:
+            item = self._select_passkey(self._read(), credential_id)
+            return {
+                "version": 1,
+                "owner_id": self.owner_id,
+                "credential_id": item["id"],
+                "label": item["label"],
+                "credential_data": item["credential_data"],
+                "sign_count": item["sign_count"],
+                "backup_eligible": item["backup_eligible"],
+            }
 
     def totps(self) -> list[dict[str, str]]:
         with self._lock:

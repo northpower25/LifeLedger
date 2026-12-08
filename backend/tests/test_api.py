@@ -503,6 +503,7 @@ def test_add_and_remove_passkey_without_lockout(tmp_path):
         },
     )
     assert added.status_code == 200, added.text
+    assert added.json()["recovery_key"]
     second_id = added.json()["credential_id"]
     login_challenge = client.post(
         "/api/v1/owner/passkey/login/challenge",
@@ -615,6 +616,142 @@ def test_unlock_survives_isolated_audit_failure_without_allowing_totp_replay(
     assert client.post("/api/v1/owner/unlock", json={"password": "wrong-password-123", "code": code}).status_code == 401
     with open_encrypted_database(database) as db:
         assert db.execute("SELECT COUNT(*) FROM audit WHERE event_type = 'OWNER_UNLOCKED'").fetchone()[0] == 0
+
+
+def test_passkey_recovery_key_reconnects_existing_provider_credential(tmp_path):
+    database = tmp_path / "lifeledger.sqlite3"
+    client = TestClient(create_app(database, dev_api=True))
+    setup = client.post(
+        "/api/v1/owner/setup",
+        json={"display_name": "Recovery Owner", "password": PASSWORD, "mfa_policy": "passkey"},
+    )
+    first_key = ec.generate_private_key(ec.SECP256R1())
+    setup_challenge = client.post(
+        "/api/v1/owner/setup/passkey/challenge", json={"password": PASSWORD}
+    ).json()
+    confirmed = client.post(
+        "/api/v1/owner/setup/passkey/confirm",
+        json={
+            "password": PASSWORD,
+            "challenge": setup_challenge["challenge"],
+            "response": registration(
+                first_key, b64decode(setup_challenge["challenge"])
+            ),
+        },
+    )
+    headers = {"Authorization": f"Bearer {confirmed.json()['access_token']}"}
+    first_id = client.get("/api/v1/owner/status").json()["passkeys"][0]["id"]
+
+    reauth = client.post(
+        "/api/v1/owner/security/reauth/challenge",
+        headers=headers,
+        json={"passkey_credential_id": first_id},
+    ).json()
+    registration_challenge = client.post(
+        "/api/v1/owner/security/passkey/challenge", headers=headers
+    ).json()
+    second_key = ec.generate_private_key(ec.SECP256R1())
+    added = client.post(
+        "/api/v1/owner/security/passkeys",
+        headers=headers,
+        json={
+            "password": PASSWORD,
+            "passkey_credential_id": first_id,
+            "passkey_challenge": reauth["passkey_challenge"],
+            "passkey_response": assertion(
+                first_key, b64decode(reauth["passkey_challenge"]), counter=1
+            ),
+            "label": "Synced provider key",
+            "challenge": registration_challenge["challenge"],
+            "response": registration(
+                second_key,
+                b64decode(registration_challenge["challenge"]),
+                credential_id=b"credential-two",
+                raw_id=b"credential-two",
+            ),
+        },
+    )
+    assert added.status_code == 200, added.text
+    second_id = added.json()["credential_id"]
+    recovery_key = added.json()["recovery_key"]
+
+    def login(counter):
+        challenge = client.post(
+            "/api/v1/owner/passkey/login/challenge",
+            json={"passkey_credential_id": first_id},
+        ).json()
+        response = client.post(
+            "/api/v1/owner/passkey/login",
+            json={
+                "password": PASSWORD,
+                "passkey_credential_id": first_id,
+                "challenge": challenge["challenge"],
+                "response": assertion(
+                    first_key, b64decode(challenge["challenge"]), counter=counter
+                ),
+            },
+        )
+        assert response.status_code == 200, response.text
+        return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+    headers = login(2)
+    reauth = client.post(
+        "/api/v1/owner/security/reauth/challenge",
+        headers=headers,
+        json={"passkey_credential_id": first_id},
+    ).json()
+    removed = client.request(
+        "DELETE",
+        f"/api/v1/owner/security/passkeys/{second_id}",
+        headers=headers,
+        json={
+            "credential_id": second_id,
+            "password": PASSWORD,
+            "passkey_credential_id": first_id,
+            "passkey_challenge": reauth["passkey_challenge"],
+            "passkey_response": assertion(
+                first_key, b64decode(reauth["passkey_challenge"]), counter=3
+            ),
+        },
+    )
+    assert removed.status_code == 204, removed.text
+
+    headers = login(4)
+    recovery = client.post(
+        "/api/v1/owner/security/passkeys/restore/challenge",
+        headers=headers,
+        json={"recovery_key": recovery_key},
+    )
+    assert recovery.status_code == 200, recovery.text
+    recovery_proof = recovery.json()
+    reauth = client.post(
+        "/api/v1/owner/security/reauth/challenge",
+        headers=headers,
+        json={"passkey_credential_id": first_id},
+    ).json()
+    restored = client.post(
+        "/api/v1/owner/security/passkeys/restore",
+        headers=headers,
+        json={
+            "password": PASSWORD,
+            "passkey_credential_id": first_id,
+            "passkey_challenge": reauth["passkey_challenge"],
+            "passkey_response": assertion(
+                first_key, b64decode(reauth["passkey_challenge"]), counter=5
+            ),
+            "recovery_key": recovery_key,
+            "challenge": recovery_proof["challenge"],
+            "response": assertion(
+                second_key,
+                b64decode(recovery_proof["challenge"]),
+                counter=1,
+                raw_id=b"credential-two",
+            ),
+        },
+    )
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["recovery_key"]
+    assert restored.json()["credential_id"] != second_id
 
 
 def test_unlock_reports_audit_failure_even_if_fallback_log_sink_fails(tmp_path, monkeypatch):

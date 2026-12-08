@@ -98,6 +98,17 @@ Authenticated management requires a fresh primary-login proof and the configured
 the final factor needed to satisfy the policy. Successful management and
 password rotation invalidate the active session.
 
+Additional credential dialogs can also reconnect an existing factor. A TOTP
+restore uses the previously displayed base32 recovery secret and verifies a
+fresh code before storing it again. A Passkey recovery key is an
+owner- and DEK-bound authenticated blob containing only the public credential
+verification record and label. Reconnecting it requires a fresh assertion
+from the still-available provider key plus the currently configured
+reauthentication factors. It cannot recreate a lost hardware-bound private
+Passkey. A newly added or reconnected Passkey returns a recovery key for
+secure offline storage, and an existing Passkey exposes its key only after
+fresh 2FA/3FA reauthentication.
+
 Password rotation replaces only the password-derived DEK wrapper and, for a
 normal LifeLedger password account, the password hash and owner wrapper in the
 encrypted database. The DEK, health data, Recovery Secret, Passkeys and TOTP

@@ -305,6 +305,58 @@ paths:
         '400': *id001
       security:
       - HTTPBearer: []
+  /api/v1/owner/security/passkeys/restore/challenge:
+    post:
+      tags:
+      - Owner
+      summary: Restore Passkey Challenge
+      operationId: restore_passkey_challenge_api_v1_owner_security_passkeys_restore_challenge_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RestorePasskeyChallengeRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Restore Passkey Challenge Api V1 Owner Security Passkeys
+                  Restore Challenge Post
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/owner/security/passkeys/restore:
+    post:
+      tags:
+      - Owner
+      summary: Restore Passkey
+      operationId: restore_passkey_api_v1_owner_security_passkeys_restore_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RestorePasskeyRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Restore Passkey Api V1 Owner Security Passkeys Restore
+                  Post
+        '400': *id001
+      security:
+      - HTTPBearer: []
   /api/v1/owner/security/passkeys/{credential_id}:
     delete:
       tags:
@@ -332,6 +384,39 @@ paths:
           content:
             application/json:
               schema: {}
+        '400': *id001
+  /api/v1/owner/security/passkeys/{credential_id}/recovery:
+    post:
+      tags:
+      - Owner
+      summary: Passkey Recovery Key
+      operationId: passkey_recovery_key_api_v1_owner_security_passkeys__credential_id__recovery_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: credential_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Credential Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SecurityReauthRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  type: string
+                title: Response Passkey Recovery Key Api V1 Owner Security Passkeys  Credential
+                  Id  Recovery Post
         '400': *id001
   /api/v1/owner/security/totp/options:
     post:
@@ -3455,6 +3540,107 @@ components:
       required:
       - confirmation
       title: ResetSyntheticDatabase
+    RestorePasskeyChallengeRequest:
+      properties:
+        recovery_key:
+          type: string
+          maxLength: 8192
+          minLength: 1
+          title: Recovery Key
+      additionalProperties: false
+      type: object
+      required:
+      - recovery_key
+      title: RestorePasskeyChallengeRequest
+    RestorePasskeyRequest:
+      properties:
+        password:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 14
+          - type: 'null'
+          title: Password
+        windows_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Windows Challenge
+        windows_signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Windows Signature
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        passkey_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Passkey Challenge
+        passkey_response:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Passkey Response
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+        recovery_key:
+          type: string
+          maxLength: 8192
+          minLength: 1
+          title: Recovery Key
+        challenge:
+          type: string
+          maxLength: 512
+          minLength: 32
+          title: Challenge
+        response:
+          additionalProperties: true
+          type: object
+          title: Response
+        label:
+          anyOf:
+          - type: string
+            maxLength: 200
+            minLength: 1
+          - type: 'null'
+          title: Label
+        new_policy:
+          anyOf:
+          - type: string
+            enum:
+            - passkey
+            - passkey_totp_any
+            - passkey_totp
+          - type: 'null'
+          title: New Policy
+      additionalProperties: false
+      type: object
+      required:
+      - recovery_key
+      - challenge
+      - response
+      title: RestorePasskeyRequest
     SecurityChallengeRequest:
       properties:
         passkey_credential_id:
@@ -3465,6 +3651,61 @@ components:
       additionalProperties: false
       type: object
       title: SecurityChallengeRequest
+    SecurityReauthRequest:
+      properties:
+        password:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 14
+          - type: 'null'
+          title: Password
+        windows_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Windows Challenge
+        windows_signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Windows Signature
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        passkey_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Passkey Challenge
+        passkey_response:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Passkey Response
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+      additionalProperties: false
+      type: object
+      title: SecurityReauthRequest
     SessionResponse:
       properties:
         access_token:

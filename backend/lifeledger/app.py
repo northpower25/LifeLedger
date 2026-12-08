@@ -24,6 +24,7 @@ from typing import Annotated, Any, Callable, Iterator, Literal, ParamSpec, TypeV
 import pyotp
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from fido2.webauthn import AttestedCredentialData
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import RequestValidationError
@@ -96,7 +97,7 @@ from .sqlcipher_driver import sqlite
 from .totp import totp_step as _totp_step
 from .hello_challenge import HelloChallenges
 from .identity_store import IdentityStore, IdentityStoreError
-from .passkey_verification import PasskeyCeremonies
+from .passkey_verification import PasskeyCeremonies, PasskeyCredential
 from .windows_key_wrapper import (
     WindowsKeyWrapperError,
     create_windows_dek_envelope,
@@ -780,6 +781,21 @@ class AddPasskeyRequest(SecurityReauthRequest):
     label: NAME
     challenge: Annotated[str, StringConstraints(min_length=32, max_length=512)]
     response: dict[str, Any]
+    new_policy: Literal[
+        "passkey", "passkey_totp_any", "passkey_totp"
+    ] | None = None
+
+
+class RestorePasskeyChallengeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    recovery_key: Annotated[str, StringConstraints(min_length=1, max_length=8192)]
+
+
+class RestorePasskeyRequest(SecurityReauthRequest):
+    recovery_key: Annotated[str, StringConstraints(min_length=1, max_length=8192)]
+    challenge: Annotated[str, StringConstraints(min_length=32, max_length=512)]
+    response: dict[str, Any]
+    label: NAME | None = None
     new_policy: Literal[
         "passkey", "passkey_totp_any", "passkey_totp"
     ] | None = None
@@ -2861,8 +2877,166 @@ def create_app(
                     additional_password=read_additional_password_wrapper(db_path),
                     mfa_policy=request.new_policy,
                 )
+        recovery_record = identity.passkey_recovery_record(credential_id)
+        recovery_key = b64encode(encrypt_json(
+            hmac.digest(
+                session.key,
+                b"lifeledger-passkey-recovery-key-v1:" + session.owner_id.encode(),
+                "sha256",
+            ),
+            recovery_record,
+            b"lifeledger-passkey-recovery-v1",
+        ))
         sessions.clear()
-        return {"credential_id": credential_id}
+        return {
+            "credential_id": credential_id,
+            "recovery_key": recovery_key,
+        }
+
+    def open_passkey_recovery_key(
+        recovery_key: str, session: Session
+    ) -> tuple[PasskeyCredential, str]:
+        try:
+            record = decrypt_json(
+                hmac.digest(
+                    session.key,
+                    b"lifeledger-passkey-recovery-key-v1:" + session.owner_id.encode(),
+                    "sha256",
+                ),
+                b64decode(recovery_key),
+                b"lifeledger-passkey-recovery-v1",
+            )
+            if (
+                not isinstance(record, dict)
+                or record.get("version") != 1
+                or record.get("owner_id") != session.owner_id
+                or not isinstance(record.get("label"), str)
+                or type(record.get("sign_count")) is not int
+                or type(record.get("backup_eligible")) is not bool
+                or not isinstance(record.get("credential_data"), str)
+            ):
+                raise ValueError("Invalid passkey recovery record.")
+            credential = PasskeyCredential(
+                b64decode(record["credential_data"]),
+                record["sign_count"],
+                record["backup_eligible"],
+            )
+            return credential, record["label"]
+        except (InvalidTag, TypeError, ValueError, KeyError, UnicodeError) as exc:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, "invalid_passkey_recovery_key"
+            ) from exc
+
+    @app.post(
+        "/api/v1/owner/security/passkeys/restore/challenge", tags=["Owner"]
+    )
+    @serialized_database_state
+    def restore_passkey_challenge(
+        request: RestorePasskeyChallengeRequest, session: SessionDependency
+    ) -> dict[str, str]:
+        credential, _ = open_passkey_recovery_key(request.recovery_key, session)
+        try:
+            credential_id = AttestedCredentialData(credential.data).credential_id
+            challenge = passkey_ceremonies.issue(
+                session.owner_id, "reauthenticate", credential_id
+            )
+        except (RuntimeError, TypeError, ValueError) as exc:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, "invalid_passkey_recovery_key"
+            ) from exc
+        return {
+            "credential_id": b64encode(credential_id),
+            "challenge": b64encode(challenge),
+        }
+
+    @app.post("/api/v1/owner/security/passkeys/restore", tags=["Owner"])
+    @serialized_database_state
+    def restore_passkey(
+        request: RestorePasskeyRequest, session: SessionDependency
+    ) -> dict[str, str]:
+        identity = IdentityStore(identity_path, session.owner_id)
+        credential, recovery_label = open_passkey_recovery_key(
+            request.recovery_key, session
+        )
+        hardware_id = AttestedCredentialData(credential.data).credential_id
+        if any(
+            item["credential_id"] == b64encode(hardware_id)
+            for item in identity.passkeys()
+        ):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "passkey_already_registered"
+            )
+        try:
+            sign_count = passkey_ceremonies.authenticate(
+                request.response,
+                challenge=b64decode(request.challenge),
+                owner_id=session.owner_id,
+                purpose="reauthenticate",
+                binding=hardware_id,
+                credential=credential,
+            )
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED, "passkey_authentication_failed"
+            ) from exc
+        verify_session_reauthentication(session, request, identity)
+        try:
+            credential_id = identity.add_passkey(
+                PasskeyCredential(
+                    credential.data, sign_count, credential.backup_eligible
+                ),
+                request.label or recovery_label,
+                request.new_policy,
+            )
+        except FileExistsError as exc:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "passkey_already_registered"
+            ) from exc
+        except ValueError as exc:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST, "passkey_restoration_failed"
+            ) from exc
+        with transaction(db_path, session.key) as connection:
+            if request.new_policy:
+                connection.execute(
+                    "INSERT OR REPLACE INTO metadata(key, value) VALUES (?, ?)",
+                    (IDENTITY_POLICY_KEY, request.new_policy),
+                )
+            audit_recorded = _authentication_audit(
+                connection,
+                session.owner_id,
+                session.key,
+                "PASSKEY_CREDENTIAL_RESTORED",
+            )
+        if not audit_recorded:
+            _report_authentication_audit_failure("PASSKEY_CREDENTIAL_RESTORED")
+        if request.new_policy:
+            with transaction(db_path, session.key) as connection:
+                owner = _owner_row(connection)
+                write_bootstrap(
+                    db_path,
+                    owner_id=session.owner_id,
+                    salt=bytes(owner["kdf_salt"]),
+                    wrapped_key=bytes(owner["wrapped_key"]),
+                    owner_confirmed=True,
+                    credential_kind=read_bootstrap_credential_kind(db_path),
+                    additional_password=read_additional_password_wrapper(db_path),
+                    mfa_policy=request.new_policy,
+                )
+        sessions.clear()
+        recovery_record = identity.passkey_recovery_record(credential_id)
+        return {
+            "credential_id": credential_id,
+            "recovery_key": b64encode(encrypt_json(
+                hmac.digest(
+                    session.key,
+                    b"lifeledger-passkey-recovery-key-v1:" + session.owner_id.encode(),
+                    "sha256",
+                ),
+                recovery_record,
+                b"lifeledger-passkey-recovery-v1",
+            )),
+        }
 
     @app.delete("/api/v1/owner/security/passkeys/{credential_id}", tags=["Owner"])
     @serialized_database_state
@@ -2892,6 +3066,35 @@ def create_app(
             _report_authentication_audit_failure("PASSKEY_CREDENTIAL_REMOVED")
         sessions.clear()
         return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.post(
+        "/api/v1/owner/security/passkeys/{credential_id}/recovery",
+        tags=["Owner"],
+    )
+    def passkey_recovery_key(
+        credential_id: str,
+        request: SecurityReauthRequest,
+        session: SessionDependency,
+    ) -> dict[str, str]:
+        identity = IdentityStore(identity_path, session.owner_id)
+        verify_session_reauthentication(session, request, identity)
+        try:
+            record = identity.passkey_recovery_record(credential_id)
+        except ValueError as exc:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, "passkey_not_found"
+            ) from exc
+        return {
+            "recovery_key": b64encode(encrypt_json(
+                hmac.digest(
+                    session.key,
+                    b"lifeledger-passkey-recovery-key-v1:" + session.owner_id.encode(),
+                    "sha256",
+                ),
+                record,
+                b"lifeledger-passkey-recovery-v1",
+            ))
+        }
 
     @app.post("/api/v1/owner/security/totp/options", tags=["Owner"])
     def add_totp_options(session: SessionDependency) -> dict[str, str]:

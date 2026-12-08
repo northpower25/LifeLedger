@@ -247,6 +247,13 @@ Biometrie-Prompt zeigt.
   SQLCipher-Datenbank an, liest geschützte Patientendaten und prüft Logout
   sowie TOTP-Replay über beide Login-Wege. Das ist kein Ersatz für Windows-
   Hello-Hardware- oder Installer-Test.
+- **Implementiert:** Bestehende Passkey- und TOTP-Credentials können im
+  Hinzufügen-Dialog wieder verbunden werden. Bei Passkeys wird ein
+  DEK-/Owner-gebundener öffentlicher Wiederherstellungsschlüssel angezeigt;
+  die Wiederherstellung erzeugt keine Assertion ohne den weiterhin beim
+  Provider vorhandenen privaten Passkey. Bestehende Passkeys können ihren
+  Wiederherstellungsschlüssel nach frischer 2FA/3FA-Bestätigung anzeigen.
+  TOTP-Wiederherstellung nutzt das zuvor angezeigte vorhandene Geheimnis.
 - **Implementiert:** Der Windows-Testclient bietet nach Registrierung die
   Auswahl der beiden Anmeldewege. Hello-Registrierung ist derzeit ein
   zusätzlicher Schritt nach dem initialen LifeLedger-Login; eine Auswahl der
