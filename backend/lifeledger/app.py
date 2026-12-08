@@ -307,6 +307,7 @@ MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 MAX_BACKUP_DATABASE_BYTES = 64 * 1024 * 1024
 BACKUP_PASSWORD_WRAPPER_KEY = "backup_additional_password_wrapper_v1"
 BACKUP_IDENTITY_STATE_KEY = "backup_portable_identity_v1"
+BACKUP_CREDENTIAL_KIND_KEY = "backup_credential_kind_v1"
 IDENTITY_POLICY_KEY = "identity_mfa_policy_v1"
 SESSION_LIFETIME = timedelta(minutes=30)
 CAPABILITIES = {
@@ -985,8 +986,12 @@ def copy_backup_tables(
         order = " ORDER BY rowid" if table == "audit" else ""
         if table == "metadata" and not include_owner:
             cursor = source.execute(
-                'SELECT * FROM metadata WHERE key NOT IN (?, ?)',
-                (BACKUP_PASSWORD_WRAPPER_KEY, BACKUP_IDENTITY_STATE_KEY),
+                'SELECT * FROM metadata WHERE key NOT IN (?, ?, ?)',
+                (
+                    BACKUP_PASSWORD_WRAPPER_KEY,
+                    BACKUP_IDENTITY_STATE_KEY,
+                    BACKUP_CREDENTIAL_KIND_KEY,
+                ),
             )
         else:
             cursor = source.execute(f'SELECT * FROM "{table}"{order}')
@@ -1869,6 +1874,10 @@ def create_app(
         return data_key if hmac.compare_digest(candidate, data_key) else None
 
     def snapshot_password_wrapper(snapshot: sqlite.Connection) -> None:
+        snapshot.execute(
+            "INSERT OR REPLACE INTO metadata(key, value) VALUES (?, ?)",
+            (BACKUP_CREDENTIAL_KIND_KEY, read_bootstrap_credential_kind(db_path)),
+        )
         wrapper = read_additional_password_wrapper(db_path)
         if wrapper is not None:
             snapshot.execute(
@@ -2017,6 +2026,20 @@ def create_app(
             raise ValueError("Invalid backup password wrapper.") from exc
         snapshot.execute("DELETE FROM metadata WHERE key = ?", (BACKUP_PASSWORD_WRAPPER_KEY,))
         return wrapper
+
+    def extract_snapshot_credential_kind(
+        snapshot: sqlite.Connection,
+    ) -> Literal["password", "recovery", "unknown"]:
+        row = snapshot.execute(
+            "SELECT value FROM metadata WHERE key = ?", (BACKUP_CREDENTIAL_KIND_KEY,)
+        ).fetchone()
+        snapshot.execute("DELETE FROM metadata WHERE key = ?", (BACKUP_CREDENTIAL_KIND_KEY,))
+        if row is None:
+            return "unknown"
+        kind = row["value"]
+        if kind not in ("password", "recovery", "unknown"):
+            raise ValueError("Invalid backup credential kind.")
+        return kind
 
     def verify_replacement_totp(
         owner: sqlite.Row, data_key: bytes, code: str,
@@ -2991,6 +3014,8 @@ def create_app(
         verify_session_reauthentication(session, request, identity)
         credential_kind = read_bootstrap_credential_kind(db_path)
         old_additional = read_additional_password_wrapper(db_path)
+        if credential_kind == "unknown" and old_additional is not None:
+            credential_kind = "recovery"
         salt, wrapped = create_database_key_wrapper(
             session.owner_id, request.new_password, session.key
         )
@@ -5181,6 +5206,7 @@ def create_app(
                 staged.execute(f'DELETE FROM "{table}"')
             copy_backup_tables(source, staged)
             additional_password = extract_snapshot_password_wrapper(staged)
+            credential_kind = extract_snapshot_credential_kind(staged)
             identity_stage = stage_recovered_identity(staged, key) if recover_identity else None
             staged.execute("DELETE FROM metadata WHERE key = ?", (BACKUP_IDENTITY_STATE_KEY,))
             owner = _owner_row(staged)
@@ -5196,7 +5222,11 @@ def create_app(
             write_bootstrap(
                 staging, owner_id=owner["owner_id"], salt=bytes(owner["kdf_salt"]),
                 wrapped_key=bytes(owner["wrapped_key"]), owner_confirmed=True,
-                credential_kind="recovery" if additional_password else "unknown",
+                credential_kind=(
+                    credential_kind
+                    if credential_kind != "unknown"
+                    else "recovery" if additional_password else "unknown"
+                ),
                 additional_password=additional_password,
                 mfa_policy=database_mfa_policy(staged),
             )
@@ -5565,6 +5595,7 @@ def create_app(
                             staged.execute(f'DELETE FROM "{table}"')
                         copy_backup_tables(source, staged)
                         additional_password = extract_snapshot_password_wrapper(staged)
+                        credential_kind = extract_snapshot_credential_kind(staged)
                         identity_stage = stage_recovered_identity(staged, data_key)
                         restored_owner = _owner_row(staged)
                         if (
@@ -5590,7 +5621,11 @@ def create_app(
                         salt=owner_salt,
                         wrapped_key=owner_wrapped_key,
                         owner_confirmed=True,
-                        credential_kind="recovery" if additional_password else "unknown",
+                        credential_kind=(
+                            credential_kind
+                            if credential_kind != "unknown"
+                            else "recovery" if additional_password else "unknown"
+                        ),
                         additional_password=additional_password,
                         mfa_policy=restored_mfa_policy,
                     )
@@ -5696,6 +5731,7 @@ def create_app(
                             staged.execute(f'DELETE FROM "{table}"')
                         copy_backup_tables(source, staged)
                         additional_password = extract_snapshot_password_wrapper(staged)
+                        credential_kind = extract_snapshot_credential_kind(staged)
                         staged.execute(
                             "DELETE FROM metadata WHERE key = ?", (BACKUP_IDENTITY_STATE_KEY,)
                         )
@@ -5729,7 +5765,11 @@ def create_app(
                         salt=restored_salt,
                         wrapped_key=restored_wrapped_key,
                         owner_confirmed=True,
-                        credential_kind="recovery" if additional_password else "unknown",
+                        credential_kind=(
+                            credential_kind
+                            if credential_kind != "unknown"
+                            else "recovery" if additional_password else "unknown"
+                        ),
                         additional_password=additional_password,
                         mfa_policy=restored_mfa_policy,
                     )

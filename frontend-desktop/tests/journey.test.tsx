@@ -469,6 +469,14 @@ test("adds a password to the same Windows-first owner and exposes all available 
   await waitFor(() => expect(mocks.api).toHaveBeenCalledWith(
     "/owner/password", expect.objectContaining({ method: "POST" }), "synthetic-token",
   ));
+  const passwordRequest = mocks.api.mock.calls.find(([path]) => path === "/owner/password");
+  expect(JSON.parse(passwordRequest![1].body)).toMatchObject({
+    password: "Synthetic-Password-42!",
+    code: "234567",
+    windows_challenge: "challenge",
+    windows_signature: "signature",
+  });
+  expect(JSON.parse(passwordRequest![1].body).password_proof).toBeUndefined();
   await waitFor(() => expect(screen.queryByRole("button", { name: "LifeLedger-Passwort hinzufügen" })).toBeNull());
   fireEvent.click(screen.getByRole("button", { name: "Anwendungsmenü öffnen" }));
   fireEvent.click(screen.getByRole("button", { name: "Abmelden" }));

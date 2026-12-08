@@ -549,6 +549,7 @@ def test_add_password_preserves_windows_and_recovery_and_backup(tmp_path, monkey
         restored_status = restored.get("/api/v1/owner/status").json()
         assert restored_status["additional_password_registered"] is True
         assert restored_status["windows_registered"] is True
+        assert restored_status["credential_kind"] == "recovery"
         clock[0] += 30
         login = restored.post("/api/v1/owner/unlock", json={"password": new_password, "code": code()})
         assert login.status_code == 200, login.text

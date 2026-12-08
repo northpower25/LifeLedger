@@ -2025,7 +2025,7 @@ def test_recover_backup_into_empty_database_without_owner(tmp_path):
     assert success.status_code == 204
     assert recovered.get("/api/v1/owner/status").json() == {
         "owner_exists": True, "owner_confirmed": True, "reset_required": False,
-        "windows_registered": False, "credential_kind": "unknown",
+        "windows_registered": False, "credential_kind": "password",
         "additional_password_registered": False,
         "passkey_registered": False, "mfa_policy": "totp",
         "passkeys": [], "totps": [],

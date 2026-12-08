@@ -153,6 +153,7 @@ function PasswordInput({ value, onChange, errorMessage, normalize = false, stron
     ref={input}
     required
     type="password"
+    autoComplete="off"
     value={value}
     onChange={(event) => {
       const next = event.target.value;
@@ -876,6 +877,7 @@ export default function App() {
 
   async function addLocalPassword(event: FormEvent) {
     event.preventDefault();
+    setCredentialDialogError("");
     setError("");
     if (newLocalPassword.normalize("NFC") !== confirmLocalPassword.normalize("NFC")) {
       setCredentialDialogError(text("passwordMismatch"));
@@ -883,19 +885,20 @@ export default function App() {
     }
     setPasswordRegistrationBusy(true);
     try {
-      const proof = await securityProof(securityCode);
-      const windowsChallenge = proof.windows_challenge as string | undefined;
-      const windowsSignature = proof.windows_signature as string | undefined;
+      const proof = await securityProof(
+        credentialDialog === "password" ? securityCode : passwordRegistrationCode
+      );
+      const reauthenticationProof = { ...proof };
+      const passwordProof = reauthenticationProof.password as string | undefined;
+      delete reauthenticationProof.password;
       const result = await api<{ security_warning?: string | null }>(
         "/owner/password",
         {
           method: "POST",
           body: JSON.stringify({
+            ...reauthenticationProof,
             password: newLocalPassword,
-            ...proof,
-            password_proof: sessionMethod === "windows" ? undefined : securityPassword,
-            windows_challenge: windowsChallenge,
-            windows_signature: windowsSignature,
+            password_proof: passwordProof,
           }),
         },
         token,
@@ -905,6 +908,7 @@ export default function App() {
       setNewLocalPassword("");
       setConfirmLocalPassword("");
       setPasswordRegistrationCode("");
+      setSecurityCode("");
       setCredentialDialog(null);
       setSecurityPassword("");
     } catch (cause) {
@@ -921,6 +925,7 @@ export default function App() {
       windows_challenge?: string;
       windows_credential_id?: string;
       passkey_challenge?: string;
+      mfa_policy?: "totp" | "passkey" | "passkey_totp_any" | "passkey_totp";
     }>("/owner/security/reauth/challenge", {
       method: "POST",
       body: JSON.stringify({ passkey_credential_id: selectedPasskeyId || undefined }),
@@ -937,7 +942,7 @@ export default function App() {
       };
     }
     let passkeyProof: Record<string, unknown> = {};
-    const policy = ownerStatus?.mfa_policy;
+    const policy = challenge.mfa_policy ?? ownerStatus?.mfa_policy;
     const needsPasskey = policy === "passkey"
       || policy === "passkey_totp"
       || (policy === "passkey_totp_any" && loginSecondFactor === "passkey");
@@ -1103,6 +1108,7 @@ export default function App() {
       setSecurityPassword("");
       setSecurityCode("");
       setChangedPassword("");
+      setCredentialDialog(null);
       recordSecurityCheck(`${sessionMethod === "windows" ? "Windows Hello" : "Primary login"} + ${selectedSecurityMethod}`);
     } catch (cause) {
       setCredentialDialogError(
@@ -1908,13 +1914,48 @@ export default function App() {
       setSelectedTotpId(id);
     }
   };
+  const closeCredentialDialog = () => {
+    setCredentialDialog(null);
+    setPendingRemoval(null);
+    setCredentialDialogStep(0);
+    setPreparedCredentialProof(null);
+    setCredentialDialogError("");
+    setSecurityPassword("");
+    setSecurityCode("");
+    setNewLocalPassword("");
+    setConfirmLocalPassword("");
+    setChangedPassword("");
+    setNewPasskeyLabel("");
+    setNewTotpLabel("");
+    setNewTotpCode("");
+    setNewTotpId("");
+    setNewTotpSecret("");
+    setNewTotpUri("");
+  };
+  const closeBackupDialog = () => {
+    setBackupDialog(null);
+    setSelectedBackup(null);
+    setPendingBackupRemoval(null);
+    setBackupError("");
+    setBackupFilePath("");
+    setBackupPassword("");
+    setRestorePassword("");
+    setReplacementBackup("");
+    setReplacementPassword("");
+    setReplacementCode("");
+    setReplacementConfirmed(false);
+  };
   const factorOptions = [
-    ...(ownerStatus?.passkeys ?? []).map((item) => ({
+    ...(ownerStatus?.passkeys ?? []).slice().sort((left, right) =>
+      left.created_at.localeCompare(right.created_at)
+    ).map((item) => ({
       kind: "passkey" as const,
       id: item.id,
       label: `${text("factorPasskey")}: ${item.label}`,
     })),
-    ...(ownerStatus?.totps ?? []).map((item) => ({
+    ...(ownerStatus?.totps ?? []).slice().sort((left, right) =>
+      left.created_at.localeCompare(right.created_at)
+    ).map((item) => ({
       kind: "totp" as const,
       id: item.id,
       label: `${text("factorTotp")}: ${item.label}`,
@@ -2939,14 +2980,7 @@ export default function App() {
               </h2>
             </div>
             <button type="button" className="icon-button" aria-label={text("cancel")}
-              onClick={() => {
-                setCredentialDialog(null);
-                setPendingRemoval(null);
-                setCredentialDialogStep(0);
-                setPreparedCredentialProof(null);
-                setCredentialDialogError("");
-                setCredentialDialogError("");
-              }}>×</button>
+              onClick={closeCredentialDialog}>×</button>
           </header>
           <div className="dialog-body">
             {credentialDialogError && (
@@ -3074,13 +3108,7 @@ export default function App() {
           </div>
           <footer className="dialog-actions">
             <button type="button" className="secondary"
-              onClick={() => {
-                setCredentialDialog(null);
-                setPendingRemoval(null);
-                setCredentialDialogStep(0);
-                setPreparedCredentialProof(null);
-                setCredentialDialogError("");
-              }}>
+              onClick={closeCredentialDialog}>
               {text("cancel")}
             </button>
             {credentialDialog === "passkey" && (
@@ -3129,7 +3157,7 @@ export default function App() {
               )}</h2>
             </div>
             <button type="button" className="icon-button" aria-label={text("cancel")}
-              onClick={() => { setBackupDialog(null); setSelectedBackup(null); }}>×</button>
+              onClick={closeBackupDialog}>×</button>
           </header>
           {backupDialog === "delete" && pendingBackupRemoval ? (
             <div>
@@ -3165,23 +3193,18 @@ export default function App() {
                     </select>
                   </label>
                 )}
-                {ownerStatus?.mfa_policy !== "passkey" && (
+                {(ownerStatus?.mfa_policy === "totp"
+                  || ownerStatus?.mfa_policy === "passkey_totp"
+                  || (ownerStatus?.mfa_policy === "passkey_totp_any"
+                    && loginSecondFactor === "totp")) && (
                   <label>{text("freshTotp")}<input inputMode="numeric" pattern="[0-9]{6}"
                     value={securityCode} onChange={(event) => setSecurityCode(event.target.value)} /></label>
                 )}
-                {ownerStatus?.mfa_policy === "passkey_totp_any" && (
-                  <label>{text("reauthSecondFactor")}<select
-                    value={loginSecondFactor}
-                    onChange={(event) => setLoginSecondFactor(event.target.value as "passkey" | "totp")}>
-                    <option value="passkey">{text("factorPasskey")}</option>
-                    <option value="totp">{text("factorTotp")}</option>
-                  </select></label>
-                )}
               </div>
               <footer className="dialog-actions">
-                <button type="button" className="secondary" onClick={() => {
-                  setBackupDialog(null); setPendingBackupRemoval(null);
-                }}>{text("cancel")}</button>
+                <button type="button" className="secondary" onClick={closeBackupDialog}>
+                  {text("cancel")}
+                </button>
                 <button type="button" className="danger-button" disabled={securityBusy}
                   onClick={() => void deleteBackup(pendingBackupRemoval)}>
                   {text("confirmDeleteBackup")}
@@ -3211,7 +3234,7 @@ export default function App() {
                   onChange={setBackupPassword} errorMessage={text("passwordStrengthError")} /></label>
               </div>
               <footer className="dialog-actions">
-                <button type="button" className="secondary" onClick={() => setBackupDialog(null)}>{text("cancel")}</button>
+                <button type="button" className="secondary" onClick={closeBackupDialog}>{text("cancel")}</button>
                 <button disabled={savingBackup}>{text("chooseSaveLocation")}</button>
               </footer>
             </form>
@@ -3270,7 +3293,7 @@ export default function App() {
                 )}
               </div>
               <footer className="dialog-actions">
-                <button type="button" className="secondary" onClick={() => setBackupDialog(null)}>{text("cancel")}</button>
+                <button type="button" className="secondary" onClick={closeBackupDialog}>{text("cancel")}</button>
                 <button disabled={replacementBusy || (replacementBackup !== "" && !replacementConfirmed)}>
                   {text(replacementBackup ? "replacementAction" : "validateBackup")}
                 </button>
