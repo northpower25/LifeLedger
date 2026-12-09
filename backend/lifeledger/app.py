@@ -52,7 +52,10 @@ from .crypto import (
     verify_password,
 )
 from .database import (
+    BACKUP_FORMAT_VERSION,
+    CRYPTO_VERSION,
     DatabaseBootstrapError,
+    IDENTITY_VERSION,
     LegacyDatabaseError,
     SCHEMA_VERSION,
     bootstrap_path,
@@ -1076,6 +1079,10 @@ class OwnerStatusResponse(BaseModel):
     totps: list[dict[str, str]] = Field(default_factory=list)
     removable_passkey_ids: list[str] = Field(default_factory=list)
     removable_totp_ids: list[str] = Field(default_factory=list)
+    schema_version: str
+    identity_version: str
+    crypto_version: str
+    backup_format_version: str
 
 
 class SqlcipherDiagnosticResponse(BaseModel):
@@ -2461,6 +2468,10 @@ def create_app(
             totps=totps,
             removable_passkey_ids=removable_passkey_ids,
             removable_totp_ids=removable_totp_ids,
+            schema_version=SCHEMA_VERSION,
+            identity_version=IDENTITY_VERSION,
+            crypto_version=CRYPTO_VERSION,
+            backup_format_version=BACKUP_FORMAT_VERSION,
         )
 
     @app.post("/api/v1/owner/passkey/login/challenge", tags=["Owner"])

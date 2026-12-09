@@ -19,7 +19,12 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from .crypto import b64decode, decrypt_bytes, decrypt_json, derive_key, encrypt_bytes, new_salt
-from .database import LegacyDatabaseError, connect, verify_integrity
+from .database import (
+    BACKUP_FORMAT_VERSION,
+    LegacyDatabaseError,
+    connect,
+    verify_integrity,
+)
 from .document_blobs import MAX_DOCUMENT_BYTES, blob_path, verify_blob
 from .sqlcipher_driver import sqlite
 
@@ -28,8 +33,8 @@ MAX_BLOBS = 100_000
 _BLOB_OVERHEAD = 128
 _CHUNK = 1024 * 1024
 _MAGIC = b"LLBACKUP"
-_VERSION = 3
-_RECOVERY_VERSION = 4
+_VERSION = int(BACKUP_FORMAT_VERSION)
+_RECOVERY_VERSION = _VERSION + 1
 _PREFIX = struct.Struct(">8sB16s16s12s")
 _WRAPPED_KEY_SIZE = 60
 _HEADER_SIZE = _PREFIX.size + _WRAPPED_KEY_SIZE

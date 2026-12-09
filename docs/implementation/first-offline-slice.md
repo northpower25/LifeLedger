@@ -109,9 +109,10 @@ requirements are implemented.
 
 Sprint 03 does not build migrations or legacy compatibility for synthetic
 installations or backups. Incompatible synthetic test state may be explicitly
-discarded and initialized again; never delete it silently. Prepare
+discarded and initialized again; never delete it silently. The implementation
+now writes and validates
 `schema_version`, `identity_version`, `crypto_version`, and
-`backup_format_version` for future product migrations, but do not implement
+`backup_format_version` for future product migrations, but does not implement
 production migration paths. The current Sprint 03 working branch validates
 backup passphrases at the newly unified minimum of 14 characters; the
 previously documented 12-character requirement is superseded. No compatibility

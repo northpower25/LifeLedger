@@ -101,9 +101,9 @@ Same-User-Isolation ist ausdrücklich nicht zugesichert.
 Für inkompatible synthetische Installationen und Backups werden keine
 Migrationspfade entwickelt; sie dürfen ausdrücklich verworfen und neu
 initialisiert werden. `schema_version`, `identity_version`, `crypto_version`
-und `backup_format_version` sind als Vorbereitung für spätere
-Produktivmigrationen vorzusehen. Produktivmigrationen sind nicht Teil von
-Sprint 03.
+und `backup_format_version` werden im Clientzustand geführt und strikt
+validiert. Sie dienen als Grundlage für eine spätere, ausdrücklich freizugebende
+Produktivmigration; eine solche Migration ist nicht Teil von Sprint 03.
 
 Für den Backup-Restore gilt als Sprint-03-Abnahmeziel ≤ 30 Sekunden mit einem
 synthetischen Testdatensatz. Datensatz, Testhardware, Messgrenzen und Verfahren

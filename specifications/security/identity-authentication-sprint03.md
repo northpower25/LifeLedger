@@ -49,9 +49,10 @@ APIs; those must be selected and verified against these requirements.
 - No migration or legacy compatibility path is developed for synthetic
   installations during Sprint 03. An incompatible test installation or
   backup may be explicitly discarded and initialized again.
-- Prepare version markers named `schema_version`, `identity_version`,
-  `crypto_version`, and `backup_format_version`. They are groundwork for
-  future production migrations; no production migration path is implemented.
+- Explicit version markers named `schema_version`, `identity_version`,
+  `crypto_version`, and `backup_format_version` are written to the client
+  state and validated on reads. They are groundwork for future production
+  migrations; no production migration path is implemented.
 - Same-OS-user process isolation is explicitly out of scope. Do not claim
   protection against a fully compromised process running as the same
   operating-system user.
@@ -520,9 +521,11 @@ silently decided.
    re-authentication policy, crash-safe rollback across native key creation,
    native-registration cleanup, method revocation, and unavailable-device
    recovery remain open.
-7. **Version markers and reset:** Add `schema_version`, `identity_version`,
-   `crypto_version`, and `backup_format_version`; do not implement
-   production-data migrations. Incompatible synthetic installations may be
+7. **Version markers and reset:** The implementation writes
+   `schema_version`, `identity_version`, `crypto_version`, and
+   `backup_format_version` and fails closed on unknown values. Define the later
+   production migration rollout separately; do not implement production-data
+   migrations in Sprint 03. Incompatible synthetic installations may be
    discarded and initialized again, with no silent deletion.
 8. **Password contract:** Implement identical Unicode NFC/no-trim/14-codepoint
    validation in client and API. No legacy path is required for synthetic

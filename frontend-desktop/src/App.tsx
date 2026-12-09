@@ -23,6 +23,10 @@ type OwnerStatus = {
   totps?: Array<{ id: string; label: string; created_at: string }>;
   removable_passkey_ids?: string[];
   removable_totp_ids?: string[];
+  schema_version?: string;
+  identity_version?: string;
+  crypto_version?: string;
+  backup_format_version?: string;
 };
 type TimelineEntry = {
   occurred_at: string;
