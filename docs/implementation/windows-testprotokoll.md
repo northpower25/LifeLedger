@@ -17,10 +17,11 @@ Die manuelle Funktionsmeldung ist eine Nutzerangabe und ersetzt keine
 vollständige technische Sicherheits- oder Release-Abnahme. Windows-Version,
 Testgerät und exakte manuelle Einzelmetadaten wurden nicht mitgeteilt.
 
-Der Sprint-03-Windows-Testclient ist als unsigniertes Actions-Artefakt
-[`LifeLedger-windows-internal-test`](https://github.com/northpower25/LifeLedger/actions/runs/47345843193/artifacts/15848859504)
-verfügbar; es wurde aus Commit `01691dc5a72bba97f55c049b0044d70fb6abc6fb`
-gebaut. Windows-CI bestand Installer-Build und MSI-Start/Shutdown-Smoke-Test.
+Der aktuelle Sprint-03-Windows-Testclient ist als unsigniertes Actions-Artefakt
+[`LifeLedger-windows-internal-test`](https://github.com/northpower25/LifeLedger/actions/runs/48374820501/artifacts/16323252963)
+verfügbar; er wurde aus Commit
+`aee3e673c781ea992006f8e838dc0cd3089ee524` gebaut. Windows-CI bestand
+Installer-Build und MSI-Start/Shutdown-Smoke-Test.
 Das Artefakt ist ausschließlich für synthetische Daten bestimmt. Der
 Projekteigentümer meldete am 09.12.2026 zusätzlich eine erfolgreiche
 Windows-11-Hardwareprüfung der 2FA/3FA-Journey einschließlich
@@ -301,8 +302,9 @@ beschreiben den verbleibenden Same-User-Vorbehalt.
   Identity Store mit wiederhergestellt; eine vorhandene Identität wird dabei
   nicht überschrieben. Ein fehlender Identity Store führt bei
   Passkey-Backups nicht zum stillen TOTP-Rückfall. Die Passkey-Auswahl und
-  Passkey-Anmeldung ist in denselben Pfaden integriert. Die reale
-  Windows-Hardwareabnahme steht noch aus.
+  Passkey-Anmeldung ist in denselben Pfaden integriert. Die Kernpfade wurden
+  am 09.12.2026 auf Windows 11 bestätigt; weitere Geräte-/Provider-Matrizen
+  bleiben separat offen.
   Ersetzen durch einen anderen Owner wird bei vorhandenem Identity Store bis
   zur atomaren Identity-Wiederherstellung ausdrücklich abgelehnt.
   Bei gleichem Owner müssen Identität und Datenschlüssel zum Backup passen.
