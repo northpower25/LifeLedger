@@ -2,19 +2,21 @@
 
 Version: 0.7
 
-Status: Product and architecture decisions consolidated; implementation
-and verification remain as engineering work. The bounded Windows test-client
-flow is integrated in API, desktop UI, and the native Windows host. Windows
-CI run
-[47345843193](https://github.com/northpower25/LifeLedger/actions/runs/47345843193)
-successfully built the sidecar and installers and passed the MSI startup/
-shutdown smoke test. Its unsigned
-[`LifeLedger-windows-internal-test`](https://github.com/northpower25/LifeLedger/actions/runs/47345843193/artifacts/15848859504)
-artifact, built from commit `01691dc5a72bba97f55c049b0044d70fb6abc6fb`,
-expires 2027-03-04 and is only for synthetic data. Interactive Hello/TOTP
-hardware verification is still required before accepting the bounded
-test-client milestone; remaining recovery and multi-device scope is not a
-gate for the bounded client.
+Status (2026-12-09): bounded local Sprint 03 Identity/MFA and Backup
+implementation is conditionally accepted for synthetic data. Windows 11
+hardware testing reported successful completion of 2FA/3FA, TOTP/Passkey
+credential backup and restoration, removal without identity-store loss and
+normal reauthentication. Windows CI run
+[48374820501](https://github.com/northpower25/LifeLedger/actions/runs/48374820501)
+successfully built the sidecar/installers and passed backend, frontend, TLS,
+MSI startup/shutdown and large-database smoke checks at commit
+`aee3e673c781ea992006f8e838dc0cd3089ee524`. Its unsigned
+[`LifeLedger-windows-internal-test`](https://github.com/northpower25/LifeLedger/actions/runs/48374820501/artifacts/16323252963)
+artifact is for synthetic data only. The Sprint 03 local functional closure
+does not waive the remaining security/release gates: Recovery Codes, a
+separate Backup Recovery Secret, complete version/migration markers,
+reference-hardware performance, full persistent-artifact and crash evidence,
+and maintainer plus independent security review.
 
 The latest owner clarification supersedes earlier conflicting decisions.
 
@@ -66,7 +68,9 @@ WebAuthn APIs with `localhost` / `https://localhost`. Device-bound and
 synchronized passkeys are accepted. The UI warns that synchronized providers
 may require connectivity and that a passkey protected by the same Windows
 Hello gesture as the primary Windows login is not an independent factor.
-Interactive verification on real Windows hardware remains required.
+Interactive verification on one Windows 11 hardware path was reported
+successful on 2026-12-09; broader provider-, device- and offline-matrix
+verification remains open.
 The desired backup design keeps the backup passphrase independent, stores the
 selected MFA policy and authenticator metadata in the authenticated backup,
 and restores the same policy; obsolete test backups need not be supported.
@@ -491,10 +495,10 @@ silently decided.
    display name, username, and internal identity.
 2. **Windows factor proof:** The test client uses the Microsoft Passport Key
    Storage Provider with a 2048-bit RSA challenge signature and high-
-   protection UI policy. Verify on supported local Windows 10 22H2+/11
-   devices that actual PIN/biometric confirmation is required and offline
-   operation succeeds. Passkeys, availability across Hello methods, and
-   broader provider compatibility remain open. This does not claim
+   protection UI policy. The core PIN/biometric flow was manually verified on
+   Windows 11. Continue verification on supported Windows 10 22H2+/11 devices,
+   other Hello methods and offline/provider variants. Broader availability and
+   provider compatibility remain open. This does not claim
    protection from a compromised process running as the same Windows user.
 3. **DEK wrapping:** Specify the concrete key hierarchy and wrappers for
    password, Backup Recovery Secret, Backup Passphrase, and TPM/Hello,

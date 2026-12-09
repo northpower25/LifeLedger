@@ -1,6 +1,7 @@
 # Windows-Testprotokoll: erster Offline-Slice
 
-**Status: Sprint-01-Funktionsumfang abgeschlossen, erweiterte Gates offen.**
+**Status: Sprint-01- und lokaler Sprint-03-Funktionsumfang bedingt
+abgeschlossen; erweiterte Security-, Storage- und Release-Gates offen.**
 Der Projekteigentümer meldete am 01.12.2026 die erfolgreiche Prüfung der
 geforderten Funktionen mit ausschließlich synthetischen Daten. Der
 Funktionsnachweis umfasst die sofortige Patientenauswahl, Dokumentimport,
@@ -20,9 +21,16 @@ Der Sprint-03-Windows-Testclient ist als unsigniertes Actions-Artefakt
 [`LifeLedger-windows-internal-test`](https://github.com/northpower25/LifeLedger/actions/runs/47345843193/artifacts/15848859504)
 verfügbar; es wurde aus Commit `01691dc5a72bba97f55c049b0044d70fb6abc6fb`
 gebaut. Windows-CI bestand Installer-Build und MSI-Start/Shutdown-Smoke-Test.
-Das Artefakt läuft am 04.03.2027 ab und ist ausschließlich für synthetische
-Daten bestimmt. W19-W21 müssen weiterhin manuell mit einem echten Windows-
-Hello-Gerät durchgeführt werden.
+Das Artefakt ist ausschließlich für synthetische Daten bestimmt. Der
+Projekteigentümer meldete am 09.12.2026 zusätzlich eine erfolgreiche
+Windows-11-Hardwareprüfung der 2FA/3FA-Journey einschließlich
+TOTP-/Passkey-Sicherung und Wiederherstellung. Der aktuelle Nachweis-Build ist
+Commit `aee3e673c781ea992006f8e838dc0cd3089ee524` aus Windows-CI-Run
+[48374820501](https://github.com/northpower25/LifeLedger/actions/runs/48374820501)
+mit Artefakt
+[16323252963](https://github.com/northpower25/LifeLedger/actions/runs/48374820501/artifacts/16323252963).
+Für einen formalen Security-Evidence-Eintrag fehlen weiterhin exaktes
+Windows-Build, Gerätemodell, Provider und Wiederholungs-/Zeitprotokoll.
 
 W12 sowie Prozessabbruch während Schreibvorgang und Backup,
 anschließende Integritätsprüfung, Loopback-Bindung und Offline-Verfügbarkeit
@@ -207,12 +215,19 @@ W10: bestanden       W11: nicht durchgeführt  W12: nicht durchgeführt
 W13: nicht durchgeführt W14: nicht durchgeführt W15: nicht durchgeführt
 W16: nicht durchgeführt W17: nicht durchgeführt
 W18: bestanden (gemeldet)
-W19: nicht durchgeführt  W20: nicht durchgeführt  W21: nicht durchgeführt
+W19: bestanden (gemeldet)  W20: bestanden (gemeldet)  W21: bestanden (gemeldet)
+
+Zusatzabnahme 09.12.2026: 2FA/3FA einschließlich Sicherung und
+Wiederherstellung von TOTP/Passkey auf Windows 11 erfolgreich. TOTP wurde nach
+Neuanlage bzw. Neuinstallation über Recovery-/Backup-Pfade geprüft; das
+Hinzufügen, Löschen und Wiederverwenden der verbleibenden Faktoren sperrte den
+Owner nicht aus.
 
 Abweichungen / bereinigte Fehlermeldungen: Keine im Sprint-01-Funktionsumfang.
 Nicht durchgeführte Schritte und Grund: W11–W17 bleiben separate Windows-
 Sicherheits-, Integritäts-, Recovery- und Zeit-/Verlaufsprüfungen.
-Gesamtergebnis: Sprint-01-Funktionsumfang bestanden; Gesamtprotokoll nicht vollständig
+Gesamtergebnis: Sprint-01- und lokaler Sprint-03-Funktionsumfang bedingt
+bestanden; Gesamtprotokoll und Release-Gates nicht vollständig.
 Bestätigung: Nur synthetische Daten verwendet: ja / nein
 ```
 
@@ -236,7 +251,9 @@ beschreiben den verbleibenden Same-User-Vorbehalt.
   `Windows Hello konnte nicht registriert werden. (windows_hello_create_user_canceled_1)`.
 - Der native Host schreibt Schritt und Fehlercode (nie Schlüssel, Challenge,
   TOTP oder Passwörter) nach `%LOCALAPPDATA%\LifeLedger\client.log`.
-- Hardware-Ergebnis für W19–W21 mit Build 26300 steht noch aus.
+- W19–W21 wurden am 09.12.2026 vom Projekteigentümer auf Windows 11 als
+  erfolgreich bestätigt. Exakter Windows-Build, Gerätemodell, Provider und
+  reproduzierbare Einzelzeiten sind für spätere formale Evidenz nachzutragen.
 - Neu anlegen von Passwort/Backup-Passphrase erzwingt Komplexität (siehe
   Spezifikation); `12345678901112` wird abgelehnt.
 - Erst-Setup: Bei „Windows-Benutzer (Windows Hello + Authenticator)“ erzeugt
@@ -247,8 +264,7 @@ beschreiben den verbleibenden Same-User-Vorbehalt.
   Bei Abbruch bleibt die Anmeldung mit Recovery-Secret und TOTP möglich; nach
   dem Entsperren kann Windows Hello registriert werden.
 - Nach dem Sperren liest der Client den Anmeldestatus erneut vom Identity Store.
-  Beim Windows-Erstsetup W20 nach Registrierung und Sperren erneut testen; ob
-  das den auf realer Hardware gemeldeten Fehler behebt, ist noch nicht bestätigt.
+  W20 bestätigte auf Windows 11 die Anmeldung nach Sperren/erneuter Auswahl.
 - Nach Windows-Erstsetup kann im entsperrten Client ein LifeLedger-Passwort
   hinzugefügt werden. Dazu sind ein neuer TOTP-Code und eine erneute Windows-
   Hello-Bestätigung erforderlich. Beim nächsten Entsperren stehen Passwort,
@@ -263,7 +279,8 @@ beschreiben den verbleibenden Same-User-Vorbehalt.
   oder Passkey UND TOTP. Bei ODER wird pro Anmeldung oder Bestätigung genau ein
   zweiter Faktor gewählt; bei UND sind beide erforderlich.
   Registrierung und Anmeldung verwenden native Windows-WebAuthn-Dialoge. Echte
-  Hardware-, Provider- und Offline-Fälle müssen unter Windows bestätigt werden.
+  Die grundlegenden Hardware- und Provider-Fälle wurden auf Windows 11
+  bestätigt; reproduzierbare Offline- und Gerätevarianten bleiben offen.
   Windows Hello ist nicht automatisch ein unabhängiger zweiter Faktor, wenn der
   Passkey über dieselbe Hello-Geste bestätigt wird.
 - Zwischen Backend und nativem Windows-Host wird die Challenge in Standard-

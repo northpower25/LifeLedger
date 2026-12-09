@@ -1,19 +1,21 @@
 # Sprint 03 – Security & Identity
 
-**Status: Windows-Testclient gebaut und MSI-Smoke-Test bestanden; manuelle
-Hello/TOTP-Hardwareabnahme steht noch aus. Sprint 03 ist nicht vollständig
-abgenommen.** API, UI, Identity Store, Windows-Wrapper und nativer CNG-
-Challenge-Pfad sind verbunden. Windows-CI-Run
-[47345843193](https://github.com/northpower25/LifeLedger/actions/runs/47345843193)
-baute am Commit `01691dc5a72bba97f55c049b0044d70fb6abc6fb` den Sidecar und
-Installer, bestand Backend-, TLS- und MSI-Start/Shutdown-Tests und lud das
-unsignierte Artefakt
-[`LifeLedger-windows-internal-test`](https://github.com/northpower25/LifeLedger/actions/runs/47345843193/artifacts/15848859504)
-hoch. Es ist bis 04.03.2027 verfügbar und ausschließlich für synthetische
-Daten bestimmt. Der interaktive Hello-Prompt und die Login-Journey auf echter
-Hardware sind noch nachzuweisen. Recovery, Mehrgeräteunterstützung und weitere
-spätere Sprint-Arbeiten sind ausdrücklich kein Gate für diese Testclient-
-Abnahme. Die
+**Status (09.12.2026): für den lokalen, ausschließlich mit synthetischen
+Daten getesteten Identity-/MFA-/Backup-Umfang bedingt abgeschlossen.** Der
+Projekteigentümer bestätigte die MFA-2FA/3FA-Journey, Passkey/TOTP-Sicherung
+und Wiederherstellung sowie Credential-Management auf Windows 11 Hardware.
+API, UI, Identity Store, Windows-Wrapper und nativer CNG-Challenge-Pfad sind
+verbunden. Der aktuelle Windows-CI-Run
+[48374820501](https://github.com/northpower25/LifeLedger/actions/runs/48374820501)
+baute am Commit `aee3e673c781ea992006f8e838dc0cd3089ee524` den Sidecar und
+Installer und bestand Backend-, Frontend-, TLS-, MSI-Start/Shutdown- und
+SQLCipher-Smoke-Tests. Das zugehörige unsignierte Artefakt ist
+[`LifeLedger-windows-internal-test`](https://github.com/northpower25/LifeLedger/actions/runs/48374820501/artifacts/16323252963).
+Es ist ausschließlich für synthetische Daten bestimmt. Dieser Abschluss ist
+keine Produktions-, Beta- oder Security-Review-Freigabe. Recovery-Codes,
+separates Backup Recovery Secret, Multi-Device/Sync/NOSTR, formale
+Versions-/Migrationsmarker, vollständige Performance- und Storage-Gates sowie
+Maintainer-/unabhängiger Security Review bleiben offen. Die
 [Sprint-02.5-Architekturgrundlage](sprint_02_5_client_owned_encrypted_storage.md)
 ist freigegeben; die dort dokumentierten offenen Gates gelten weiterhin für
 die betroffenen Arbeiten und Releases.
@@ -211,23 +213,26 @@ Arbeitspakete; diese Eingrenzung ist keine vollständige Sprint-Abnahme.
 
 ## Aktueller Teststand und offene Punkte
 
-Die Änderung ergänzt einen testbaren Login-Pfad für ausschließlich
-synthetische Daten. Das initiale Owner-Setup verwendet weiterhin LifeLedger-
-Passwort und TOTP; Windows Hello wird anschließend aus einer angemeldeten
-Session registriert. Die Login-Oberfläche bietet danach die Auswahl zwischen
-LifeLedger-Passwort/TOTP und Windows Hello/TOTP. Das Windows-Actions-Artefakt
-ist gebaut; der CI-Smoke-Test installierte und startete die MSI erfolgreich.
-Der interaktive Test auf echter Hardware ist noch nicht erfolgt und bleibt
-der Nachweis, dass Hello auf dem konkreten Gerät den erwarteten PIN- oder
-Biometrie-Prompt zeigt.
+Der lokale Identity-Umfang ist auf Windows 11 hardwareseitig bestätigt. Das
+Owner-Setup unterstützt LifeLedger-Passwort und Windows-first. Passkey-only,
+TOTP-only, Passkey-ODER-TOTP und Passkey-UND-TOTP sind auswählbar. Die
+Oberfläche unterstützt das Hinzufügen, Wiederverbinden, Sichern, Löschen und
+Wiederherstellen der Faktoren. Das Windows-Actions-Artefakt ist gebaut; der
+CI-Smoke-Test installierte und startete die MSI erfolgreich. Am 09.12.2026
+meldete der Projekteigentümer die erfolgreiche Prüfung der 2FA/3FA-Journey
+einschließlich TOTP-/Passkey-Sicherung und Wiederherstellung auf Windows 11.
+Einzelne Hardwaremodell-, Provider-, Zeit- und Wiederholungsmetadaten sind
+noch nachzutragen, falls diese als formaler Security-Evidence dienen sollen.
 
-- **Implementiert, Laufzeitnachweis offen:** Der native Host legt einen RSA-
+- **Implementiert und auf Windows 11 gemeldet:** Der native Host legt einen RSA-
   Schlüssel im Microsoft Passport Key Storage Provider an und signiert
   einmalige serverseitige Challenges. Der Backend-Prüfer bindet die Signatur
   an Owner, Credential und Zweck. Windows verlangt dabei die hohe
   Bestätigungsschutzstufe; dass das konfigurierte Windows-Gerät tatsächlich
   eine PIN- oder Biometrie-Bestätigung anzeigt und die Signatur anschließend
-  korrekt liefert, muss W19/W20 nachweisen.
+  korrekt liefert, wurde in der manuellen Windows-11-Abnahme des
+  Projekteigentümers erfolgreich geprüft. Formale Protokolldetails für
+  Geräte-/Provider-Metadaten bleiben nachzutragen.
 - **Implementiert, Hardware-Schutzgrenze beachten:** Ein DPAPI-geschützter
   Schlüssel schützt den GCM-Wrapper für denselben unabhängigen DEK. Die
   erfolgreiche CNG-Hello-Challenge ist vor dessen Öffnung erforderlich; TOTP
@@ -259,19 +264,19 @@ Biometrie-Prompt zeigt.
   ausgewählte verbleibende Credential-ID. Nach Hinzufügen oder Wiederherstellen
   wird der Status sofort aktualisiert. Die Neuanlage kann außerdem einen
   vorhandenen TOTP-Schlüssel oder portablen Passkey-Recovery-Key übernehmen.
-- **Implementiert:** Der Windows-Testclient bietet nach Registrierung die
-  Auswahl der beiden Anmeldewege. Hello-Registrierung ist derzeit ein
-  zusätzlicher Schritt nach dem initialen LifeLedger-Login; eine Auswahl der
-  Methode bereits im initialen Owner-Setup ist nicht Teil dieses begrenzten
-  Testclient-Schritts.
+- **Implementiert:** Bereits im Erst-Setup kann zwischen LifeLedger-Passwort
+  und Windows-Benutzer gewählt werden. Anschließend bleiben beide Methoden
+  für denselben Owner hinzufügbar. Windows-first erzeugt ein lokales
+  Recovery-Secret für den DEK-Wrapper und fordert die Windows-Hello-
+  Registrierung nach MFA-Bestätigung ausdrücklich an.
 - **Windows-Installer bereitgestellt:** Der erfolgreiche Windows-CI-Lauf
-  baute den nativen Host, Sidecar, MSI/NSIS-Installer und bestand den
-  MSI-Start/Shutdown-Smoke-Test. Das unsignierte
-  [`LifeLedger-windows-internal-test`](https://github.com/northpower25/LifeLedger/actions/runs/47345843193/artifacts/15848859504)
-  gehört zu Commit `01691dc5a72bba97f55c049b0044d70fb6abc6fb` und läuft am
-  04.03.2027 ab. Es ist ausschließlich für synthetische Daten bestimmt.
-  Windows-Hello-Hardwareprompt und manuelle Ende-zu-Ende-Anmeldung bleiben
-  lokal zu prüfen.
+  [48374820501](https://github.com/northpower25/LifeLedger/actions/runs/48374820501)
+  baute den nativen Host, Sidecar, MSI/NSIS-Installer und bestand Backend,
+  Desktop, Sidecar-TLS, MSI-Start/Shutdown und große-DB-Smoke-Tests. Das
+  unsignierte
+  [`LifeLedger-windows-internal-test`](https://github.com/northpower25/LifeLedger/actions/runs/48374820501/artifacts/16323252963)
+  gehört zu Commit `aee3e673c781ea992006f8e838dc0cd3089ee524`. Es ist
+  ausschließlich für synthetische Daten bestimmt.
 - **Nicht Bestandteil dieser Testclient-Abnahme:** zehn Recovery-Codes,
   Backup Recovery Secret, geräteunabhängiger Recovery-Flow, vollständige
   Credential-Migration, mehrere Windows-Geräte, Zero-Knowledge-Sync, NOSTR
@@ -291,10 +296,11 @@ Biometrie-Prompt zeigt.
   interne Backup-Lesepfad akzeptiert nun auch das Recovery Secret und prüft
   dabei ebenso Datenbankintegrität und Dokumentvollständigkeit; der
   Recovery-Endpunkt und die GUI nutzen dies noch nicht.
-- **Nicht umgesetzt:** Recovery-Codes, Backup Recovery Secret, umfassende
-  Credential-Migration und Multi-Device-Verfahren. Diese sind keine
-  Voraussetzung des Testclient-Artefakts, bleiben aber für die vollständige
-  Sprint-Abnahme offen.
+- **Aus Sprint 03 ausgegliedert / nachgelagert:** zehn Recovery-Codes,
+  separates Backup Recovery Secret, produktive Credential-/Format-Migration,
+  Multi-Device, Zero-Knowledge-Sync und NOSTR. Der lokale Sprint wird dadurch
+  funktional abgeschlossen, ohne diese späteren Produktpfade als umgesetzt
+  oder automatisch freigegeben auszuweisen.
 - **Teilweise umgesetzt:** SQLCipher 4.17.0 verschlüsselt die lokale
   Datenbank; Windows-Build und Paketierung wurden in CI geprüft. Separate
   Dokument-Blobs und Backup v3 verwenden AES-256-GCM. Der vollständige
@@ -308,11 +314,12 @@ Biometrie-Prompt zeigt.
   Fallback. Dessen dauerhafte Speicherung ist nicht garantiert; bei dessen
   Ausfall behauptet die GUI keine Speicherung. Recovery und vollständige
   Credential-Wechsel sind hiervon nicht abgedeckt.
-- **Noch offen:** Versionsmarker für Identity, Crypto und Backupformat;
-  Windows-Hardwareprotokoll und reale Gerätemetadaten; Performance-Messungen
-  und Maintainer-Security-Review. Nach Backup-Wiederherstellung oder Owner-
-  Wechsel ist der Windows-Authenticator nicht durch das Backup wiederhergestellt;
-  dessen erneute Registrierung ist außerhalb dieses Testclient-Schritts.
+- **Noch offen / keine Sprint-03-Freigabe:** einheitliche Versionsmarker für
+  Identity, Crypto und Backupformat; vollständige Versions-/Migrationsstrategie;
+  formales Hardwareprotokoll mit exakten Gerätemetadaten; Performance-Messungen;
+  vollständige WAL/SHM/Temp-/OS-Artefakt-, Crash- und Power-Loss-Nachweise;
+  Maintainer-Security-Review und unabhängiger Security-Review. Diese Punkte
+  bleiben harte Gates vor Beta, öffentlichem Release oder echten Daten.
 - **Kompatibilität:** synthetische Accounts oder Backups mit kürzeren
   Zugangsdaten können nach dem Update nicht mehr genutzt werden. Es gibt
   keinen automatischen Reset oder Migrationspfad; nur ausdrücklich bestätigte
@@ -334,8 +341,8 @@ offenen technischen und Sicherheitsnachweise sind keine Releasefreigabe.
 | [SQLite3 Multiple Ciphers](https://github.com/utelle/SQLite3MultipleCiphers) | MIT-lizenziert. Die aktuelle Projektdokumentation beschreibt AES-256-GCM-SIV und XAES-256-GCM; der Quellbaum von v2.7.1 enthält diese Cipher-Implementierung nicht. | Nicht ausgewählt. Ein konkretes Release und Cipher wären vor einer erneuten Bewertung zu prüfen. Die APSW-Bindung erfordert größere Änderungen; Header-/Nebenartefakte bleiben nachzuweisen. |
 | [SQLite Encryption Extension (SEE)](https://sqlite.org/see/doc/release/www/readme.wiki) | Dokumentiert eine AES-256-GCM-Variante unter Windows; proprietäre, kostenpflichtige Erweiterung. | **Nicht beschaffen.** Die neue Regel nimmt den Kaufdruck weg; SEE kann erst bei einer späteren ausdrücklichen Kaufentscheidung wieder betrachtet werden. |
 
-**Nächster Schritt:** Sprint 03 auf der freigegebenen SQLCipher-Architektur
-fortsetzen und die offenen Gates aus Sprint 02.5 nachholen. SQLite WAL nutzt
+**Nächster Schritt:** Den lokalen Sprint-03-Funktionsumfang ausliefern;
+parallel verbleibende Sprint-02.5-/Release-Gates nachholen. SQLite WAL nutzt
 eine SHM-Datei als WAL-Index; dies ist kein Beleg für Inhaltsverschlüsselung.
 TEMP-Verhalten, Crash-/Restore-Pfade und persistente OS-Artefakte bleiben
 gesondert zu untersuchen. Die SEE-Beschaffung ist nicht freigegeben.
