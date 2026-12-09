@@ -352,6 +352,11 @@ export default function App() {
   const [recoveryStatus, setRecoveryStatus] = useState("");
   const [replacementBackup, setReplacementBackup] = useState("");
   const [backupFilePath, setBackupFilePath] = useState("");
+  const [backupDirectory, setBackupDirectory] = useState(
+    () => window.localStorage.getItem("lifeledger.backup-directory") ?? ""
+  );
+  const [backupCandidates, setBackupCandidates] = useState<Array<{ path: string }>>([]);
+  const [backupScanBusy, setBackupScanBusy] = useState(false);
   const [replacementPassword, setReplacementPassword] = useState("");
   const [replacementCode, setReplacementCode] = useState("");
   const [replacementConfirmed, setReplacementConfirmed] = useState(false);
@@ -426,6 +431,17 @@ export default function App() {
       .then(setOwnerStatus)
       .catch(() => setError(text("error")));
   }, [text]);
+
+  useEffect(() => {
+    if (!isTauri() || backupDirectory) return;
+    Promise.resolve(invoke<string>("default_backup_directory"))
+      .then((path) => {
+        if (typeof path !== "string" || !path.trim()) return;
+        setBackupDirectory(path);
+        window.localStorage.setItem("lifeledger.backup-directory", path);
+      })
+      .catch(() => setBackupError(text("backupDirectoryUnavailable")));
+  }, [backupDirectory, text]);
 
   useEffect(() => {
     for (const dialog of document.querySelectorAll<HTMLDialogElement>("dialog[open]")) {
@@ -1641,8 +1657,11 @@ export default function App() {
         return result.backup_base64;
       };
       if (isTauri()) {
+        const defaultPath = backupDirectory
+          ? `${backupDirectory}\\${backupFilename(new Date())}`
+          : backupFilename(new Date());
         const path = await save({
-          defaultPath: backupFilename(new Date()),
+          defaultPath,
           filters: [{ name: "LifeLedger Backup", extensions: ["llbackup"] }],
         });
         if (path !== null) {
@@ -1673,6 +1692,7 @@ export default function App() {
               sha256: verification.sha256,
             }),
           }, token);
+          void scanBackupDirectory();
         }
         if (path === null) setBackupStatus(text("backupCancelled"));
         if (path !== null) {
@@ -1755,6 +1775,38 @@ export default function App() {
       if (typeof path === "string") setBackupFilePath(path);
     } catch {
       setBackupError(text("recoveryFailed"));
+    }
+  }
+
+  async function chooseBackupDirectory() {
+    try {
+      const path = await open({ directory: true, multiple: false });
+      if (typeof path === "string") {
+        setBackupDirectory(path);
+        window.localStorage.setItem("lifeledger.backup-directory", path);
+        await scanBackupDirectory(path);
+      }
+    } catch (cause) {
+      setBackupError(`${text("backupDirectoryUnavailable")} (${errorCode(cause)})`);
+    }
+  }
+
+  async function scanBackupDirectory(path = backupDirectory) {
+    if (!isTauri() || !path) return;
+    setBackupScanBusy(true);
+    setBackupError("");
+    try {
+      const candidates = await invoke<Array<{ path: string }>>(
+        "list_backup_files",
+        { path },
+      );
+      setBackupCandidates(Array.isArray(candidates) ? candidates : []);
+      if (!candidates?.length) setBackupStatus(text("backupDirectoryEmpty"));
+    } catch (cause) {
+      setBackupCandidates([]);
+      setBackupError(`${text("backupDirectoryUnavailable")} (${errorCode(cause)})`);
+    } finally {
+      setBackupScanBusy(false);
     }
   }
 
@@ -2298,6 +2350,36 @@ export default function App() {
             <h2>{text("recover")}</h2>
             <p>{text("recoveryHint")}</p>
             <p className="warning" role="note">{text("backupSecretWarning")}</p>
+            {isTauri() && (
+              <div className="backup-directory">
+                <label>{text("backupDirectory")}
+                  <input value={backupDirectory} readOnly />
+                </label>
+                <div className="row-actions">
+                  <button type="button" className="secondary"
+                    onClick={() => void chooseBackupDirectory()}>
+                    {text("changeBackupDirectory")}
+                  </button>
+                  <button type="button" className="secondary" disabled={backupScanBusy}
+                    aria-label={text("rescanBackups")}
+                    onClick={() => void scanBackupDirectory()}>
+                    {text("rescanBackups")}
+                  </button>
+                </div>
+                {backupCandidates.length > 0 && (
+                  <ul className="backup-candidates">
+                    {backupCandidates.map((candidate) => (
+                      <li key={candidate.path}>
+                        <button type="button" className="secondary"
+                          onClick={() => setBackupFilePath(candidate.path)}>
+                          {candidate.path.split(/[\\/]/).pop()}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
             {isTauri() ? <div><button type="button" onClick={chooseBackupFile}>{text("chooseBackupFile")}</button><p>{backupFilePath}</p></div>
               : <label>{text("backupFile")}<input required name="recoveryFile" type="file" accept=".llbackup,text/plain" /></label>}
             <label>{text("backupPassword")}<PasswordInput value={backupPassword} onChange={setBackupPassword} errorMessage={text("passwordLengthError")} /></label>
@@ -2529,10 +2611,27 @@ export default function App() {
               <details className="settings-group" open>
                 <summary>
                   <span>{text("backupRestore")}</span>
-                  <button type="button" className="icon-button add-button" aria-label={text("createBackup")}
-                    onClick={(event) => { event.preventDefault(); setBackupDialog("create"); }}>+</button>
+                  <span className="row-actions">
+                    <button type="button" className="icon-button" aria-label={text("rescanBackups")}
+                      disabled={backupScanBusy}
+                      onClick={(event) => {
+                        event.preventDefault();
+                        void scanBackupDirectory();
+                      }}>↻</button>
+                    <button type="button" className="icon-button add-button" aria-label={text("createBackup")}
+                      onClick={(event) => { event.preventDefault(); setBackupDialog("create"); }}>+</button>
+                  </span>
                 </summary>
                 <p>{text("backupSettingsExplain")}</p>
+                <div className="backup-directory">
+                  <label>{text("backupDirectory")}
+                    <input value={backupDirectory} readOnly />
+                  </label>
+                  <button type="button" className="secondary"
+                    onClick={() => void chooseBackupDirectory()}>
+                    {text("changeBackupDirectory")}
+                  </button>
+                </div>
                 <div className="settings-list">
                   {backupHistory?.map((entry) => {
                     const parts = entry.path.split(/[/\\]/);
@@ -2557,6 +2656,24 @@ export default function App() {
                     </div>;
                   })}
                   {!backupHistory?.length && <p>{text("backupNoEntries")}</p>}
+                  {backupCandidates.filter((candidate) =>
+                    !backupHistory?.some((entry) => entry.path === candidate.path)
+                  ).map((candidate) => (
+                    <div key={`candidate-${candidate.path}`} className="backup-row">
+                      <div>
+                        <strong>{candidate.path.split(/[\\/]/).pop()}</strong>
+                        <span>{text("backupNotYetCataloged")}</span>
+                      </div>
+                      <button type="button" className="secondary"
+                        onClick={() => {
+                          setSelectedBackup(null);
+                          setBackupFilePath(candidate.path);
+                          setBackupDialog("restore");
+                        }}>
+                        {text("restore")}
+                      </button>
+                    </div>
+                  ))}
                 </div>
               </details>
             </div>

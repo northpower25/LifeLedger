@@ -621,6 +621,28 @@ def test_add_and_remove_passkey_without_lockout(tmp_path):
     assert blocked.status_code == 409
 
 
+def test_delete_totp_uses_route_id_without_duplicate_body_id(tmp_path):
+    client, database, secret, _ = create_client(tmp_path)
+    owner_id, _ = unlock_database_key(database, PASSWORD)
+    identity = app_module.IdentityStore(Path(f"{database}.identity"), owner_id)
+    identity.create(secret)
+    first_id = identity.totps()[0]["id"]
+    second_secret = pyotp.random_base32()
+    second_id = identity.add_totp(second_secret, "Replacement")
+    code = pyotp.TOTP(second_secret).at((int(time.time() // 30) + 1) * 30)
+    response = client.request(
+        "DELETE",
+        f"/api/v1/owner/security/totps/{first_id}",
+        json={
+            "password": PASSWORD,
+            "totp_credential_id": second_id,
+            "code": code,
+        },
+    )
+    assert response.status_code == 204, response.text
+    assert [item["id"] for item in identity.totps()] == [second_id]
+
+
 def test_unlock_survives_isolated_audit_failure_without_allowing_totp_replay(
     tmp_path, monkeypatch, caplog
 ):

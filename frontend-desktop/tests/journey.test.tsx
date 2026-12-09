@@ -218,6 +218,32 @@ test("burger menu separates patient view and guided security settings", async ()
   expect(screen.getByText(/Nicht zeitkritische Angaben/)).toBeTruthy();
 });
 
+test("fresh installation discovers backups from the configured directory", async () => {
+  mocks.tauri = true;
+  mocks.api.mockResolvedValue({
+    owner_exists: false, owner_confirmed: false,
+  });
+  mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === "default_backup_directory")
+      return "C:\\Users\\Test\\AppData\\Local\\LifeLedger\\Backup";
+    if (command === "list_backup_files") return [
+      { path: "C:\\Users\\Test\\AppData\\Local\\LifeLedger\\Backup\\LifeLedger-backup.llbackup" },
+    ];
+    throw new Error(`Unexpected command: ${command}`);
+  });
+  render(<App />);
+  expect(await screen.findByDisplayValue(
+    "C:\\Users\\Test\\AppData\\Local\\LifeLedger\\Backup"
+  )).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Backups aktualisieren" }));
+  fireEvent.click(await screen.findByRole("button", {
+    name: "LifeLedger-backup.llbackup",
+  }));
+  expect(screen.getByText(
+    "C:\\Users\\Test\\AppData\\Local\\LifeLedger\\Backup\\LifeLedger-backup.llbackup"
+  )).toBeTruthy();
+});
+
 test("2FA uses one credential dropdown and 3FA restricts the second to the other kind", async () => {
   mocks.tauri = true;
   mocks.api.mockImplementation(async (path: string) => {

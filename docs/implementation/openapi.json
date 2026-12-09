@@ -6179,15 +6179,19 @@
             "title": "Code"
           },
           "credential_id": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Credential Id"
           }
         },
         "additionalProperties": false,
         "type": "object",
-        "required": [
-          "credential_id"
-        ],
         "title": "RemoveCredentialRequest"
       },
       "ResetSyntheticDatabase": {

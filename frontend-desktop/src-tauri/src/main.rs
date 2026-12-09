@@ -82,9 +82,23 @@ struct BackupFileCandidate {
 }
 
 #[tauri::command]
+fn default_backup_directory() -> Result<String, String> {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir());
+    let directory = base.join("LifeLedger").join("Backup");
+    std::fs::create_dir_all(&directory).map_err(|_| "backup_directory_unavailable")?;
+    Ok(directory.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
 fn list_backup_files(path: String) -> Result<Vec<BackupFileCandidate>, String> {
     let selected = std::path::Path::new(&path);
-    let directory = selected.parent().unwrap_or(selected);
+    let directory = if selected.is_dir() {
+        selected
+    } else {
+        selected.parent().unwrap_or(selected)
+    };
     let mut files = Vec::new();
     for entry in std::fs::read_dir(directory).map_err(|_| "backup_directory_unavailable")? {
         let entry = entry.map_err(|_| "backup_directory_unavailable")?;
@@ -399,7 +413,8 @@ fn main() {
             windows_hello_sign,
             passkey_register,
             passkey_authenticate,
-            list_backup_files
+            list_backup_files,
+            default_backup_directory
         ])
         .build(tauri::generate_context!())
         .expect("LifeLedger desktop host failed to start");

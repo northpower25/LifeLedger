@@ -805,7 +805,7 @@ class RestorePasskeyRequest(SecurityReauthRequest):
 
 
 class RemoveCredentialRequest(SecurityReauthRequest):
-    credential_id: str
+    credential_id: str | None = None
 
 
 class AddTotpRequest(SecurityReauthRequest):
@@ -3072,7 +3072,7 @@ def create_app(
         request: RemoveCredentialRequest,
         session: SessionDependency,
     ) -> Response:
-        if credential_id != request.credential_id:
+        if request.credential_id is not None and credential_id != request.credential_id:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "credential_id_mismatch")
         identity = IdentityStore(identity_path, session.owner_id)
         verify_session_reauthentication(session, request, identity)
@@ -3215,7 +3215,7 @@ def create_app(
         request: RemoveCredentialRequest,
         session: SessionDependency,
     ) -> Response:
-        if credential_id != request.credential_id:
+        if request.credential_id is not None and credential_id != request.credential_id:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "credential_id_mismatch")
         identity = IdentityStore(identity_path, session.owner_id)
         verify_session_reauthentication(session, request, identity)
