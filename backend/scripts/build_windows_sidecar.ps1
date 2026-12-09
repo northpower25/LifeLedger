@@ -27,6 +27,7 @@ try {
         --name lifeledger-api `
         --paths $backend `
         --hidden-import sqlcipher3.dbapi2 `
+        --collect-data fido2 `
         --add-data "$schema;lifeledger" `
         --add-data "$migration;lifeledger/migrations" `
         --add-binary "$sqlcipherCli;lifeledger/sqlcipher" `

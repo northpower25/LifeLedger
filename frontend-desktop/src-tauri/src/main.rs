@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use base64::Engine;
 use rcgen::generate_simple_self_signed;
 use reqwest::blocking::Client;
 use reqwest::Certificate;
@@ -62,6 +63,198 @@ struct ApiRequest {
 struct ApiReply {
     status: u16,
     body: String,
+}
+
+#[derive(Serialize)]
+struct WindowsRegistration {
+    credential_id: String,
+    public_key: String,
+}
+
+#[derive(Serialize)]
+struct WindowsSignature {
+    signature: String,
+}
+
+#[derive(Serialize)]
+struct BackupFileCandidate {
+    path: String,
+}
+
+#[tauri::command]
+fn default_backup_directory() -> Result<String, String> {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::env::temp_dir());
+    let directory = base.join("LifeLedger").join("Backup");
+    std::fs::create_dir_all(&directory).map_err(|_| "backup_directory_unavailable")?;
+    Ok(directory.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+fn list_backup_files(path: String) -> Result<Vec<BackupFileCandidate>, String> {
+    let selected = std::path::Path::new(&path);
+    let directory = if selected.is_dir() {
+        selected
+    } else {
+        selected.parent().unwrap_or(selected)
+    };
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(directory).map_err(|_| "backup_directory_unavailable")? {
+        let entry = entry.map_err(|_| "backup_directory_unavailable")?;
+        let path = entry.path();
+        if path.is_file()
+            && path
+                .extension()
+                .and_then(|value| value.to_str())
+                .is_some_and(|value| value.eq_ignore_ascii_case("llbackup"))
+        {
+            files.push(BackupFileCandidate {
+                path: path.to_string_lossy().into_owned(),
+            });
+        }
+    }
+    files.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok(files)
+}
+
+mod passkey_encoding;
+#[cfg(windows)]
+mod windows_hello;
+#[cfg(windows)]
+mod windows_passkey;
+
+#[tauri::command]
+async fn passkey_register(
+    window: tauri::WebviewWindow,
+    owner_id: String,
+    challenge: String,
+) -> Result<serde_json::Value, String> {
+    #[cfg(windows)]
+    {
+        let hwnd = window.hwnd().map_err(|_| "passkey_window_unavailable")?.0 as isize;
+        return tauri::async_runtime::spawn_blocking(move || {
+            logged(
+                "passkey_register",
+                windows_passkey::register(hwnd, &owner_id, &challenge),
+            )
+        })
+        .await
+        .map_err(|_| "passkey_worker_failed".to_string())?;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, owner_id, challenge);
+        Err("passkey_unavailable".into())
+    }
+}
+
+#[tauri::command]
+async fn passkey_authenticate(
+    window: tauri::WebviewWindow,
+    credential_id: String,
+    challenge: String,
+) -> Result<serde_json::Value, String> {
+    #[cfg(windows)]
+    {
+        let hwnd = window.hwnd().map_err(|_| "passkey_window_unavailable")?.0 as isize;
+        return tauri::async_runtime::spawn_blocking(move || {
+            logged(
+                "passkey_authenticate",
+                windows_passkey::authenticate(hwnd, &credential_id, &challenge),
+            )
+        })
+        .await
+        .map_err(|_| "passkey_worker_failed".to_string())?;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, credential_id, challenge);
+        Err("passkey_unavailable".into())
+    }
+}
+
+// Schreibt ausschließlich Fehlercodes und Zeitstempel, niemals Schlüssel, Challenges oder TOTP-Codes.
+fn log_event(message: &str) {
+    use std::io::Write as _;
+    let Some(base) = std::env::var_os("LOCALAPPDATA") else {
+        return;
+    };
+    let directory = PathBuf::from(base).join("LifeLedger");
+    if std::fs::create_dir_all(&directory).is_err() {
+        return;
+    }
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(directory.join("client.log"))
+    {
+        let _ = writeln!(file, "{seconds} {message}");
+    }
+}
+
+fn logged<T>(operation: &str, result: Result<T, String>) -> Result<T, String> {
+    match &result {
+        Ok(_) => log_event(&format!("{operation} ok")),
+        Err(code) => log_event(&format!("{operation} failed {code}")),
+    }
+    result
+}
+
+#[tauri::command]
+async fn windows_hello_register() -> Result<WindowsRegistration, String> {
+    #[cfg(windows)]
+    {
+        let mut random = [0u8; 16];
+        getrandom::getrandom(&mut random).map_err(|_| "windows_hello_random_failed")?;
+        random[6] = (random[6] & 0x0f) | 0x40;
+        random[8] = (random[8] & 0x3f) | 0x80;
+        let hex = random.map(|byte| format!("{byte:02x}")).join("");
+        let credential_id = format!(
+            "{}-{}-{}-{}-{}",
+            &hex[0..8],
+            &hex[8..12],
+            &hex[12..16],
+            &hex[16..20],
+            &hex[20..32]
+        );
+        let public_key = logged("hello_register", windows_hello::register(&credential_id))?;
+        return Ok(WindowsRegistration {
+            credential_id,
+            public_key: base64::engine::general_purpose::STANDARD.encode(public_key),
+        });
+    }
+    #[cfg(not(windows))]
+    Err("windows_hello_unavailable".into())
+}
+
+#[tauri::command]
+async fn windows_hello_sign(
+    credential_id: String,
+    challenge: String,
+) -> Result<WindowsSignature, String> {
+    let challenge = base64::engine::general_purpose::STANDARD
+        .decode(challenge)
+        .map_err(|_| "windows_hello_challenge_invalid")?;
+    #[cfg(windows)]
+    {
+        let signature = logged(
+            "hello_sign",
+            windows_hello::sign(&credential_id, &challenge),
+        )?;
+        return Ok(WindowsSignature {
+            signature: base64::engine::general_purpose::STANDARD.encode(signature),
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = credential_id;
+        Err("windows_hello_unavailable".into())
+    }
 }
 
 fn start_api(app: &tauri::App) -> Result<ApiState, Box<dyn std::error::Error>> {
@@ -214,7 +407,15 @@ fn main() {
             app.manage(state);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![api_request])
+        .invoke_handler(tauri::generate_handler![
+            api_request,
+            windows_hello_register,
+            windows_hello_sign,
+            passkey_register,
+            passkey_authenticate,
+            list_backup_files,
+            default_backup_directory
+        ])
         .build(tauri::generate_context!())
         .expect("LifeLedger desktop host failed to start");
     app.run(|handle, event| {

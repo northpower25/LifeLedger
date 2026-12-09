@@ -29,6 +29,7 @@ _BLOB_OVERHEAD = 128
 _CHUNK = 1024 * 1024
 _MAGIC = b"LLBACKUP"
 _VERSION = 3
+_RECOVERY_VERSION = 4
 _PREFIX = struct.Struct(">8sB16s16s12s")
 _WRAPPED_KEY_SIZE = 60
 _HEADER_SIZE = _PREFIX.size + _WRAPPED_KEY_SIZE
@@ -90,6 +91,17 @@ def _backup_key(data_key: bytes, backup_id: bytes) -> bytes:
         salt=backup_id,
         info=b"LifeLedger streaming backup v3",
     ).derive(data_key)
+
+
+def _recovery_wrapping_key(secret: bytes, backup_id: bytes) -> bytes:
+    if not isinstance(secret, bytes) or len(secret) != 32:
+        raise ValueError("A 256-bit backup recovery secret is required.")
+    return HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=backup_id,
+        info=b"LifeLedger backup recovery wrapper v4",
+    ).derive(secret)
 
 
 class _EncryptWriter(io.RawIOBase):
@@ -157,6 +169,8 @@ def create_backup_file(
     data_key: bytes,
     database: Path,
     blobs: Mapping[str, Path],
+    *,
+    recovery_secret: bytes | None = None,
 ) -> None:
     """Create a new encrypted archive without overwriting an existing file."""
     if not 14 <= len(passphrase) <= 256:
@@ -166,11 +180,15 @@ def create_backup_file(
     identifier = uuid.uuid4().bytes
     salt = new_salt()
     nonce = os.urandom(12)
-    prefix = _PREFIX.pack(_MAGIC, _VERSION, identifier, salt, nonce)
+    version = _RECOVERY_VERSION if recovery_secret is not None else _VERSION
+    prefix = _PREFIX.pack(_MAGIC, version, identifier, salt, nonce)
     wrapped = encrypt_bytes(derive_key(passphrase, salt), data_key, prefix)
     if len(wrapped) != _WRAPPED_KEY_SIZE:
         raise ValueError("Invalid data key.")
     header = prefix + wrapped
+    if recovery_secret is not None:
+        recovery_key = _recovery_wrapping_key(recovery_secret, identifier)
+        header += encrypt_bytes(recovery_key, data_key, prefix + b"recovery")
     encryptor = Cipher(algorithms.AES(_backup_key(data_key, identifier)), modes.GCM(nonce)).encryptor()
     encryptor.authenticate_additional_data(header)
     complete = False
@@ -246,33 +264,55 @@ def _extract_stream(
 
 @contextmanager
 def open_backup_file(
-    path: Path, passphrase: str
+    path: Path, passphrase: str | None = None, *, recovery_secret: bytes | None = None
 ) -> Iterator[tuple[Path, dict[str, Path], bytes]]:
     """Authenticate the container before and after staging its encrypted entries."""
-    if not 14 <= len(passphrase) <= 256:
+    if (passphrase is None) == (recovery_secret is None):
+        raise BackupIntegrityError("Exactly one backup credential is required.")
+    if passphrase is not None and not 14 <= len(passphrase) <= 256:
         raise BackupIntegrityError("Invalid backup passphrase.")
+    if recovery_secret is not None and (
+        not isinstance(recovery_secret, bytes) or len(recovery_secret) != 32
+    ):
+        raise BackupIntegrityError("Invalid backup recovery secret.")
     with path.open("rb") as source, tempfile.TemporaryDirectory(prefix="lifeledger-backup-v3-") as work:
         total_size = os.fstat(source.fileno()).st_size
         if not _HEADER_SIZE + _TAG_SIZE < total_size <= MAX_BACKUP_BYTES:
             raise BackupIntegrityError("Invalid backup size.")
-        header = source.read(_HEADER_SIZE)
-        if len(header) != _HEADER_SIZE:
+        prefix = source.read(_PREFIX.size)
+        if len(prefix) != _PREFIX.size:
             raise BackupIntegrityError("Truncated backup header.")
-        magic, version, identifier, salt, nonce = _PREFIX.unpack(header[:_PREFIX.size])
-        if magic != _MAGIC or version != _VERSION:
+        magic, version, identifier, salt, nonce = _PREFIX.unpack(prefix)
+        if magic != _MAGIC or version not in (_VERSION, _RECOVERY_VERSION):
             raise BackupIntegrityError("Unsupported backup format.")
+        header_size = _HEADER_SIZE + (_WRAPPED_KEY_SIZE if version == _RECOVERY_VERSION else 0)
+        if not header_size + _TAG_SIZE < total_size:
+            raise BackupIntegrityError("Invalid backup size.")
+        header = prefix + source.read(header_size - len(prefix))
+        if len(header) != header_size:
+            raise BackupIntegrityError("Truncated backup header.")
         try:
-            data_key = decrypt_bytes(
-                derive_key(passphrase, salt), header[_PREFIX.size:], header[:_PREFIX.size]
-            )
+            if recovery_secret is not None:
+                if version != _RECOVERY_VERSION:
+                    raise BackupIntegrityError("Backup does not contain a recovery wrapper.")
+                data_key = decrypt_bytes(
+                    _recovery_wrapping_key(recovery_secret, identifier),
+                    header[_HEADER_SIZE:],
+                    prefix + b"recovery",
+                )
+            else:
+                assert passphrase is not None
+                data_key = decrypt_bytes(
+                    derive_key(passphrase, salt), header[_PREFIX.size:_HEADER_SIZE], prefix
+                )
         except (InvalidTag, ValueError) as exc:
             raise BackupIntegrityError("Invalid backup credentials or header.") from exc
         if len(data_key) != 32:
             raise BackupIntegrityError("Invalid backup key.")
         source.seek(-_TAG_SIZE, os.SEEK_END)
         tag = source.read(_TAG_SIZE)
-        source.seek(_HEADER_SIZE)
-        ciphertext_size = total_size - _HEADER_SIZE - _TAG_SIZE
+        source.seek(header_size)
+        ciphertext_size = total_size - header_size - _TAG_SIZE
         authenticator = Cipher(
             algorithms.AES(_backup_key(data_key, identifier)), modes.GCM(nonce, tag)
         ).decryptor()
@@ -288,7 +328,7 @@ def open_backup_file(
             authenticator.finalize()
         except InvalidTag as exc:
             raise BackupIntegrityError("Backup authentication failed.") from exc
-        source.seek(_HEADER_SIZE)
+        source.seek(header_size)
         decryptor = Cipher(
             algorithms.AES(_backup_key(data_key, identifier)), modes.GCM(nonce, tag)
         ).decryptor()
@@ -303,10 +343,12 @@ def open_backup_file(
 
 @contextmanager
 def open_verified_backup_file(
-    path: Path, passphrase: str
+    path: Path, passphrase: str | None = None, *, recovery_secret: bytes | None = None
 ) -> Iterator[tuple[sqlite.Connection, dict[str, Path], bytes]]:
     """Verify the database and every referenced blob before exposing a backup."""
-    with open_backup_file(path, passphrase) as (database_path, blobs, data_key):
+    with open_backup_file(path, passphrase, recovery_secret=recovery_secret) as (
+        database_path, blobs, data_key
+    ):
         database = None
         try:
             database = connect(database_path, data_key)

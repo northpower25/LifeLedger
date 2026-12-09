@@ -5,6 +5,38 @@ info:
     MedicationStatement data.
   version: 1.0.0
 paths:
+  /api/v1/owner/security/reauth/challenge:
+    post:
+      tags:
+      - Owner
+      summary: Security Reauthentication Challenge
+      operationId: security_reauthentication_challenge_api_v1_owner_security_reauth_challenge_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+              - $ref: '#/components/schemas/SecurityChallengeRequest'
+              - type: 'null'
+              title: Request
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Security Reauthentication Challenge Api V1 Owner Security
+                  Reauth Challenge Post
+        '400': &id001
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+      security:
+      - HTTPBearer: []
   /api/v1/health:
     get:
       tags:
@@ -51,6 +83,520 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OwnerStatusResponse'
+  /api/v1/owner/passkey/login/challenge:
+    post:
+      tags:
+      - Owner
+      summary: Passkey Login Challenge
+      operationId: passkey_login_challenge_api_v1_owner_passkey_login_challenge_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+              - $ref: '#/components/schemas/SecurityChallengeRequest'
+              - type: 'null'
+              title: Request
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  anyOf:
+                  - type: string
+                  - items:
+                      additionalProperties:
+                        type: string
+                      type: object
+                    type: array
+                type: object
+                title: Response Passkey Login Challenge Api V1 Owner Passkey Login
+                  Challenge Post
+        '400': *id001
+  /api/v1/owner/passkey/login:
+    post:
+      tags:
+      - Owner
+      summary: Passkey Login
+      operationId: passkey_login_api_v1_owner_passkey_login_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasskeyUnlockRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+        '400': *id001
+  /api/v1/system/reset-synthetic-database:
+    post:
+      tags:
+      - System
+      summary: Reset Synthetic Database
+      operationId: reset_synthetic_database_api_v1_system_reset_synthetic_database_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetSyntheticDatabase'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '400': *id001
+  /api/v1/owner/windows/register/challenge:
+    post:
+      tags:
+      - Owner
+      summary: Windows Registration Challenge
+      operationId: windows_registration_challenge_api_v1_owner_windows_register_challenge_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WindowsLoginChallengeRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Windows Registration Challenge Api V1 Owner Windows
+                  Register Challenge Post
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/owner/windows/register:
+    post:
+      tags:
+      - Owner
+      summary: Register Windows Credential
+      operationId: register_windows_credential_api_v1_owner_windows_register_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WindowsCredentialRegistration'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  anyOf:
+                  - type: string
+                  - type: 'null'
+                type: object
+                title: Response Register Windows Credential Api V1 Owner Windows Register
+                  Post
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/owner/windows/login/challenge:
+    post:
+      tags:
+      - Owner
+      summary: Windows Login Challenge
+      operationId: windows_login_challenge_api_v1_owner_windows_login_challenge_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Windows Login Challenge Api V1 Owner Windows Login
+                  Challenge Post
+  /api/v1/owner/windows/login:
+    post:
+      tags:
+      - Owner
+      summary: Windows Login
+      operationId: windows_login_api_v1_owner_windows_login_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WindowsLoginRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+        '400': *id001
+  /api/v1/owner/password/challenge:
+    post:
+      tags:
+      - Owner
+      summary: Additional Password Challenge
+      operationId: additional_password_challenge_api_v1_owner_password_challenge_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Additional Password Challenge Api V1 Owner Password
+                  Challenge Post
+      security:
+      - HTTPBearer: []
+  /api/v1/owner/security/passkey/challenge:
+    post:
+      tags:
+      - Owner
+      summary: Add Passkey Challenge
+      operationId: add_passkey_challenge_api_v1_owner_security_passkey_challenge_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Add Passkey Challenge Api V1 Owner Security Passkey
+                  Challenge Post
+      security:
+      - HTTPBearer: []
+  /api/v1/owner/security/passkeys:
+    post:
+      tags:
+      - Owner
+      summary: Add Passkey
+      operationId: add_passkey_api_v1_owner_security_passkeys_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddPasskeyRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Add Passkey Api V1 Owner Security Passkeys Post
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/owner/security/passkeys/restore/challenge:
+    post:
+      tags:
+      - Owner
+      summary: Restore Passkey Challenge
+      operationId: restore_passkey_challenge_api_v1_owner_security_passkeys_restore_challenge_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RestorePasskeyChallengeRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Restore Passkey Challenge Api V1 Owner Security Passkeys
+                  Restore Challenge Post
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/owner/security/passkeys/restore:
+    post:
+      tags:
+      - Owner
+      summary: Restore Passkey
+      operationId: restore_passkey_api_v1_owner_security_passkeys_restore_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RestorePasskeyRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Restore Passkey Api V1 Owner Security Passkeys Restore
+                  Post
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/owner/security/passkeys/{credential_id}:
+    delete:
+      tags:
+      - Owner
+      summary: Remove Passkey
+      operationId: remove_passkey_api_v1_owner_security_passkeys__credential_id__delete
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: credential_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Credential Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoveCredentialRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '400': *id001
+  /api/v1/owner/security/passkeys/{credential_id}/recovery:
+    post:
+      tags:
+      - Owner
+      summary: Passkey Recovery Key
+      operationId: passkey_recovery_key_api_v1_owner_security_passkeys__credential_id__recovery_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: credential_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Credential Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SecurityReauthRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  type: string
+                title: Response Passkey Recovery Key Api V1 Owner Security Passkeys  Credential
+                  Id  Recovery Post
+        '400': *id001
+  /api/v1/owner/security/totp/options:
+    post:
+      tags:
+      - Owner
+      summary: Add Totp Options
+      operationId: add_totp_options_api_v1_owner_security_totp_options_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Add Totp Options Api V1 Owner Security Totp Options
+                  Post
+      security:
+      - HTTPBearer: []
+  /api/v1/owner/security/totps:
+    post:
+      tags:
+      - Owner
+      summary: Add Totp
+      operationId: add_totp_api_v1_owner_security_totps_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddTotpRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Add Totp Api V1 Owner Security Totps Post
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/owner/security/totps/{credential_id}:
+    delete:
+      tags:
+      - Owner
+      summary: Remove Totp
+      operationId: remove_totp_api_v1_owner_security_totps__credential_id__delete
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: credential_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Credential Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoveCredentialRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '400': *id001
+  /api/v1/owner/password/change:
+    post:
+      tags:
+      - Owner
+      summary: Change Password
+      operationId: change_password_api_v1_owner_password_change_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/owner/security/mfa-policy:
+    post:
+      tags:
+      - Owner
+      summary: Upgrade Mfa Policy
+      operationId: upgrade_mfa_policy_api_v1_owner_security_mfa_policy_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfaPolicyUpgradeRequest'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/backup/windows/challenge:
+    post:
+      tags:
+      - Backup
+      summary: Restore Windows Challenge
+      operationId: restore_windows_challenge_api_v1_backup_windows_challenge_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Restore Windows Challenge Api V1 Backup Windows Challenge
+                  Post
+      security:
+      - HTTPBearer: []
+  /api/v1/backup/passkey/challenge:
+    post:
+      tags:
+      - Backup
+      summary: Restore Passkey Challenge
+      operationId: restore_passkey_challenge_api_v1_backup_passkey_challenge_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SecurityChallengeRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Restore Passkey Challenge Api V1 Backup Passkey Challenge
+                  Post
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/owner/password:
+    post:
+      tags:
+      - Owner
+      summary: Add Owner Password
+      operationId: add_owner_password_api_v1_owner_password_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AdditionalPasswordRegistration'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  anyOf:
+                  - type: string
+                  - type: 'null'
+                type: object
+                title: Response Add Owner Password Api V1 Owner Password Post
+        '400': *id001
+      security:
+      - HTTPBearer: []
   /api/v1/owner/setup:
     post:
       tags:
@@ -70,12 +616,27 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OwnerSetupResponse'
-        '400': &id001
-          description: Validation Error
+        '400': *id001
+  /api/v1/owner/setup/windows:
+    post:
+      tags:
+      - Owner
+      summary: Setup Windows Owner
+      operationId: setup_windows_owner_api_v1_owner_setup_windows_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WindowsOwnerSetup'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ApiError'
+                $ref: '#/components/schemas/WindowsOwnerSetupResponse'
+        '400': *id001
   /api/v1/owner/setup/resume:
     post:
       tags:
@@ -95,9 +656,55 @@ paths:
             application/json:
               schema:
                 additionalProperties:
-                  type: string
+                  anyOf:
+                  - type: string
+                  - type: boolean
                 type: object
                 title: Response Resume Owner Setup Api V1 Owner Setup Resume Post
+        '400': *id001
+  /api/v1/owner/setup/passkey/challenge:
+    post:
+      tags:
+      - Owner
+      summary: Setup Passkey Challenge
+      operationId: setup_passkey_challenge_api_v1_owner_setup_passkey_challenge_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasskeySetupChallengeRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Setup Passkey Challenge Api V1 Owner Setup Passkey
+                  Challenge Post
+        '400': *id001
+  /api/v1/owner/setup/passkey/confirm:
+    post:
+      tags:
+      - Owner
+      summary: Confirm Passkey Setup
+      operationId: confirm_passkey_setup_api_v1_owner_setup_passkey_confirm_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasskeySetupConfirmation'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
         '400': *id001
   /api/v1/owner/setup/confirm:
     post:
@@ -459,6 +1066,28 @@ paths:
                   Get
         '400': *id001
   /api/v1/documents/{document_id}:
+    get:
+      tags:
+      - DocumentReference
+      summary: Get Document
+      operationId: get_document_api_v1_documents__document_id__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentReferenceResource'
+        '400': *id001
     delete:
       tags:
       - DocumentReference
@@ -652,6 +1281,142 @@ paths:
         '400': *id001
       security:
       - HTTPBearer: []
+  /api/v1/backup/file:
+    post:
+      tags:
+      - Backup
+      summary: Create File Backup
+      operationId: create_file_backup_api_v1_backup_file_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackupFileCreate'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/backup/file/verify:
+    post:
+      tags:
+      - Backup
+      summary: Verify Created File Backup
+      operationId: verify_created_file_backup_api_v1_backup_file_verify_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackupFileRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackupFileVerification'
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/backup/file/catalog:
+    post:
+      tags:
+      - Backup
+      summary: Catalog Compatible Backups
+      operationId: catalog_compatible_backups_api_v1_backup_file_catalog_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackupCatalogRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/BackupHistoryEntry'
+                type: array
+                title: Response Catalog Compatible Backups Api V1 Backup File Catalog
+                  Post
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/backup/file/validate:
+    post:
+      tags:
+      - Backup
+      summary: Validate File Backup
+      operationId: validate_file_backup_api_v1_backup_file_validate_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackupFileRequest'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/backup/file/restore:
+    post:
+      tags:
+      - Backup
+      summary: Restore File Backup
+      operationId: restore_file_backup_api_v1_backup_file_restore_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackupFileReplace'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/backup/file/recover:
+    post:
+      tags:
+      - Backup
+      summary: Recover File Backup
+      operationId: recover_file_backup_api_v1_backup_file_recover_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackupFileRequest'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '400': *id001
+  /api/v1/backup/file/replace:
+    post:
+      tags:
+      - Backup
+      summary: Replace File Backup
+      operationId: replace_file_backup_api_v1_backup_file_replace_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackupFileReplace'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '400': *id001
+      security:
+      - HTTPBearer: []
   /api/v1/backup/saved:
     post:
       tags:
@@ -662,7 +1427,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/BackupSaved'
+              $ref: '#/components/schemas/BackupFileRegistration'
         required: true
       responses:
         '200':
@@ -692,6 +1457,26 @@ paths:
                 title: Response Backup History Api V1 Backup History Get
       security:
       - HTTPBearer: []
+    delete:
+      tags:
+      - Backup
+      summary: Delete Saved Backup
+      operationId: delete_saved_backup_api_v1_backup_history_delete
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackupDelete'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '400': *id001
+      security:
+      - HTTPBearer: []
   /api/v1/backup/restore:
     post:
       tags:
@@ -702,7 +1487,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/BackupRestore'
+              $ref: '#/components/schemas/BackupReplace'
         required: true
       responses:
         '204':
@@ -766,6 +1551,273 @@ paths:
       - HTTPBearer: []
 components:
   schemas:
+    AddPasskeyRequest:
+      properties:
+        password:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 14
+          - type: 'null'
+          title: Password
+        windows_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Windows Challenge
+        windows_signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Windows Signature
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        passkey_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Passkey Challenge
+        passkey_response:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Passkey Response
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+        label:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Label
+        challenge:
+          type: string
+          maxLength: 512
+          minLength: 32
+          title: Challenge
+        response:
+          additionalProperties: true
+          type: object
+          title: Response
+        new_policy:
+          anyOf:
+          - type: string
+            enum:
+            - passkey
+            - passkey_totp_any
+            - passkey_totp
+          - type: 'null'
+          title: New Policy
+      additionalProperties: false
+      type: object
+      required:
+      - label
+      - challenge
+      - response
+      title: AddPasskeyRequest
+    AddTotpRequest:
+      properties:
+        password:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 14
+          - type: 'null'
+          title: Password
+        windows_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Windows Challenge
+        windows_signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Windows Signature
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        passkey_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Passkey Challenge
+        passkey_response:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Passkey Response
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+        label:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Label
+        credential_id:
+          type: string
+          title: Credential Id
+        secret:
+          type: string
+          title: Secret
+        confirmation_code:
+          type: string
+          pattern: ^\d{6}$
+          title: Confirmation Code
+        restore_existing:
+          type: boolean
+          title: Restore Existing
+          default: false
+        new_policy:
+          anyOf:
+          - type: string
+            enum:
+            - totp
+            - passkey_totp_any
+            - passkey_totp
+          - type: 'null'
+          title: New Policy
+      additionalProperties: false
+      type: object
+      required:
+      - label
+      - credential_id
+      - secret
+      - confirmation_code
+      title: AddTotpRequest
+    AdditionalPasswordRegistration:
+      properties:
+        password:
+          type: string
+          maxLength: 256
+          minLength: 14
+          title: Password
+        password_proof:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 14
+          - type: 'null'
+          title: Password Proof
+        windows_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Windows Challenge
+        windows_signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Windows Signature
+        challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Challenge
+        signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Signature
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        passkey_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Passkey Challenge
+        passkey_response:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Passkey Response
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+      additionalProperties: false
+      type: object
+      required:
+      - password
+      title: AdditionalPasswordRegistration
+    BackupCatalogRequest:
+      properties:
+        passphrase:
+          type: string
+          maxLength: 256
+          minLength: 14
+          title: Passphrase
+        paths:
+          items:
+            type: string
+            maxLength: 4096
+            minLength: 1
+          type: array
+          maxItems: 200
+          title: Paths
+      additionalProperties: false
+      type: object
+      required:
+      - passphrase
+      - paths
+      title: BackupCatalogRequest
     BackupCreate:
       properties:
         passphrase:
@@ -773,11 +1825,229 @@ components:
           maxLength: 256
           minLength: 14
           title: Passphrase
+        recovery_secret_confirmed:
+          type: boolean
+          title: Recovery Secret Confirmed
+          default: false
       additionalProperties: false
       type: object
       required:
       - passphrase
       title: BackupCreate
+    BackupDelete:
+      properties:
+        password:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 14
+          - type: 'null'
+          title: Password
+        windows_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Windows Challenge
+        windows_signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Windows Signature
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        passkey_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Passkey Challenge
+        passkey_response:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Passkey Response
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+        path:
+          type: string
+          maxLength: 4096
+          minLength: 1
+          title: Path
+      additionalProperties: false
+      type: object
+      required:
+      - path
+      title: BackupDelete
+    BackupFileCreate:
+      properties:
+        passphrase:
+          type: string
+          maxLength: 256
+          minLength: 14
+          title: Passphrase
+        path:
+          type: string
+          maxLength: 4096
+          minLength: 1
+          title: Path
+        recovery_secret_confirmed:
+          type: boolean
+          title: Recovery Secret Confirmed
+          default: false
+      additionalProperties: false
+      type: object
+      required:
+      - passphrase
+      - path
+      title: BackupFileCreate
+    BackupFileRegistration:
+      properties:
+        path:
+          type: string
+          maxLength: 4096
+          minLength: 1
+          title: Path
+        passphrase:
+          type: string
+          maxLength: 256
+          minLength: 14
+          title: Passphrase
+        sha256:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+          title: Sha256
+      type: object
+      required:
+      - path
+      - passphrase
+      - sha256
+      title: BackupFileRegistration
+    BackupFileReplace:
+      properties:
+        passphrase:
+          type: string
+          maxLength: 256
+          minLength: 14
+          title: Passphrase
+        path:
+          type: string
+          maxLength: 4096
+          minLength: 1
+          title: Path
+        password:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 14
+          - type: 'null'
+          title: Password
+        challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Challenge
+        signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Signature
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+        passkey_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Passkey Challenge
+        passkey_response:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Passkey Response
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
+      additionalProperties: false
+      type: object
+      required:
+      - passphrase
+      - path
+      title: BackupFileReplace
+    BackupFileRequest:
+      properties:
+        passphrase:
+          type: string
+          maxLength: 256
+          minLength: 14
+          title: Passphrase
+        path:
+          type: string
+          maxLength: 4096
+          minLength: 1
+          title: Path
+      additionalProperties: false
+      type: object
+      required:
+      - passphrase
+      - path
+      title: BackupFileRequest
+    BackupFileVerification:
+      properties:
+        path:
+          type: string
+          title: Path
+        size_bytes:
+          type: integer
+          title: Size Bytes
+        sha256:
+          type: string
+          title: Sha256
+        backup_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Backup Id
+      type: object
+      required:
+      - path
+      - size_bytes
+      - sha256
+      title: BackupFileVerification
     BackupHistoryEntry:
       properties:
         saved_at:
@@ -787,6 +2057,11 @@ components:
         path:
           type: string
           title: Path
+        backup_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Backup Id
       type: object
       required:
       - saved_at
@@ -801,25 +2076,64 @@ components:
           title: Passphrase
         backup_base64:
           type: string
-          maxLength: 100000000
+          maxLength: 128000000
           minLength: 64
           title: Backup Base64
         password:
-          type: string
-          maxLength: 256
-          minLength: 14
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 14
+          - type: 'null'
           title: Password
+        challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Challenge
+        signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Signature
         code:
-          type: string
-          pattern: ^\d{6}$
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
           title: Code
+        passkey_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Passkey Challenge
+        passkey_response:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Passkey Response
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
       additionalProperties: false
       type: object
       required:
       - passphrase
       - backup_base64
-      - password
-      - code
       title: BackupReplace
     BackupResponse:
       properties:
@@ -843,7 +2157,7 @@ components:
           title: Passphrase
         backup_base64:
           type: string
-          maxLength: 100000000
+          maxLength: 128000000
           minLength: 64
           title: Backup Base64
       additionalProperties: false
@@ -852,18 +2166,75 @@ components:
       - passphrase
       - backup_base64
       title: BackupRestore
-    BackupSaved:
+    ChangePasswordRequest:
       properties:
-        path:
+        password:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 14
+          - type: 'null'
+          title: Password
+        windows_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Windows Challenge
+        windows_signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Windows Signature
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        passkey_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Passkey Challenge
+        passkey_response:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Passkey Response
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+        current_password:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 14
+          - type: 'null'
+          title: Current Password
+        new_password:
           type: string
-          maxLength: 4096
-          minLength: 1
-          title: Path
+          maxLength: 256
+          minLength: 14
+          title: New Password
       additionalProperties: false
       type: object
       required:
-      - path
-      title: BackupSaved
+      - new_password
+      title: ChangePasswordRequest
     CoverageCreate:
       properties:
         resource:
@@ -961,7 +2332,7 @@ components:
           title: Content Type
         content_base64:
           type: string
-          maxLength: 14000000
+          maxLength: 139810136
           minLength: 4
           title: Content Base64
         synthetic:
@@ -1563,6 +2934,67 @@ components:
       - effectiveDateTime
       - extension
       title: MedicationStatementResource
+    MfaPolicyUpgradeRequest:
+      properties:
+        password:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 14
+          - type: 'null'
+          title: Password
+        windows_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Windows Challenge
+        windows_signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Windows Signature
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        passkey_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Passkey Challenge
+        passkey_response:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Passkey Response
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+        new_policy:
+          type: string
+          const: passkey_totp
+          title: New Policy
+      additionalProperties: false
+      type: object
+      required:
+      - new_policy
+      title: MfaPolicyUpgradeRequest
     OwnerSetup:
       properties:
         display_name:
@@ -1575,6 +3007,29 @@ components:
           maxLength: 256
           minLength: 14
           title: Password
+        mfa_policy:
+          type: string
+          enum:
+          - totp
+          - passkey
+          - passkey_totp_any
+          - passkey_totp
+          title: Mfa Policy
+          default: totp
+        recovery_totp_secret:
+          anyOf:
+          - type: string
+            maxLength: 32
+            minLength: 32
+          - type: 'null'
+          title: Recovery Totp Secret
+        passkey_recovery_key:
+          anyOf:
+          - type: string
+            maxLength: 16384
+            minLength: 1
+          - type: 'null'
+          title: Passkey Recovery Key
       additionalProperties: false
       type: object
       required:
@@ -1611,11 +3066,174 @@ components:
         owner_confirmed:
           type: boolean
           title: Owner Confirmed
+        reset_required:
+          type: boolean
+          title: Reset Required
+          default: false
+        windows_registered:
+          type: boolean
+          title: Windows Registered
+          default: false
+        credential_kind:
+          type: string
+          enum:
+          - password
+          - recovery
+          - unknown
+          title: Credential Kind
+          default: unknown
+        additional_password_registered:
+          type: boolean
+          title: Additional Password Registered
+          default: false
+        passkey_registered:
+          type: boolean
+          title: Passkey Registered
+          default: false
+        mfa_policy:
+          type: string
+          enum:
+          - totp
+          - passkey
+          - passkey_totp_any
+          - passkey_totp
+          title: Mfa Policy
+          default: totp
+        passkeys:
+          items:
+            additionalProperties:
+              type: string
+            type: object
+          type: array
+          title: Passkeys
+        totps:
+          items:
+            additionalProperties:
+              type: string
+            type: object
+          type: array
+          title: Totps
+        removable_passkey_ids:
+          items:
+            type: string
+          type: array
+          title: Removable Passkey Ids
+        removable_totp_ids:
+          items:
+            type: string
+          type: array
+          title: Removable Totp Ids
       type: object
       required:
       - owner_exists
       - owner_confirmed
       title: OwnerStatusResponse
+    PasskeySetupChallengeRequest:
+      properties:
+        password:
+          type: string
+          maxLength: 256
+          minLength: 14
+          title: Password
+        recovery_key:
+          anyOf:
+          - type: string
+            maxLength: 16384
+            minLength: 1
+          - type: 'null'
+          title: Recovery Key
+      additionalProperties: false
+      type: object
+      required:
+      - password
+      title: PasskeySetupChallengeRequest
+    PasskeySetupConfirmation:
+      properties:
+        password:
+          type: string
+          maxLength: 256
+          minLength: 14
+          title: Password
+        recovery_key:
+          anyOf:
+          - type: string
+            maxLength: 16384
+            minLength: 1
+          - type: 'null'
+          title: Recovery Key
+        challenge:
+          type: string
+          maxLength: 512
+          minLength: 32
+          title: Challenge
+        response:
+          additionalProperties: true
+          type: object
+          title: Response
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+        totp_label:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Totp Label
+          default: Primary authenticator
+        passkey_label:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Passkey Label
+          default: Primary passkey
+      additionalProperties: false
+      type: object
+      required:
+      - password
+      - challenge
+      - response
+      title: PasskeySetupConfirmation
+    PasskeyUnlockRequest:
+      properties:
+        password:
+          type: string
+          maxLength: 256
+          minLength: 14
+          title: Password
+        challenge:
+          type: string
+          maxLength: 512
+          minLength: 32
+          title: Challenge
+        response:
+          additionalProperties: true
+          type: object
+          title: Response
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
+      additionalProperties: false
+      type: object
+      required:
+      - password
+      - challenge
+      - response
+      title: PasskeyUnlockRequest
     PatientAddress:
       properties:
         line:
@@ -1883,6 +3501,243 @@ components:
       - birthDate
       - gender
       title: PatientResource
+    RemoveCredentialRequest:
+      properties:
+        password:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 14
+          - type: 'null'
+          title: Password
+        windows_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Windows Challenge
+        windows_signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Windows Signature
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        passkey_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Passkey Challenge
+        passkey_response:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Passkey Response
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+        credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Credential Id
+      additionalProperties: false
+      type: object
+      title: RemoveCredentialRequest
+    ResetSyntheticDatabase:
+      properties:
+        confirmation:
+          type: string
+          const: DISCARD_SYNTHETIC_DATA
+          title: Confirmation
+      additionalProperties: false
+      type: object
+      required:
+      - confirmation
+      title: ResetSyntheticDatabase
+    RestorePasskeyChallengeRequest:
+      properties:
+        recovery_key:
+          type: string
+          maxLength: 8192
+          minLength: 1
+          title: Recovery Key
+      additionalProperties: false
+      type: object
+      required:
+      - recovery_key
+      title: RestorePasskeyChallengeRequest
+    RestorePasskeyRequest:
+      properties:
+        password:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 14
+          - type: 'null'
+          title: Password
+        windows_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Windows Challenge
+        windows_signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Windows Signature
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        passkey_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Passkey Challenge
+        passkey_response:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Passkey Response
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+        recovery_key:
+          type: string
+          maxLength: 8192
+          minLength: 1
+          title: Recovery Key
+        challenge:
+          type: string
+          maxLength: 512
+          minLength: 32
+          title: Challenge
+        response:
+          additionalProperties: true
+          type: object
+          title: Response
+        label:
+          anyOf:
+          - type: string
+            maxLength: 200
+            minLength: 1
+          - type: 'null'
+          title: Label
+        new_policy:
+          anyOf:
+          - type: string
+            enum:
+            - passkey
+            - passkey_totp_any
+            - passkey_totp
+          - type: 'null'
+          title: New Policy
+      additionalProperties: false
+      type: object
+      required:
+      - recovery_key
+      - challenge
+      - response
+      title: RestorePasskeyRequest
+    SecurityChallengeRequest:
+      properties:
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+      additionalProperties: false
+      type: object
+      title: SecurityChallengeRequest
+    SecurityReauthRequest:
+      properties:
+        password:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 14
+          - type: 'null'
+          title: Password
+        windows_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Windows Challenge
+        windows_signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Windows Signature
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        passkey_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Passkey Challenge
+        passkey_response:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Passkey Response
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+      additionalProperties: false
+      type: object
+      title: SecurityReauthRequest
     SessionResponse:
       properties:
         access_token:
@@ -1895,6 +3750,12 @@ components:
         expires_in:
           type: integer
           title: Expires In
+        security_warning:
+          anyOf:
+          - type: string
+            const: authentication_audit_unavailable
+          - type: 'null'
+          title: Security Warning
       type: object
       required:
       - access_token
@@ -1982,6 +3843,12 @@ components:
           type: string
           pattern: ^\d{6}$
           title: Code
+        totp_label:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Totp Label
+          default: Primary authenticator
       additionalProperties: false
       type: object
       required:
@@ -1999,6 +3866,17 @@ components:
           type: string
           pattern: ^\d{6}$
           title: Code
+        totp_label:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Totp Label
+          default: Primary authenticator
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
       additionalProperties: false
       type: object
       required:
@@ -2031,6 +3909,189 @@ components:
       - msg
       - type
       title: ValidationError
+    WindowsCredentialRegistration:
+      properties:
+        credential_id:
+          type: string
+          pattern: ^[0-9a-fA-F-]{36}$
+          title: Credential Id
+        public_key:
+          type: string
+          maxLength: 2048
+          minLength: 32
+          title: Public Key
+        signature:
+          type: string
+          maxLength: 1024
+          minLength: 256
+          title: Signature
+        challenge:
+          type: string
+          maxLength: 512
+          minLength: 32
+          title: Challenge
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+        passkey_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Passkey Challenge
+        passkey_response:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Passkey Response
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
+      additionalProperties: false
+      type: object
+      required:
+      - credential_id
+      - public_key
+      - signature
+      - challenge
+      title: WindowsCredentialRegistration
+    WindowsLoginChallengeRequest:
+      properties:
+        credential_id:
+          type: string
+          pattern: ^[0-9a-fA-F-]{36}$
+          title: Credential Id
+        public_key:
+          type: string
+          maxLength: 2048
+          minLength: 32
+          title: Public Key
+      additionalProperties: false
+      type: object
+      required:
+      - credential_id
+      - public_key
+      title: WindowsLoginChallengeRequest
+    WindowsLoginRequest:
+      properties:
+        challenge:
+          type: string
+          maxLength: 512
+          minLength: 32
+          title: Challenge
+        signature:
+          type: string
+          maxLength: 1024
+          minLength: 256
+          title: Signature
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+        passkey_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Passkey Challenge
+        passkey_response:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Passkey Response
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
+      additionalProperties: false
+      type: object
+      required:
+      - challenge
+      - signature
+      title: WindowsLoginRequest
+    WindowsOwnerSetup:
+      properties:
+        display_name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Display Name
+        mfa_policy:
+          type: string
+          enum:
+          - totp
+          - passkey
+          - passkey_totp_any
+          - passkey_totp
+          title: Mfa Policy
+          default: totp
+        recovery_totp_secret:
+          anyOf:
+          - type: string
+            maxLength: 32
+            minLength: 32
+          - type: 'null'
+          title: Recovery Totp Secret
+        passkey_recovery_key:
+          anyOf:
+          - type: string
+            maxLength: 16384
+            minLength: 1
+          - type: 'null'
+          title: Passkey Recovery Key
+      additionalProperties: false
+      type: object
+      required:
+      - display_name
+      title: WindowsOwnerSetup
+    WindowsOwnerSetupResponse:
+      properties:
+        owner_id:
+          type: string
+          title: Owner Id
+        totp_secret:
+          type: string
+          title: Totp Secret
+        totp_uri:
+          type: string
+          title: Totp Uri
+        status:
+          type: string
+          const: pending_mfa_confirmation
+          title: Status
+        recovery_secret:
+          type: string
+          title: Recovery Secret
+      type: object
+      required:
+      - owner_id
+      - totp_secret
+      - totp_uri
+      - status
+      - recovery_secret
+      title: WindowsOwnerSetupResponse
     ApiError:
       type: object
       required:

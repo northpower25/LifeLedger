@@ -46,6 +46,13 @@ Check the system clock. This is a save record, not proof that the file remains
 available or can be restored. Browser downloads cannot be confirmed and are
 not recorded. A restored snapshot contains only history recorded before that
 snapshot, so its own save and any later saves are absent.
+The authenticated desktop window uses a burger menu to switch between the
+patient overview and Settings. Settings group the LifeLedger user, Windows
+Hello, TOTP, Passkeys and Backup/Restore into collapsible areas. Sensitive
+credential additions, removals and password changes run as step-by-step dialogs
+with fresh reauthentication. Deleting a recorded backup removes the local file
+first and records that the path is no longer current without altering the
+immutable audit history.
 Restore validates the selected backup and warns that it replaces the current
 data. Optionally save the current Owner's backup to a new file first, then
 confirm using the current Owner password and a fresh TOTP code. Close other
@@ -56,6 +63,14 @@ backup file and its passphrase. This path refuses any nonempty database and
 restores the original Owner credentials; the original password and TOTP are
 still required to unlock. Owner setup displays a locally generated QR code
 and the same secret for manual entry.
+Fresh installations start with a guided Owner setup instead of one large form.
+Primary login and MFA choices use dropdowns with platform-neutral explanations
+so the same interaction model can be reused by future mobile and web clients.
+The setup step and non-secret option choices are persisted locally so a cancelled
+wizard can resume. Passwords, TOTP seeds and recovery secrets are never persisted
+in browser storage.
+After successful login, the UI displays the last successfully verified security
+method and timestamp from local device state.
 
 For Windows build, offline acceptance steps and a results form, see the
 [Windows test protocol](../docs/implementation/windows-testprotokoll.md).

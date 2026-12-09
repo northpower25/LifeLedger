@@ -193,19 +193,28 @@ Plugins may never own identity.
 # Authentication Requirements
 
 The First Offline Slice currently implements local Owner credentials. The
-Sprint 03 product-owner decision dated 2026-12-02 adds two required local
+latest Sprint 03 owner clarification defines two local
 authentication methods for the same LifeLedger User ID:
 
 ```text
 LifeLedger username + password + TOTP
-Current Windows user + Windows Hello + TOTP
+Current local Windows user + Windows Hello + TOTP
 ```
 
-TOTP is mandatory for both methods. Neither Windows login nor Windows Hello
-alone is sufficient. Authentication and method changes work offline. Cloud
+TOTP is mandatory for both methods. Windows login or Hello alone is
+insufficient. TOTP and Hello verification cannot be bypassed.
+The owner chooses an initial method and may add other simultaneously active
+methods to the same ID. Authentication and registration work offline. Cloud
 components, Microsoft Accounts, Google Accounts, and external identity
 providers are outside Sprint 03 scope. Windows Hello is a local-device factor;
 recovery must not depend exclusively on one device or TPM.
+
+TOTP seeds, recovery-code verifiers and authenticator metadata are owned by
+the Identity Service and stored separately from health data. The protected
+identity state must be accessible before opening the health-data store. Login
+order is password → TOTP → DEK → session for LifeLedger and Hello → Windows
+wrapper → TOTP → DEK → session for Windows. These are target flows, not a
+claim that the current implementation supports them.
 
 The detailed product requirements are in
 [`identity-authentication-sprint03.md`](../security/identity-authentication-sprint03.md).
@@ -283,8 +292,9 @@ Plaintext
 
 # Multi Factor Authentication
 
-MFA is mandatory in the Sprint 03 authentication workflows, not merely an
-architectural capability. TOTP is required for both normal login methods. A
+The LifeLedger password method requires TOTP. The Windows method requires a
+bound local Windows account, Windows Hello and TOTP.
+Enrolled factors must never be silently bypassed. A
 reviewed Authentication Recovery flow may replace a lost TOTP factor only
 after its specified ownership proof; it must not disable every factor or
 recover/decrypt health data. Ten single-use recovery codes are stored as
@@ -446,15 +456,22 @@ Integration
 Storage Adapter
 ```
 
-For Sprint 03 a single DEK protects all protected data including backups,
-and must remain recoverable after loss/replacement of the Windows device.
-The owner-approved model requires password-derived, Backup Recovery Secret,
-and optional TPM/Windows Hello wrappers. A successful unwrap is not proof of
-authentication. Windows Hello authenticates the existing LifeLedger User ID
-and does not create another identity. Exact
-wrapping, composition, rotation, and recovery procedures are not yet
-specified. Authentication Recovery codes and the Backup Recovery Secret are
-separate systems; neither may be silently substituted for the other.
+For Sprint 03 a single independently generated DEK protects all protected
+data including backups, and must remain recoverable after loss/replacement of
+the Windows device. Windows Hello neither generates the DEK nor is required
+for recovery. An additional Windows-device wrapper may use WebAuthn PRF when
+available or a separately protected local mechanism, such as a TPM-backed
+wrapper. PRF is not mandatory. A non-PRF wrapper must not be described as
+cryptographically Hello-gated without evidence; wrapper opening does not
+replace Hello and TOTP verification.
+The owner-approved model requires a password-derived wrapper when the
+LifeLedger password method is registered, a Backup Recovery Secret wrapper,
+and a local Windows wrapper when the Windows method is registered. A
+successful unwrap is not proof of authentication. Windows Hello authenticates
+the existing LifeLedger User ID and does not create another identity. Exact
+wrapping, composition, rotation, and recovery procedures are not yet specified.
+Authentication Recovery codes and the Backup Recovery Secret are separate
+systems; neither may be silently substituted for the other.
 
 Owner decision on 2026-12-03: an encrypted backup may contain a wrapped DEK
 for the Backup Passphrase and a wrapped DEK for the Backup Recovery Secret.
@@ -489,7 +506,8 @@ after device loss or reinstallation. The existing Backup Passphrase remains
 supported; both can decrypt backups. The Backup Recovery Secret is not an
 Authentication Recovery code and must never establish an authenticated
 session. After data decryption, new authentication credentials and TOTP are
-registered, followed by a normal login. Envelope and DEK-wrapper details
+registered, followed by a normal
+login. Envelope and DEK-wrapper details
 remain implementation design work.
 
 ---

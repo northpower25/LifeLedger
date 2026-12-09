@@ -1,5 +1,7 @@
 export type BackupEntry = { saved_at: string; path: string };
 
+const CLOCK_SKEW_TOLERANCE_MS = 5 * 60_000;
+
 export function backupFilename(date: Date): string {
   const pad = (value: number) => String(value).padStart(2, "0");
   return `LifeLedger-backup_${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}_${pad(date.getHours())}${pad(date.getMinutes())}.llbackup`;
@@ -8,8 +10,8 @@ export function backupFilename(date: Date): string {
 export function backupAge(savedAt: string, now: number): number | "future" | "invalid" {
   const time = Date.parse(savedAt);
   if (!Number.isFinite(time)) return "invalid";
-  if (time > now) return "future";
-  return Math.floor((now - time) / 86_400_000);
+  if (time - now > CLOCK_SKEW_TOLERANCE_MS) return "future";
+  return Math.max(0, Math.floor((now - time) / 86_400_000));
 }
 
 export function backupOverdue(savedAt: string, now: number): boolean {
