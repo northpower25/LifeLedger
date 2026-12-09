@@ -75,6 +75,30 @@ def test_windows_login_requires_hello_totp_and_wrapped_dek(configured_login):
     assert len(issued) == 1
 
 
+def test_windows_login_uses_selected_totp_after_initial_is_removed(configured_login):
+    login, private, original_secret, dek = configured_login
+    now = 1_800_000_000
+    first_id = login.identity.totps()[0]["id"]
+    replacement_secret = pyotp.random_base32()
+    second_id = login.identity.add_totp(
+        replacement_secret, "Replacement authenticator"
+    )
+    login.identity.remove_totp(first_id)
+    _, challenge = login.challenge()
+    issued = []
+    result = login.authenticate(
+        challenge,
+        _sign(private, challenge),
+        pyotp.TOTP(replacement_secret).at(now),
+        lambda owner, data_key: issued.append((owner, data_key)) or "session",
+        now=now,
+        totp_credential_id=second_id,
+    )
+    assert result == "session"
+    assert issued == [(login.identity.owner_id, dek)]
+    assert login.identity.totps()[0]["id"] == second_id
+
+
 def test_windows_login_requires_passkey_when_selected(configured_login):
     login, private, secret, dek = configured_login
     key = ec.generate_private_key(ec.SECP256R1())

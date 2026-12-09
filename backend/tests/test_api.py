@@ -702,7 +702,6 @@ def test_passkey_recovery_key_reconnects_existing_provider_credential(tmp_path):
     assert added.status_code == 200, added.text
     second_id = added.json()["credential_id"]
     recovery_key = added.json()["recovery_key"]
-
     def login(counter):
         challenge = client.post(
             "/api/v1/owner/passkey/login/challenge",
@@ -780,6 +779,105 @@ def test_passkey_recovery_key_reconnects_existing_provider_credential(tmp_path):
     assert restored.status_code == 200, restored.text
     assert restored.json()["recovery_key"]
     assert restored.json()["credential_id"] != second_id
+
+
+def test_fresh_setup_can_restore_existing_totp_and_passkey(tmp_path, monkeypatch):
+    source_database = tmp_path / "source.sqlite3"
+    source = TestClient(create_app(source_database, dev_api=True))
+    source_setup = source.post(
+        "/api/v1/owner/setup",
+        json={
+            "display_name": "Source",
+            "password": PASSWORD,
+            "mfa_policy": "passkey_totp",
+        },
+    )
+    source_secret = source_setup.json()["totp_secret"]
+    source_key = ec.generate_private_key(ec.SECP256R1())
+    source_challenge = source.post(
+        "/api/v1/owner/setup/passkey/challenge",
+        json={"password": PASSWORD},
+    ).json()
+    source_session = source.post(
+        "/api/v1/owner/setup/passkey/confirm",
+        json={
+            "password": PASSWORD,
+            "challenge": source_challenge["challenge"],
+            "response": registration(
+                source_key, b64decode(source_challenge["challenge"])
+            ),
+            "code": pyotp.TOTP(source_secret).now(),
+            "passkey_label": "Synced passkey",
+        },
+    )
+    source_headers = {
+        "Authorization": f"Bearer {source_session.json()['access_token']}"
+    }
+    passkey_id = source.get(
+        "/api/v1/owner/status", headers=source_headers
+    ).json()["passkeys"][0]["id"]
+    reauth = source.post(
+        "/api/v1/owner/security/reauth/challenge",
+        headers=source_headers,
+        json={"passkey_credential_id": passkey_id},
+    ).json()
+    clock_step = (int(time.time() // 30) + 1) * 30
+    recovery_key = source.post(
+        f"/api/v1/owner/security/passkeys/{passkey_id}/recovery",
+        headers=source_headers,
+        json={
+            "password": PASSWORD,
+            "passkey_credential_id": passkey_id,
+            "passkey_challenge": reauth["passkey_challenge"],
+            "passkey_response": assertion(
+                source_key, b64decode(reauth["passkey_challenge"]), counter=1
+            ),
+            "totp_credential_id": source.get(
+                "/api/v1/owner/status", headers=source_headers
+            ).json()["totps"][0]["id"],
+            "code": pyotp.TOTP(source_secret).at(clock_step),
+        },
+    )
+    assert recovery_key.status_code == 200, recovery_key.text
+
+    target = TestClient(create_app(tmp_path / "target.sqlite3", dev_api=True))
+    setup = target.post(
+        "/api/v1/owner/setup",
+        json={
+            "display_name": "Recovered",
+            "password": "Recovered-password-42!",
+            "mfa_policy": "passkey_totp",
+            "recovery_totp_secret": source_secret,
+            "passkey_recovery_key": recovery_key.json()["recovery_key"],
+        },
+    )
+    assert setup.status_code == 201, setup.text
+    assert setup.json()["owner_id"] == source_setup.json()["owner_id"]
+    challenge = target.post(
+        "/api/v1/owner/setup/passkey/challenge",
+        json={
+            "password": "Recovered-password-42!",
+            "recovery_key": recovery_key.json()["recovery_key"],
+        },
+    ).json()
+    response = target.post(
+        "/api/v1/owner/setup/passkey/confirm",
+        json={
+            "password": "Recovered-password-42!",
+            "challenge": challenge["challenge"],
+            "response": assertion(
+                source_key,
+                b64decode(challenge["challenge"]),
+                counter=2,
+            ),
+            "recovery_key": recovery_key.json()["recovery_key"],
+            "code": pyotp.TOTP(source_secret).now(),
+        },
+    )
+    assert response.status_code == 200, response.text
+    status = target.get("/api/v1/owner/status").json()
+    assert status["passkey_registered"] is True
+    assert len(status["totps"]) == 1
 
 
 def test_unlock_reports_audit_failure_even_if_fallback_log_sink_fails(tmp_path, monkeypatch):

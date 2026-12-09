@@ -57,7 +57,9 @@ class WindowsLogin:
         except RuntimeError:
             pass
         if policy is None:
-            if code is None or not self.identity.verify_and_consume(code, now=now):
+            if code is None or not self.identity.verify_and_consume_totp(
+                code, credential_id=totp_credential_id, now=now
+            ):
                 raise WindowsAuthenticationError("TOTP verification failed.")
         elif policy == "passkey_totp_any" and passkey_response is None:
             if code is None or not self.identity.verify_totp_for_any_policy(

@@ -254,6 +254,11 @@ Biometrie-Prompt zeigt.
   Provider vorhandenen privaten Passkey. Bestehende Passkeys können ihren
   Wiederherstellungsschlüssel nach frischer 2FA/3FA-Bestätigung anzeigen.
   TOTP-Wiederherstellung nutzt das zuvor angezeigte vorhandene Geheimnis.
+- **Implementiert:** Das Löschen des initialen Passkeys/TOTP zerstört den
+  Identity Store nicht; Windows- und Passwortanmeldung verwenden die
+  ausgewählte verbleibende Credential-ID. Nach Hinzufügen oder Wiederherstellen
+  wird der Status sofort aktualisiert. Die Neuanlage kann außerdem einen
+  vorhandenen TOTP-Schlüssel oder portablen Passkey-Recovery-Key übernehmen.
 - **Implementiert:** Der Windows-Testclient bietet nach Registrierung die
   Auswahl der beiden Anmeldewege. Hello-Registrierung ist derzeit ein
   zusätzlicher Schritt nach dem initialen LifeLedger-Login; eine Auswahl der

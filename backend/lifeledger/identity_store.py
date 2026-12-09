@@ -542,6 +542,23 @@ class IdentityStore:
                 "backup_eligible": item["backup_eligible"],
             }
 
+    def reconnect_passkey(
+        self, credential: PasskeyCredential, label: str, sign_count: int,
+    ) -> str:
+        if not isinstance(label, str) or not 1 <= len(label.encode()) <= 128:
+            raise ValueError("Invalid credential label.")
+        hardware_id = AttestedCredentialData(credential.data).credential_id
+        with self._lock:
+            record = self._read()
+            for item in record["passkeys"]:
+                if b64decode(item["credential_id"]) == hardware_id:
+                    item["label"] = label
+                    item["sign_count"] = max(item["sign_count"], sign_count)
+                    item["backup_eligible"] = credential.backup_eligible
+                    self._write(record)
+                    return item["id"]
+        raise KeyError("Passkey not found.")
+
     def totps(self) -> list[dict[str, str]]:
         with self._lock:
             return [

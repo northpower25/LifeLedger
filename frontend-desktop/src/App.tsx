@@ -265,6 +265,10 @@ export default function App() {
   const [setupMfaPolicy, setSetupMfaPolicy] = useState<"totp" | "passkey" | "passkey_totp_any" | "passkey_totp">("totp");
   const [setupTotpLabel, setSetupTotpLabel] = useState("Primary authenticator");
   const [setupPasskeyLabel, setSetupPasskeyLabel] = useState("Primary passkey");
+  const [setupRestoreTotp, setSetupRestoreTotp] = useState(false);
+  const [setupTotpRecoveryKey, setSetupTotpRecoveryKey] = useState("");
+  const [setupRestorePasskey, setSetupRestorePasskey] = useState(false);
+  const [setupPasskeyRecoveryKey, setSetupPasskeyRecoveryKey] = useState("");
   const [loginSecondFactor, setLoginSecondFactor] = useState<"passkey" | "totp">("passkey");
   const [selectedPasskeyId, setSelectedPasskeyId] = useState("");
   const [selectedTotpId, setSelectedTotpId] = useState("");
@@ -585,6 +589,12 @@ export default function App() {
           body: JSON.stringify({
             display_name: displayName,
             mfa_policy: setupMfaPolicy,
+            ...(setupRestoreTotp
+              ? { recovery_totp_secret: setupTotpRecoveryKey.replace(/\s+/g, "").toUpperCase() }
+              : {}),
+            ...(setupRestorePasskey
+              ? { passkey_recovery_key: setupPasskeyRecoveryKey.replace(/\s+/g, "") }
+              : {}),
             ...(windowsSetup ? {} : { password }),
           }),
         },
@@ -634,14 +644,30 @@ export default function App() {
     setWindowsBusy(true);
     setError("");
     try {
-      const challenge = await api<{ owner_id: string; challenge: string }>(
+      const challenge = await api<{ owner_id: string; challenge: string; credential_id?: string }>(
         "/owner/setup/passkey/challenge",
-        { method: "POST", body: JSON.stringify({ password }) },
+        {
+          method: "POST",
+          body: JSON.stringify({
+            password,
+            ...(setupRestorePasskey
+              ? { recovery_key: setupPasskeyRecoveryKey.replace(/\s+/g, "") }
+              : {}),
+          }),
+        },
       );
-      const response = await invoke<unknown>("passkey_register", {
-        ownerId: challenge.owner_id,
-        challenge: challenge.challenge,
-      });
+      const response = await invoke<unknown>(
+        setupRestorePasskey ? "passkey_authenticate" : "passkey_register",
+        setupRestorePasskey
+          ? {
+              credentialId: challenge.credential_id,
+              challenge: challenge.challenge,
+            }
+          : {
+              ownerId: challenge.owner_id,
+              challenge: challenge.challenge,
+            },
+      );
       const session = await api<{ access_token: string; security_warning?: string | null }>(
         "/owner/setup/passkey/confirm",
         {
@@ -652,6 +678,9 @@ export default function App() {
             response,
             totp_label: setupTotpLabel,
             passkey_label: setupPasskeyLabel,
+            ...(setupRestorePasskey
+              ? { recovery_key: setupPasskeyRecoveryKey.replace(/\s+/g, "") }
+              : {}),
             ...(setupMfaPolicy === "passkey" ? {} : { code: totp }),
           }),
         },
@@ -1080,6 +1109,7 @@ export default function App() {
       setNewPasskeyRecoveryKey(result.recovery_key);
       setSecurityPassword("");
       setSecurityCode("");
+      setOwnerStatus(await api<OwnerStatus>("/owner/status"));
       setToken("");
       setCredentialDialogStep(2);
       recordSecurityCheck(`${sessionMethod === "windows" ? "Windows Hello" : "Primary login"} + ${selectedSecurityMethod}`);
@@ -1179,6 +1209,7 @@ export default function App() {
       setPreparedCredentialProof(null);
       setSecurityPassword("");
       setSecurityCode("");
+      setOwnerStatus(await api<OwnerStatus>("/owner/status"));
       setToken("");
       setCredentialDialogStep(2);
       recordSecurityCheck(`${sessionMethod === "windows" ? "Windows Hello" : "Primary login"} + ${selectedSecurityMethod}`);
@@ -1201,6 +1232,7 @@ export default function App() {
         `/owner/security/passkeys/${pendingPasskeyRecoveryId}/recovery`,
         {
           method: "POST",
+          body: JSON.stringify(await securityProof()),
         },
         token,
       );
@@ -1228,7 +1260,8 @@ export default function App() {
       }, token);
       setSecurityPassword("");
       setSecurityCode("");
-      setOwnerStatus(await api<OwnerStatus>("/owner/status"));
+      const currentStatus = await api<OwnerStatus>("/owner/status");
+      setOwnerStatus(currentStatus);
       setToken("");
       setCredentialDialog(null);
       setPendingRemoval(null);
@@ -2169,6 +2202,15 @@ export default function App() {
     || ownerStatus?.mfa_policy === "passkey_totp"
     || (ownerStatus?.mfa_policy === "passkey_totp_any"
       && loginSecondFactor === "totp");
+  const showCredentialReauthFields = !preparedCredentialProof && (
+    credentialDialog === "totp"
+      ? credentialDialogStep === 1
+      : credentialDialogStep === 0
+        && (
+          credentialDialog !== "passkey"
+          || Boolean(preparedPasskeyRegistration)
+        )
+  );
 
   return (
     <main className={`workspace-${workspace}`}>
@@ -3101,6 +3143,38 @@ export default function App() {
                           : "mfaExplainAnd"
                   )}</p>
                 </div>
+                {(setupMfaPolicy === "totp"
+                  || setupMfaPolicy === "passkey_totp_any"
+                  || setupMfaPolicy === "passkey_totp") && (
+                  <>
+                    <label className="authentication-choice">
+                      <input type="checkbox" checked={setupRestoreTotp}
+                        onChange={(event) => setSetupRestoreTotp(event.target.checked)} />
+                      {text("restoreTotpDuringSetup")}
+                    </label>
+                    {setupRestoreTotp && (
+                      <label>{text("totpRecoveryKey")}
+                        <textarea value={setupTotpRecoveryKey}
+                          onChange={(event) => setSetupTotpRecoveryKey(event.target.value)} />
+                      </label>
+                    )}
+                  </>
+                )}
+                {setupMfaPolicy !== "totp" && (
+                  <>
+                    <label className="authentication-choice">
+                      <input type="checkbox" checked={setupRestorePasskey}
+                        onChange={(event) => setSetupRestorePasskey(event.target.checked)} />
+                      {text("restorePasskeyDuringSetup")}
+                    </label>
+                    {setupRestorePasskey && (
+                      <label>{text("passkeyRecoveryKey")}
+                        <textarea value={setupPasskeyRecoveryKey}
+                          onChange={(event) => setSetupPasskeyRecoveryKey(event.target.value)} />
+                      </label>
+                    )}
+                  </>
+                )}
                 <p className="warning" role="note">{text("passkeyOnlineHint")}</p>
               </>
             )}
@@ -3120,7 +3194,7 @@ export default function App() {
                     <label>{text("initialTotpLabel")}<input
                       required value={setupTotpLabel}
                       onChange={(event) => setSetupTotpLabel(event.target.value)} /></label>
-                    {totpUri && <QRCodeSVG value={totpUri} size={200} title={text("totpQr")} />}
+                    {!setupRestoreTotp && totpUri && <QRCodeSVG value={totpUri} size={200} title={text("totpQr")} />}
                     {totpSecret && <code className="secret">{totpSecret}</code>}
                     <label>{text("totp")}<input required inputMode="numeric"
                       pattern="[0-9]{6}" value={totp}
@@ -3163,7 +3237,11 @@ export default function App() {
                 : setupStep === 2
                   ? <button
                       type="button"
-                      disabled={recovering}
+                      disabled={
+                        recovering
+                        || (setupRestoreTotp && !setupTotpRecoveryKey.trim())
+                        || (setupRestorePasskey && !setupPasskeyRecoveryKey.trim())
+                      }
                       onClick={async (event) => {
                         event.preventDefault();
                         setSetupStep(2);
@@ -3305,24 +3383,11 @@ export default function App() {
                 value={changedPassword} onChange={setChangedPassword}
                 errorMessage={text("passwordStrengthError")} /></label>
             )}
-            {credentialDialog !== "passkeyRecovery" && !preparedCredentialProof
-              && (credentialDialog === "passkey"
-                ? Boolean(preparedPasskeyRegistration)
-                : credentialDialog === "password" || credentialDialog === "changePassword"
-                  ? true
-                : credentialDialog !== "totp" || credentialDialogStep === 1)
-              && sessionMethod !== "windows" && (
+            {showCredentialReauthFields && sessionMethod !== "windows" && (
               <label>{text(sessionMethod === "recovery" ? "recoveryLogin" : "currentPassword")}<PasswordInput normalize value={securityPassword}
                 onChange={setSecurityPassword} errorMessage={text("passwordLengthError")} /></label>
             )}
-            {credentialDialog !== "passkeyRecovery" && !preparedCredentialProof
-              && (credentialDialog === "passkey"
-                ? Boolean(preparedPasskeyRegistration)
-                : credentialDialog === "password" || credentialDialog === "changePassword"
-                  ? true
-                : credentialDialog === "totp"
-                  ? credentialDialogStep === 1
-                  : credentialDialogStep === 0) && (
+            {showCredentialReauthFields && (
               <label>{text("selectSecondFactor")}
                 <select value={secondFactorValue} onChange={(event) =>
                   chooseFactor(event.target.value)}>
@@ -3332,14 +3397,7 @@ export default function App() {
                 </select>
               </label>
             )}
-            {credentialDialog !== "passkeyRecovery" && !preparedCredentialProof
-              && (credentialDialog === "passkey"
-                ? Boolean(preparedPasskeyRegistration)
-                : credentialDialog === "password" || credentialDialog === "changePassword"
-                  ? true
-                : credentialDialog === "totp"
-                  ? credentialDialogStep === 1
-                  : credentialDialogStep === 0)
+            {showCredentialReauthFields
               && ownerStatus?.mfa_policy === "passkey_totp"
               && thirdFactorOptions.length > 0 && (
               <label>{text("selectThirdFactor")}
@@ -3354,11 +3412,10 @@ export default function App() {
                 </select>
               </label>
             )}
-            {credentialDialog !== "passkeyRecovery" && credentialDialogStep !== 2 && (credentialDialog === "passkey"
-              ? Boolean(preparedCredentialProof)
-              : credentialDialog === "password" || credentialDialog === "changePassword"
-                ? Boolean(preparedCredentialProof)
-              : credentialDialog !== "totp" || Boolean(preparedCredentialProof))
+            {credentialDialogStep !== 2
+              && (credentialDialog === "passkeyRecovery"
+                ? credentialDialogStep === 0
+                : Boolean(preparedCredentialProof))
               && (ownerStatus?.mfa_policy === "totp"
               || ownerStatus?.mfa_policy === "passkey_totp"
               || (ownerStatus?.mfa_policy === "passkey_totp_any" && loginSecondFactor === "totp")) && (
