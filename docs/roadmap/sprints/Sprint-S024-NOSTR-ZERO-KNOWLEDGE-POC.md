@@ -46,6 +46,8 @@ In Scope
 
 - NOSTR Client
 - White Noise/Marmot mit MLS-Gruppenverwaltung
+- Gemeinsame NOSTR-Kontoidentität auf beiden Windows-Geräten mit getrenntem
+  lokalem MLS-Gerätezustand und eigenen KeyPackages
 - Windows-Einstellungen für lokal erzeugtes `nsec`/`npub` und Relays:
   zunächst ausgeblendet; Erzeugung, Anzeige und Änderung nur nach frischer
   Owner-Authentifizierung und Bestätigung aller konfigurierten MFA-Faktoren
