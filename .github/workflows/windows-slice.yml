@@ -16,6 +16,24 @@ permissions:
   contents: read
 
 jobs:
+  marmot-runtime-windows:
+    name: Build Marmot runtime on Windows
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out pinned Marmot Development Kit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: marmot-protocol/mdk
+          ref: 64d29df981a28d20c9280ecf49edb779ec225d73
+          path: marmot-mdk
+          persist-credentials: false
+      - name: Install pinned Odin
+        uses: ./marmot-mdk/.github/actions/setup-odin
+      - name: Build Marmot runtime
+        working-directory: marmot-mdk
+        run: cargo build --locked -p marmot-app --lib
+
   windows-build:
     runs-on: windows-latest
     steps:
