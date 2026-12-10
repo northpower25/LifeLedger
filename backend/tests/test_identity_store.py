@@ -288,6 +288,7 @@ def test_portable_identity_backup_preserves_policy_and_replay_counters(
     )
     store.install_passkey(replace(credential, sign_count=2), policy)
     state = store.export_backup_state()
+    assert state["identity_version"] == "3"
     restored = IdentityStore(tmp_path / "restored", owner)
     restored.restore_backup_state(state)
     assert restored.passkey_info() == (policy, b"credential")

@@ -28,6 +28,26 @@ contract_version
 Unknown or newer versions fail closed. The marker belongs to the client state,
 not to untrusted storage metadata.
 
+Sprint 03 currently writes these client versions:
+
+```text
+schema_version = 2
+identity_version = 3
+crypto_version = 1
+backup_format_version = 3
+```
+
+`backup_format_version = 3` is the currently emitted backup format. The
+experimental v4 recovery wrapper remains an explicitly supported extension;
+enabling it as the default requires a deliberate format-version change and
+acceptance update.
+
+Older synthetic Sprint-03 databases and bootstrap files without the three
+new named markers remain readable only while their implicit current formats
+are otherwise exactly validated. They are **not** declared migrated. The
+next atomic client-state write adds the explicit markers. A missing marker
+must never suppress or reinterpret an unknown schema or format.
+
 ## 3. Migration Preconditions
 
 A migration begins only after:

@@ -18,6 +18,7 @@ from cryptography.exceptions import InvalidTag
 
 from .crypto import b64decode, b64encode, decrypt_json, derive_backup_object_key, encrypt_json
 from .database_lock import DatabaseStateLock
+from .database import IDENTITY_VERSION
 from .passkey_verification import PasskeyCeremonies, PasskeyCredential
 from .totp import totp_step
 from .windows_key_wrapper import _transform, open_windows_key
@@ -91,6 +92,7 @@ class IdentityStore:
 
     def _normalize_record(self, record: dict) -> dict:
         if record["version"] == 3:
+            record.setdefault("identity_version", IDENTITY_VERSION)
             return record
         try:
             created_at = datetime.datetime.fromtimestamp(
@@ -102,6 +104,7 @@ class IdentityStore:
             ).isoformat().replace("+00:00", "Z")
         normalized = {
             "version": 3,
+            "identity_version": IDENTITY_VERSION,
             "owner_id": self.owner_id,
             "mfa_policy": record.get("mfa_policy", "totp"),
             "totps": [{
@@ -133,9 +136,17 @@ class IdentityStore:
     def _validate_record(self, record: object) -> None:
         if isinstance(record, dict) and record.get("version") == 3:
             required = {"version", "owner_id", "mfa_policy", "totps", "passkeys"}
-            if set(record) not in (required, required | {"windows"}):
+            marked = required | {"identity_version"}
+            if set(record) not in (
+                required,
+                required | {"windows"},
+                marked,
+                marked | {"windows"},
+            ):
                 raise IdentityStoreError("Invalid identity state.")
             if (
+                record.get("identity_version", IDENTITY_VERSION) != IDENTITY_VERSION
+                or
                 record["owner_id"] != self.owner_id
                 or record["mfa_policy"] not in (
                     "totp", "passkey", "passkey_totp_any", "passkey_totp"

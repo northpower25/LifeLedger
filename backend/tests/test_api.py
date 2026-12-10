@@ -37,11 +37,13 @@ from lifeledger.app import (
 from lifeledger.app import _merge_import_fields
 from lifeledger.crypto import b64decode, b64encode, derive_backup_object_key
 from lifeledger.database import (
+    DatabaseBootstrapError,
     bootstrap_path,
     connect as connect_encrypted,
     initialize as initialize_encrypted,
     transaction,
     unlock_database_key,
+    read_bootstrap_status,
 )
 from lifeledger.database_lock import DatabaseStateLock
 import lifeledger.app as app_module
@@ -1706,8 +1708,62 @@ def test_schema_v1_requires_explicit_discard_and_v2_is_initialized_fresh(tmp_pat
         assert fresh.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'coverages'"
         ).fetchone() is not None
+        versions = {
+            row["key"]: row["value"]
+            for row in fresh.execute(
+                "SELECT key, value FROM metadata WHERE key IN (?, ?, ?, ?)",
+                (
+                    "schema_version",
+                    "identity_version",
+                    "crypto_version",
+                    "backup_format_version",
+                ),
+            )
+        }
+        assert versions == {
+            "schema_version": "2",
+            "identity_version": "3",
+            "crypto_version": "1",
+            "backup_format_version": "3",
+        }
     finally:
         fresh.close()
+
+    with initialize_encrypted(tmp_path / "versioned.sqlite3", b"y" * 32) as versioned:
+        versioned.execute(
+            "UPDATE metadata SET value = '999' WHERE key = 'identity_version'"
+        )
+        versioned.commit()
+    with pytest.raises(RuntimeError, match="identity_version"):
+        connect_encrypted(tmp_path / "versioned.sqlite3", b"y" * 32)
+
+
+def test_bootstrap_publishes_and_validates_all_client_version_markers(tmp_path):
+    client, database, _, _ = create_client(tmp_path)
+    status = client.get("/api/v1/owner/status").json()
+    assert {
+        key: status[key]
+        for key in (
+            "schema_version",
+            "identity_version",
+            "crypto_version",
+            "backup_format_version",
+        )
+    } == {
+        "schema_version": "2",
+        "identity_version": "3",
+        "crypto_version": "1",
+        "backup_format_version": "3",
+    }
+    path = bootstrap_path(database)
+    bootstrap = json.loads(path.read_text(encoding="utf-8"))
+    assert bootstrap["identity_version"] == "3"
+    assert bootstrap["crypto_version"] == "1"
+    assert bootstrap["backup_format_version"] == "3"
+    bootstrap["crypto_version"] = "999"
+    path.write_text(json.dumps(bootstrap), encoding="utf-8")
+    with pytest.raises(DatabaseBootstrapError):
+        read_bootstrap_status(database)
 
 
 def test_legacy_database_requires_explicit_reset_before_setup_or_recovery(tmp_path):
@@ -1732,6 +1788,10 @@ def test_legacy_database_requires_explicit_reset_before_setup_or_recovery(tmp_pa
         "totps": [],
         "removable_passkey_ids": [],
         "removable_totp_ids": [],
+        "schema_version": "2",
+        "identity_version": "3",
+        "crypto_version": "1",
+        "backup_format_version": "3",
     }
     assert client.post("/api/v1/owner/setup", json={
         "display_name": "Synthetic Owner",
@@ -2330,6 +2390,10 @@ def test_recover_backup_into_empty_database_without_owner(tmp_path):
         "passkey_registered": False, "mfa_policy": "totp",
         "passkeys": [], "totps": [],
         "removable_passkey_ids": [], "removable_totp_ids": [],
+        "schema_version": "2",
+        "identity_version": "3",
+        "crypto_version": "1",
+        "backup_format_version": "3",
     }
     assert recovered.get("/api/v1/patients").status_code == 401
     unlock = recovered.post("/api/v1/owner/unlock", json={

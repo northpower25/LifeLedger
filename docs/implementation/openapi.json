@@ -5524,12 +5524,32 @@
             },
             "type": "array",
             "title": "Removable Totp Ids"
+          },
+          "schema_version": {
+            "type": "string",
+            "title": "Schema Version"
+          },
+          "identity_version": {
+            "type": "string",
+            "title": "Identity Version"
+          },
+          "crypto_version": {
+            "type": "string",
+            "title": "Crypto Version"
+          },
+          "backup_format_version": {
+            "type": "string",
+            "title": "Backup Format Version"
           }
         },
         "type": "object",
         "required": [
           "owner_exists",
-          "owner_confirmed"
+          "owner_confirmed",
+          "schema_version",
+          "identity_version",
+          "crypto_version",
+          "backup_format_version"
         ],
         "title": "OwnerStatusResponse"
       },

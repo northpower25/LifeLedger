@@ -193,7 +193,11 @@ erfordert mindestens:
    Migrationspfade entwickeln. Inkompatible synthetische Bestände können
    ausdrücklich verworfen werden; Löschung erfolgt nie stillschweigend.
    `schema_version`, `identity_version`, `crypto_version` und
-   `backup_format_version` als Zukunftsgrundlage vorbereiten.
+   `backup_format_version` als Zukunftsgrundlage vorbereiten. Im aktuellen
+   Stand werden sie für neue Datenbanken, Bootstrap-Dateien, Identity-State
+   und Backup-Snapshots geschrieben und bei unbekannten Werten strikt
+   abgelehnt; ältere synthetische Zustände ohne Marker bleiben nur in exakt
+   ihrem bisher validierten Format lesbar.
 4. Performanceziele mit dem genannten Referenzsystem und Datensatz messen und
    Belege dokumentieren. Offene Sprint-05-Laufzeit-/IPC-Gates bleiben separate
    Befunde.
@@ -314,8 +318,13 @@ noch nachzutragen, falls diese als formaler Security-Evidence dienen sollen.
   Fallback. Dessen dauerhafte Speicherung ist nicht garantiert; bei dessen
   Ausfall behauptet die GUI keine Speicherung. Recovery und vollständige
   Credential-Wechsel sind hiervon nicht abgedeckt.
-- **Noch offen / keine Sprint-03-Freigabe:** einheitliche Versionsmarker für
-  Identity, Crypto und Backupformat; vollständige Versions-/Migrationsstrategie;
+- **Implementiert:** `schema_version=2`, `identity_version=3`,
+  `crypto_version=1` und `backup_format_version=3` sind explizit in Client-
+  Zustand, Bootstrap und Backup-Metadaten vorhanden; unbekannte Werte werden
+  abgelehnt. Die spätere Migration bleibt bewusst getrennt und ohne
+  produktiven Migrationspfad.
+- **Noch offen / keine Sprint-03-Freigabe:** die vollständige produktive
+  Versions-/Migrationsstrategie und Rollout-Verfahren;
   formales Hardwareprotokoll mit exakten Gerätemetadaten; Performance-Messungen;
   vollständige WAL/SHM/Temp-/OS-Artefakt-, Crash- und Power-Loss-Nachweise;
   Maintainer-Security-Review und unabhängiger Security-Review. Diese Punkte

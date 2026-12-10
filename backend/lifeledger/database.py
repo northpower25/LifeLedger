@@ -26,6 +26,9 @@ from .crypto import (
 from .sqlcipher_driver import sqlite
 
 SCHEMA_VERSION = "2"
+IDENTITY_VERSION = "3"
+CRYPTO_VERSION = "1"
+BACKUP_FORMAT_VERSION = "3"
 SCHEMA = (Path(__file__).with_name("schema.sql")).read_text(encoding="utf-8")
 MIGRATION_002 = (
     Path(__file__).with_name("migrations") / "002_sprint02_migration.sql"
@@ -77,6 +80,11 @@ def unlock_database_key(
             or record.get("format") != BOOTSTRAP_FORMAT
             or type(record.get("version")) is not int
             or record["version"] != BOOTSTRAP_VERSION
+            or record.get("identity_version", IDENTITY_VERSION) != IDENTITY_VERSION
+            or record.get("crypto_version", CRYPTO_VERSION) != CRYPTO_VERSION
+            or record.get(
+                "backup_format_version", BACKUP_FORMAT_VERSION
+            ) != BACKUP_FORMAT_VERSION
             or not isinstance(record.get("owner_id"), str)
             or not record["owner_id"]
             or record.get("kdf")
@@ -157,6 +165,9 @@ def write_bootstrap(
         "salt": b64encode(salt),
         "wrapped_dek": b64encode(wrapped_key),
         "mfa_policy": mfa_policy,
+        "identity_version": IDENTITY_VERSION,
+        "crypto_version": CRYPTO_VERSION,
+        "backup_format_version": BACKUP_FORMAT_VERSION,
     }
     if additional_password is not None:
         if (
@@ -208,6 +219,10 @@ def read_bootstrap_status(path: str | Path) -> tuple[bool, bool]:
         or record.get("format") != BOOTSTRAP_FORMAT
         or type(record.get("version")) is not int
         or record["version"] != BOOTSTRAP_VERSION
+        or record.get("identity_version", IDENTITY_VERSION) != IDENTITY_VERSION
+        or record.get("crypto_version", CRYPTO_VERSION) != CRYPTO_VERSION
+        or record.get("backup_format_version", BACKUP_FORMAT_VERSION)
+        != BACKUP_FORMAT_VERSION
         or not isinstance(record.get("owner_id"), str)
         or not record["owner_id"]
         or not isinstance(record.get("owner_confirmed_hint"), bool)
@@ -342,6 +357,21 @@ def connect(
                 raise LegacyDatabaseError(
                     "Database schema is unsupported; explicitly discard this synthetic database."
                 )
+            version_markers = dict(database.execute(
+                "SELECT key, value FROM metadata "
+                "WHERE key IN (?, ?, ?)",
+                ("identity_version", "crypto_version", "backup_format_version"),
+            ))
+            for key, expected in (
+                ("identity_version", IDENTITY_VERSION),
+                ("crypto_version", CRYPTO_VERSION),
+                ("backup_format_version", BACKUP_FORMAT_VERSION),
+            ):
+                if key in version_markers and version_markers[key] != expected:
+                    raise LegacyDatabaseError(
+                        f"Database {key} is unsupported; explicitly discard "
+                        "this synthetic database."
+                    )
             coverages = database.execute(
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'coverages'"
             ).fetchone()
@@ -368,6 +398,15 @@ def initialize(path: str | Path, key: bytes) -> sqlite.Connection:
             "UPDATE metadata SET value = ? WHERE key = 'schema_version'",
             (SCHEMA_VERSION,),
         )
+        for key, value in (
+            ("identity_version", IDENTITY_VERSION),
+            ("crypto_version", CRYPTO_VERSION),
+            ("backup_format_version", BACKUP_FORMAT_VERSION),
+        ):
+            database.execute(
+                "INSERT OR REPLACE INTO metadata(key, value) VALUES (?, ?)",
+                (key, value),
+            )
         database.commit()
         verify_integrity(database)
         return database
@@ -414,6 +453,9 @@ def transaction(path: str | Path, key: bytes) -> Iterator[sqlite.Connection]:
 __all__ = [
     "BOOTSTRAP_FORMAT",
     "BOOTSTRAP_VERSION",
+    "IDENTITY_VERSION",
+    "CRYPTO_VERSION",
+    "BACKUP_FORMAT_VERSION",
     "DatabaseBootstrapError",
     "LegacyDatabaseError",
     "SCHEMA_VERSION",
