@@ -112,7 +112,9 @@ SP 13
 
 Akzeptanz:
 
-- Marmot/MLS-geschützte Gruppennachrichten statt eigenem AES-Payload-Format
+- Marmot/MLS-geschützte Gruppennachrichten ohne eigenes Transport-
+  Verschlüsselungsformat; AES-256-GCM für Gesundheitsdaten- und Backupobjekte
+  bleibt gemäß Storage-Vertrag verpflichtend
 - Authentizität und Gruppenzugehörigkeit eingehender Nachrichten werden geprüft
 - Gruppenupdates für Aufnahme, Entfernung und Schlüsselrotation
 - Forward Secrecy und Post-Compromise Security nach MLS-Gruppenupdates sind
@@ -209,6 +211,21 @@ Akzeptanz:
 
 - NOSTR Client auf beiden Windows-Geräten
 - Geschützte Identitäts- und Relay-Einstellungen
+
+## Technischer Spike: Marmot Development Kit
+
+- Kandidat: [MDK v0.23.0](https://github.com/marmot-protocol/mdk/tree/v0.23.0),
+  Commit `64d29df981a28d20c9280ecf49edb779ec225d73`, MIT-Lizenz. Die
+  `marmot-account`-Bibliothek wurde unter Linux mit `cargo check --locked`
+  gebaut; das ist kein Nachweis für Windows, Packaging oder die App-Runtime.
+- Das SDK bietet NIP-49-Export und getrenntes Geräte-Pairing mit Vergleich
+  auf beiden Geräten. Der C-API-Guide dokumentiert einen Import von `nsec`,
+  aber keinen direkten NIP-49-Import; Entschlüsselung und Übergabe des
+  Schlüssels müssen sicher integriert und geprüft werden.
+- Der SDK-eigene SQLCipher-Speicher und Secret Store sind von LifeLedgers
+  bestehendem Storage-Vertrag und Backup getrennt zu betrachten; Windows-
+  Schlüsselablage, Backup/Restore, Audit und Datenlöschung sind vor einer
+  Integration zu klären. Die Auswahl ist noch nicht freigegeben.
 
 ---
 

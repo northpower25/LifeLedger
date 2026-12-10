@@ -349,27 +349,11 @@ Geräte werden separat autorisiert.
 
 # 14. Pairing
 
-Desktop
-
-↓
-
-Pairing Event
-
-↓
-
-QR Code
-
-↓
-
-Mobilgerät
-
-↓
-
-gegenseitige Signatur
-
-↓
-
-Gerät autorisiert
+Für den Zwei-Windows-Prototyp wird nach dem NIP-49-Import die
+Marmot-Gerätekopplung separat durchgeführt. Die Identität allein autorisiert
+noch kein Gerät; die Geräte vergleichen die im gewählten SDK angebotenen
+Pairing-Merkmale und bestätigen die Aufnahme explizit. Ein QR-Code ist für
+diesen Prototyp nicht vorausgesetzt.
 
 ---
 
