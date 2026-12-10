@@ -2526,6 +2526,12 @@ export default function App() {
                 </div>
               </header>
 
+              <details className="settings-group">
+                <summary>{text("nostrSettings")}</summary>
+                <p>{text("nostrUnavailable")}</p>
+                <p className="warning" role="note">{text("nostrSecretWarning")}</p>
+              </details>
+
               <details className="settings-group" open>
                 <summary>{text("lifeledgerUser")}</summary>
                 <p>{text("lifeledgerUserExplain")}</p>

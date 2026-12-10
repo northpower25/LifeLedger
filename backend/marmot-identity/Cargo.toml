@@ -1,0 +1,14 @@
+[package]
+name = "lifeledger-marmot-identity"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+marmot-account = { git = "https://github.com/marmot-protocol/mdk.git", rev = "64d29df981a28d20c9280ecf49edb779ec225d73" }
+nostr = { git = "https://github.com/nostrdevkit/nostr", rev = "4904ffb85f60178375a1dda659a61793f36f03b8", default-features = false, features = ["std", "rand", "os-rng", "nip04", "nip49", "nip59"] }
+thiserror = "2"
+zeroize = "1"
+
+[dev-dependencies]
+tempfile = "3"
