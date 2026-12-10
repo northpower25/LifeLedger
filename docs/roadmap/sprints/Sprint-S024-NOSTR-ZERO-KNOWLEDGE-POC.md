@@ -1,7 +1,7 @@
 # Sprint S-024
 
 Titel:
-NOSTR Zero Knowledge Sync MVP
+NOSTR White Noise/Marmot Secure Sync MVP
 
 Dauer:
 4 Wochen
@@ -10,9 +10,16 @@ Story Points:
 89
 
 Ziel:
-Aufbau eines funktionsfähigen Multi-Device-Syncs
-zwischen Desktop und Mobile
-über verschlüsselte NOSTR Events.
+Aufbau eines funktionsfähigen Multi-Device-Syncs zwischen Desktop und Mobile
+mit White Noise/Marmot für MLS-basierte Gruppenverschlüsselung und NOSTR als
+Transport. Der Marmot-basierte Schutz von Gesundheitsdaten ist das unmittelbare
+technische Ziel dieses Sprints; NIP-44 ist dafür weder Ziel noch Fallback.
+
+Bis zur erfolgreichen Sicherheits- und Interoperabilitätsprüfung werden
+ausschließlich synthetische Daten verwendet. Der POC ist keine Freigabe für
+den Produktivbetrieb oder echte Gesundheitsdaten. Die angesetzten 4 Wochen und
+89 Story Points müssen nach dem frühen Bibliotheks- und Plattform-Spike
+validiert werden.
 
 ---
 
@@ -24,7 +31,8 @@ möchte ich
 
 alle meine Geräte synchronisieren
 
-ohne zentrale Datenbank
+ohne zentrale Datenbank und mit einer für Gesundheitsdaten geeigneten
+Gruppenverschlüsselung
 
 damit meine Gesundheitsdaten vollständig unter meiner Kontrolle bleiben.
 
@@ -35,9 +43,11 @@ damit meine Gesundheitsdaten vollständig unter meiner Kontrolle bleiben.
 In Scope
 
 - NOSTR Client
+- White Noise/Marmot mit MLS-Gruppenverwaltung
 - Event Replay
 - Device Pairing
 - Device Keys
+- Geräteaufnahme, -entfernung und Schlüsselrotation
 - Event Store
 - Event Encryption
 - Event Signatures
@@ -50,6 +60,7 @@ Out of Scope
 - Browser Sync
 - Arztfreigaben
 - Family Sharing UI
+- NIP-44 als Schutz oder Fallback für Gesundheitsdaten
 - Produktionsbetrieb
 
 ---
@@ -65,6 +76,7 @@ Akzeptanz:
 - Device Key Pair
 - Device Registration
 - Gerätezertifikate
+- Geräteidentität und MLS-Gruppenmitgliedschaft sind eindeutig verknüpft
 
 ---
 
@@ -91,8 +103,11 @@ SP 13
 
 Akzeptanz:
 
-- AES Payload
-- Signaturen
+- Marmot/MLS-geschützte Gruppennachrichten statt eigenem AES-Payload-Format
+- Authentizität und Gruppenzugehörigkeit eingehender Nachrichten werden geprüft
+- Gruppenupdates für Aufnahme, Entfernung und Schlüsselrotation
+- Forward Secrecy und Post-Compromise Security nach MLS-Gruppenupdates sind
+  durch Tests und Bedrohungsmodell belegt
 - Replay Schutz
 
 ---
@@ -173,6 +188,7 @@ Akzeptanz:
 ## Platform Core
 
 - NostrService
+- White Noise/Marmot-Integration und MLS-Gruppenlebenszyklus
 - EventStore
 - SyncEngine
 - DeviceRegistry
@@ -201,9 +217,11 @@ Akzeptanz:
 
 **Antwort:** Ja, als dezentraler Transport- und Fan-out-Layer für signierte, verschlüsselte Events. NOSTR-Relays bieten aber weder eine verlässliche Zustellung noch eine globale Reihenfolge oder garantierte dauerhafte Speicherung. LifeLedger muss daher lokal einen dauerhaften Event Store führen und Zustellung, Wiederholung, Deduplizierung, Bestätigungen, Lückenreparatur und Abgleich über mehrere Relays selbst behandeln. Relay-Ereignisse sind Transportkopien, nicht die maßgebliche Datenbank. (Siehe [NIP-01](https://github.com/nostr-protocol/nips/blob/master/01.md).)
 
-## Ist White Noise / Marmot technisch geeigneter als reine NIP-44 Kommunikation?
+## Ist NIP-44 als Schutz für Gesundheitsdaten ausreichend?
 
-**Antwort:** Für eine kleine, feste Gerätezahl kann NIP-44 für den POC einfacher sein, bietet aber keine Forward Secrecy: Eine später kompromittierte Schlüsselkomponente kann auch aufgezeichnete ältere Nachrichten gefährden. White Noise/Marmot ergänzt NOSTR um MLS-basierte Gruppen-Schlüsselverwaltung und eignet sich besser, wenn dynamische Gerätegruppen, Mitgliedschaftsänderungen und Schlüsselrotation zentrale Anforderungen sind. Es bringt allerdings zusätzliche Protokoll-, Bibliotheks- und Interoperabilitätskomplexität mit sich und ist kein bloßer NIP-44-Ersatz. Empfehlung: POC zunächst mit NIP-44 nur bei dokumentiertem Schlüssel-/Bedrohungsmodell; Marmot vor Produktion evaluieren, falls sichere Gruppenrotation und Forward Secrecy gefordert sind. ([NIP-44](https://github.com/nostr-protocol/nips/blob/master/44.md), [Marmot](https://github.com/marmot-protocol/marmot).)
+**Antwort:** Nein. NIP-44 verschlüsselt Nachrichten zwischen Schlüsseln, definiert aber keine MLS-Gruppenverwaltung und bietet keine Forward Secrecy oder Post-Compromise Security. Eine spätere Kompromittierung eines langfristigen Schlüssels kann deshalb aufgezeichnete frühere Kommunikation gefährden. Für Gesundheitsdaten wird NIP-44 in diesem Sprint nicht als Schutzmechanismus oder Rückfalloption verwendet.
+
+Das unmittelbare Ziel ist White Noise mit Marmot als NOSTR-Gruppenprotokoll und MLS für den Gruppen-Schlüsselzustand. Der Sprint muss die konkrete Client-Bibliothek für Desktop und Mobile, Geräteaufnahme und -entfernung, Gruppenupdates sowie Schlüsselwiederherstellung praktisch validieren. Forward Secrecy und Post-Compromise Security sind im tatsächlich verwendeten Ablauf nachzuweisen; die bloße Verwendung von MLS/Marmot ist kein vollständiger Sicherheitsnachweis. Die zusätzliche Protokoll-, Bibliotheks- und Interoperabilitätskomplexität kann den angesetzten Aufwand und Zeitplan überschreiten; bei nicht erfüllten Plattform- oder Sicherheitskriterien bleibt der Sync blockiert statt auf NIP-44 zurückzufallen. ([NIP-44](https://github.com/nostr-protocol/nips/blob/master/44.md), [Marmot](https://github.com/marmot-protocol/marmot), [White Noise](https://www.whitenoise.chat/docs/marmot/README.md).)
 
 ## Benötigt LifeLedger einen eigenen NIP?
 
@@ -231,21 +249,26 @@ Akzeptanz:
 
 ## Ist die Schlüsselhierarchie ausreichend?
 
-**Antwort:** Im Sprintdokument ist noch keine Schlüsselhierarchie beschrieben; die bloße Nennung von Device Keys reicht als Design nicht aus. Festzulegen sind mindestens getrennte Schlüsselrollen: ein gut geschützter Identity-/Recovery-Schlüssel für Registrierung und Widerruf, individuelle Geräteschlüssel für Signaturen sowie rotierbare Daten-/Gruppenschlüssel für Verschlüsselung. Der Recovery-Schlüssel sollte nicht routinemäßig auf allen Geräten liegen. Schlüsselableitung bzw. -verpackung, Backup/Wiederherstellung, Rotation, Geräteverlust und Widerruf müssen Teil des Designs sein; NIP-44 allein liefert keine Forward Secrecy.
+**Antwort:** Im Sprintdokument ist noch keine Schlüsselhierarchie beschrieben; die bloße Nennung von Device Keys reicht als Design nicht aus. Festzulegen sind mindestens getrennte Schlüsselrollen: ein gut geschützter Identity-/Recovery-Schlüssel für Registrierung und Widerruf, individuelle Geräteschlüssel für Signaturen sowie der durch MLS verwaltete, rotierbare Gruppenschlüsselzustand. Der Recovery-Schlüssel sollte nicht routinemäßig auf allen Geräten liegen. Schlüsselableitung bzw. -verpackung, Backup/Wiederherstellung, Rotation, Geräteverlust und Widerruf müssen Teil des Designs sein. NIP-44 wird nicht als Ersatz für diese Gruppen- und Schlüsselverwaltung verwendet.
 
 ## Welche Relay-Metadaten bleiben sichtbar?
 
-**Antwort:** Bei normalen NOSTR-Events sieht ein Relay mindestens Event-ID, öffentlichen Absender-Schlüssel, `created_at`, Kind, Tags, Signatur und Größe des Inhalts; NIP-44 verschlüsselt den Inhalt, nicht Tags oder sonstige Event-Felder. Außerdem sieht der Relay Netzwerkdaten wie Quell-IP, Verbindungszeitpunkte, Publish-Zeitpunkte sowie angefragte Subscription-Filter. Empfänger-, Geräte- oder FHIR-Kennungen in Tags würden damit Metadaten offenlegen. NIP-59 Gift Wrap kann Absender und inneren Event-Inhalt verbergen, lässt aber den äußeren Empfänger-Marker und Verkehrs-/Zeitmuster nicht grundsätzlich verschwinden. Daher keine Gesundheitskennungen in Klartext-Tags, Tags minimieren und die verbleibende Traffic-Analyse als Restrisiko dokumentieren. ([NIP-01](https://github.com/nostr-protocol/nips/blob/master/01.md), [NIP-44](https://github.com/nostr-protocol/nips/blob/master/44.md), [NIP-59](https://github.com/nostr-protocol/nips/blob/master/59.md).)
+**Antwort:** Bei normalen NOSTR-Events sieht ein Relay mindestens Event-ID, öffentlichen Absender-Schlüssel, `created_at`, Kind, Tags, Signatur und Größe des Inhalts; Gruppenverschlüsselung schützt nicht automatisch diese äußeren Event-Felder. Außerdem sieht der Relay Netzwerkdaten wie Quell-IP, Verbindungszeitpunkte, Publish-Zeitpunkte sowie angefragte Subscription-Filter. Empfänger-, Geräte- oder FHIR-Kennungen in Tags würden damit Metadaten offenlegen. NIP-59 Gift Wrap kann Absender und inneren Event-Inhalt verbergen, lässt aber den äußeren Empfänger-Marker und Verkehrs-/Zeitmuster nicht grundsätzlich verschwinden. Daher keine Gesundheitskennungen in Klartext-Tags, Tags minimieren und die verbleibende Traffic-Analyse als Restrisiko dokumentieren. ([NIP-01](https://github.com/nostr-protocol/nips/blob/master/01.md), [NIP-59](https://github.com/nostr-protocol/nips/blob/master/59.md).)
 
 ---
 
 # Definition of Done
 
 - Desktop ↔ Mobile Synchronisation
-- End-to-End verschlüsselte Events
+- End-to-End verschlüsselte Marmot/MLS-Gruppennachrichten
+- Geräteaufnahme, Geräteentfernung und MLS-Schlüsselrotation getestet
+- Forward Secrecy und Post-Compromise Security im verwendeten Ablauf nachgewiesen
+- Keine NIP-44-Fallback-Verschlüsselung für Gesundheitsdaten
 - Keine Klartextdaten auf Relays
+- Keine Gesundheits-, Geräte- oder FHIR-Kennungen in Klartext-Metadaten
 - Event Replay funktionsfähig
 - Device Pairing funktionsfähig
 - Sequence Tracking funktionsfähig
+- Sicherheits- und Interoperabilitätsprüfung mit ausschließlich synthetischen Daten erfolgreich
 - Unit Tests >= 80%
 - Integrationstests erfolgreich
