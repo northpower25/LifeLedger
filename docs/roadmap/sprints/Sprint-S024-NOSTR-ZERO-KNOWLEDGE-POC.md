@@ -14,8 +14,10 @@ Aufbau einer funktionsfähigen Kommunikation zwischen zwei Windows-Desktop-Apps
 mit White Noise/Marmot für MLS-basierte Gruppenverschlüsselung und NOSTR als
 Transport. Der Marmot-basierte Schutz von Gesundheitsdaten ist das unmittelbare
 technische Ziel dieses Sprints; ein direkter NIP-44-Kanal ist dafür weder
-Ziel noch Fallback. Der erste Test verwendet ausschließlich synthetische
-Nachrichten und ist noch keine FHIR- oder Gesundheitsdaten-Synchronisation.
+Ziel noch Fallback. Der erste Test umfasst ausschließlich synthetische
+Patientendatensätze: Änderungen auf einem Windows-Gerät sollen nach
+verschlüsselter Übertragung auf dem anderen Gerät übernommen und angezeigt
+werden. Echte Gesundheitsdaten sowie weitere FHIR-Ressourcen bleiben gesperrt.
 
 Bis zur erfolgreichen Sicherheits- und Interoperabilitätsprüfung werden
 ausschließlich synthetische Daten verwendet. Der POC ist keine Freigabe für
@@ -50,6 +52,8 @@ In Scope
   lokalem MLS-Gerätezustand und eigenen KeyPackages
 - Passwortgeschützter NIP-49-Export/-Import der Kontoidentität; getrenntes
   authentifiziertes Marmot-Geräte-Pairing
+- Hinzufügen und Entfernen von Relays sowie Anzeige ihres Verbindungsstatus
+- Übernahme und Anzeige synthetischer Patientendaten auf beiden Geräten
 - Windows-Einstellungen für lokal erzeugtes `nsec`/`npub` und Relays:
   zunächst ausgeblendet; Erzeugung, Anzeige und Änderung nur nach frischer
   Owner-Authentifizierung und Bestätigung aller konfigurierten MFA-Faktoren
@@ -173,8 +177,10 @@ SP 13
 
 Akzeptanz:
 
-- Synthetische Testnachricht von Windows-Gerät A nach B
-- Synthetische Testnachricht von Windows-Gerät B nach A
+- Synthetischen Patienten auf Gerät A anlegen und auf Gerät B anzeigen
+- Synthetischen Patienten auf Gerät B ändern und auf Gerät A anzeigen
+- Wiederholte Zustellung ist idempotent; konkurrierende Änderungen werden
+  nicht still überschrieben
 
 ---
 
@@ -217,7 +223,9 @@ Akzeptanz:
 - Kandidat: [MDK v0.23.0](https://github.com/marmot-protocol/mdk/tree/v0.23.0),
   Commit `64d29df981a28d20c9280ecf49edb779ec225d73`, MIT-Lizenz. Die
   `marmot-account`-Bibliothek wurde unter Linux mit `cargo check --locked`
-  gebaut; das ist kein Nachweis für Windows, Packaging oder die App-Runtime.
+  gebaut. Auch `cargo check --locked -p marmot-app` war unter Linux mit
+  Odin `dev-2026-10` (`84bc3fc`) und LLVM-Tools erfolgreich; das ist kein
+  Nachweis für Windows, Packaging oder die Integration in LifeLedger.
 - Das SDK bietet NIP-49-Export und getrenntes Geräte-Pairing mit Vergleich
   auf beiden Geräten. Der C-API-Guide dokumentiert einen Import von `nsec`,
   aber keinen direkten NIP-49-Import; Entschlüsselung und Übergabe des
@@ -277,7 +285,9 @@ Das unmittelbare Ziel ist White Noise mit Marmot als NOSTR-Gruppenprotokoll und 
 
 # Definition of Done
 
-- Synthetische Nachrichten zwischen zwei Windows-Desktop-Apps in beide Richtungen
+- Synthetische Patientendaten zwischen zwei Windows-Desktop-Apps in beide
+  Richtungen übertragen, übernehmen und anzeigen
+- Relay-Liste erweiterbar und reduzierbar; Verbindungsstatus je Relay sichtbar
 - End-to-End verschlüsselte Marmot/MLS-Gruppennachrichten
 - Geräteaufnahme, Geräteentfernung und MLS-Schlüsselrotation getestet
 - Forward Secrecy und Post-Compromise Security im verwendeten Ablauf nachgewiesen

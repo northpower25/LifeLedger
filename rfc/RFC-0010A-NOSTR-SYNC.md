@@ -10,15 +10,28 @@ Owner: VitaFabric + Platform Core
 ## Aktueller Prototyp und Vertragsgrenze
 
 Das unmittelbare Ziel ist Marmot/MLS-Kommunikation zwischen zwei
-Windows-Desktop-Installationen mit ausschließlich synthetischen Testnachrichten.
-Dies ist weder eine Freigabe für echte Gesundheitsdaten noch für
-FHIR-Synchronisation oder Produktionsbetrieb. Beschreibungen weiterer Clients,
+Windows-Desktop-Installationen, die ausschließlich synthetische
+Patientendatensätze überträgt und auf beiden Geräten anzeigt. Dies ist keine
+Freigabe für echte Gesundheitsdaten, weitere FHIR-Ressourcen oder
+Produktionsbetrieb. Beschreibungen weiterer Clients,
 Family Sharing und fachlicher Replikation in diesem RFC sind Zielbilder.
 RFC-0005 und der lokale Event-Bus-Vertrag bleiben unabhängig von NOSTR; ein
 Sync-Adapter ersetzt sie nicht. Lokale Events enthalten keine Gesundheitsdaten
 oder Secrets. Für fachliche Sync-Objekte ist ein eigener versionierter
 VitaFabric-Vertrag mit Identity, Consent, Capability, Provenienz und Audit
 notwendig.
+
+Der Patiententest ist ein neues Ziel und noch nicht implementiert oder durch
+den lokalen Event-Bus-Vertrag abgedeckt. Die bestehende Outbox enthält nur
+opake Referenzen, keine Patientendaten. Vor der Übernahme ist deshalb ein
+eigener versionierter Vertrag für verschlüsselte Patientensynchronisations-
+objekte erforderlich: Erzeugung und Prüfung synthetischer Testdaten,
+VitaFabric-Autorisierung, Provenienz und Audit, stabile Event-IDs und
+transaktionale Deduplizierung, kausale Basisrevisionen und Konfliktbehandlung,
+Lösch-Tombstones sowie Wiederanlauf und Offline-Abgleich. Ein gesetzter
+Synthetik-Marker allein beweist nicht, dass die eingegebenen Daten tatsächlich
+synthetisch sind. Die Anforderungen aus RFC-0010 und der bestehende
+AES-256-GCM-Vertrag für Gesundheitsdatenobjekte bleiben bestehen.
 
 Beide Windows-Rechner verwenden dieselbe NOSTR-Kontoidentität (`nsec`/`npub`),
 aber getrennten lokalen MLS-Gerätezustand und eigene KeyPackages.
@@ -43,8 +56,10 @@ still beschädigen.
 Die Auswahl einer versionierten Marmot-Bibliothek erfordert Prüfung von
 Windows-Build, Paketierung, Lizenz, Wartbarkeit, Interoperabilität,
 Speicherverschlüsselung und Gruppenstatus-Recovery. Geräteaufnahme,
-Entfernung und Gruppenupdates müssen getestet werden. Das konkrete
-Pairing-Erlebnis und der Test-Relay-Betrieb sind offen.
+Entfernung und Gruppenupdates müssen getestet werden. Relays sind in den
+Einstellungen hinzufügbar und entfernbar; der tatsächliche Verbindungsstatus
+ist je Relay anzuzeigen. Ein Verbindungsstatus ist kein Zustellnachweis.
+Das konkrete Pairing-Erlebnis und der Test-Relay-Betrieb sind offen.
 
 Depends On:
 - RFC-0002 Platform Core Architecture

@@ -48,9 +48,9 @@ Der lokale Betrieb bleibt vollständig funktionsfähig und benötigt keinen Clou
 ### NOSTR-/Marmot-Transport (Entwurf)
 
 Für den Zwei-Windows-Prototyp ist Marmot mit MLS der unmittelbare Zielpfad,
-NOSTR dient als nicht vertrauenswürdiger Transport. Der Prototyp verwendet
-ausschließlich synthetische Testnachrichten; er ist keine Freigabe zur
-Synchronisation echter Gesundheitsdaten. Der lokale Event Bus und fachliche
+NOSTR dient als nicht vertrauenswürdiger Transport. Der Prototyp soll
+ausschließlich synthetische Patientendaten synchronisieren; er ist keine
+Freigabe zur Synchronisation echter Gesundheitsdaten. Der lokale Event Bus und fachliche
 Sync-Objekte sind getrennte Verträge. NIP-44 allein ist kein Schutz oder
 Fallback für Gesundheitsdaten; die von Marmot für Steuerungs-/Welcome-
 Umschläge verwendete NIP-59/NIP-44-Schicht ist davon zu unterscheiden.

@@ -90,9 +90,10 @@ Local operation is mandatory.
 The approved V1 contract remains local. A future NOSTR transport is an
 optional adapter, not a replacement for the local bus or its delivery,
 authorization and audit requirements. The proposed two-Windows Marmot/MLS
-experiment uses synthetic test messages only; it does not approve distributed
-replay, health-data payloads or FHIR synchronization. A separately versioned
-sync contract and security review are required before health-data sync.
+experiment targets synthetic Patient records only; it does not approve
+distributed replay, health-data payloads in the local bus, or real health-data
+synchronization. A separately versioned sync contract and security review
+are required for the proposed Patient data path.
 See [RFC-0010A](../../rfc/RFC-0010A-NOSTR-SYNC.md).
 
 ---
