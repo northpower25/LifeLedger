@@ -22,6 +22,12 @@ notwendig.
 
 Beide Windows-Rechner verwenden dieselbe NOSTR-Kontoidentität (`nsec`/`npub`),
 aber getrennten lokalen MLS-Gerätezustand und eigene KeyPackages.
+Die Identität wird über einen passwortgeschützten NIP-49-Export auf den
+zweiten Rechner übertragen und dort importiert. Das Exportpasswort wird
+getrennt vom verschlüsselten Export behandelt und nicht dauerhaft gespeichert;
+der Import erfordert wie andere Änderungen eine frische Reauthentifizierung.
+Der Export überträgt keinen MLS-Gruppenzustand und ersetzt nicht das
+authentifizierte Marmot-Geräte-Pairing.
 Die Windows-App soll `nsec`, das aus dem lokalen privaten Schlüssel
 abgeleitete `npub` und Relay-Einstellungen verwalten. Die Werte sind zunächst
 ausgeblendet. Erzeugung, Anzeige und Änderung erfordern jeweils frische
@@ -37,9 +43,8 @@ still beschädigen.
 Die Auswahl einer versionierten Marmot-Bibliothek erfordert Prüfung von
 Windows-Build, Paketierung, Lizenz, Wartbarkeit, Interoperabilität,
 Speicherverschlüsselung und Gruppenstatus-Recovery. Geräteaufnahme,
-Entfernung und Gruppenupdates müssen getestet werden. Das Verfahren zur
-Übertragung der gemeinsamen Identität, das Pairing und der Test-Relay-Betrieb
-sind offen.
+Entfernung und Gruppenupdates müssen getestet werden. Das konkrete
+Pairing-Erlebnis und der Test-Relay-Betrieb sind offen.
 
 Depends On:
 - RFC-0002 Platform Core Architecture
@@ -499,7 +504,7 @@ verschlüsseltes Recovery Bundle
 
 # 24. Offene Fragen
 
-- Sichere Übertragung der gemeinsamen Identität, Pairing und Test-Relay-Betrieb?
+- Pairing und Test-Relay-Betrieb?
 - Eigener NIP notwendig?
 - Welche versionierte Marmot-Bibliothek erfüllt die Windows- und Sicherheits-Gates?
 - CRDT erforderlich?
