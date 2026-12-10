@@ -27,6 +27,15 @@ Deployment-Komponenten
 
 Der Event Bus ist Bestandteil des Core Runtime.
 
+Der lokale Event Bus bleibt unabhängig von Netzwerk und NOSTR. Ein optionaler
+Marmot-Sync-Adapter ist ein separater Consumer/Producer und ersetzt weder den
+lokalen Bus noch dessen Autorisierungs-, Persistenz- und Auditpflichten.
+Lokale Events enthalten keine Gesundheitsinhalte; die Übertragung fachlicher
+Sync-Objekte benötigt einen eigenen versionierten VitaFabric-Vertrag.
+Der erste Zwei-Windows-Prototyp verwendet ausschließlich synthetische
+Testnachrichten und stellt noch keine FHIR-Synchronisation dar. Siehe
+[RFC-0010A](RFC-0010A-NOSTR-SYNC.md).
+
 Er stellt sicher:
 
 - Entkopplung von Komponenten

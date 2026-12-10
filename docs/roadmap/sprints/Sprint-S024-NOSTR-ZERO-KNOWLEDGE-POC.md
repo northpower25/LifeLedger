@@ -10,10 +10,12 @@ Story Points:
 89
 
 Ziel:
-Aufbau eines funktionsfähigen Multi-Device-Syncs zwischen Desktop und Mobile
+Aufbau einer funktionsfähigen Kommunikation zwischen zwei Windows-Desktop-Apps
 mit White Noise/Marmot für MLS-basierte Gruppenverschlüsselung und NOSTR als
 Transport. Der Marmot-basierte Schutz von Gesundheitsdaten ist das unmittelbare
-technische Ziel dieses Sprints; NIP-44 ist dafür weder Ziel noch Fallback.
+technische Ziel dieses Sprints; ein direkter NIP-44-Kanal ist dafür weder
+Ziel noch Fallback. Der erste Test verwendet ausschließlich synthetische
+Nachrichten und ist noch keine FHIR- oder Gesundheitsdaten-Synchronisation.
 
 Bis zur erfolgreichen Sicherheits- und Interoperabilitätsprüfung werden
 ausschließlich synthetische Daten verwendet. Der POC ist keine Freigabe für
@@ -44,6 +46,9 @@ In Scope
 
 - NOSTR Client
 - White Noise/Marmot mit MLS-Gruppenverwaltung
+- Windows-Einstellungen für lokal erzeugtes `nsec`/`npub` und Relays:
+  zunächst ausgeblendet; Erzeugung, Anzeige und Änderung nur nach frischer
+  Owner-Authentifizierung und Bestätigung aller konfigurierten MFA-Faktoren
 - Event Replay
 - Device Pairing
 - Device Keys
@@ -156,17 +161,14 @@ Akzeptanz:
 
 # Story 7
 
-Desktop ↔ Mobile Sync
+Desktop ↔ Desktop Kommunikation
 
 SP 13
 
 Akzeptanz:
 
-- Änderung Desktop
-- Sync Mobile
-
-- Änderung Mobile
-- Sync Desktop
+- Synthetische Testnachricht von Windows-Gerät A nach B
+- Synthetische Testnachricht von Windows-Gerät B nach A
 
 ---
 
@@ -199,15 +201,10 @@ Akzeptanz:
 - EventProjection
 - ConsentSyncHooks
 
-## Mobile
-
-- NOSTR Client
-- Background Sync
-
 ## Desktop
 
-- NOSTR Client
-- Event Replay
+- NOSTR Client auf beiden Windows-Geräten
+- Geschützte Identitäts- und Relay-Einstellungen
 
 ---
 
@@ -219,9 +216,9 @@ Akzeptanz:
 
 ## Ist NIP-44 als Schutz für Gesundheitsdaten ausreichend?
 
-**Antwort:** Nein. NIP-44 verschlüsselt Nachrichten zwischen Schlüsseln, definiert aber keine MLS-Gruppenverwaltung und bietet keine Forward Secrecy oder Post-Compromise Security. Eine spätere Kompromittierung eines langfristigen Schlüssels kann deshalb aufgezeichnete frühere Kommunikation gefährden. Für Gesundheitsdaten wird NIP-44 in diesem Sprint nicht als Schutzmechanismus oder Rückfalloption verwendet.
+**Antwort:** Nein. NIP-44 verschlüsselt Nachrichten zwischen Schlüsseln, definiert aber keine MLS-Gruppenverwaltung und bietet keine Forward Secrecy oder Post-Compromise Security. Eine spätere Kompromittierung eines langfristigen Schlüssels kann deshalb aufgezeichnete frühere Kommunikation gefährden. Ein direkter NIP-44-Kanal wird für Gesundheitsdaten nicht als Schutzmechanismus oder Rückfalloption verwendet. Marmot verwendet NIP-44 innerhalb von NIP-59 für protokollinterne Welcome-Umschläge; diese sind von MLS-geschützten Gruppen-Nachrichten zu unterscheiden.
 
-Das unmittelbare Ziel ist White Noise mit Marmot als NOSTR-Gruppenprotokoll und MLS für den Gruppen-Schlüsselzustand. Der Sprint muss die konkrete Client-Bibliothek für Desktop und Mobile, Geräteaufnahme und -entfernung, Gruppenupdates sowie Schlüsselwiederherstellung praktisch validieren. Forward Secrecy und Post-Compromise Security sind im tatsächlich verwendeten Ablauf nachzuweisen; die bloße Verwendung von MLS/Marmot ist kein vollständiger Sicherheitsnachweis. Die zusätzliche Protokoll-, Bibliotheks- und Interoperabilitätskomplexität kann den angesetzten Aufwand und Zeitplan überschreiten; bei nicht erfüllten Plattform- oder Sicherheitskriterien bleibt der Sync blockiert statt auf NIP-44 zurückzufallen. ([NIP-44](https://github.com/nostr-protocol/nips/blob/master/44.md), [Marmot](https://github.com/marmot-protocol/marmot), [White Noise](https://www.whitenoise.chat/docs/marmot/README.md).)
+Das unmittelbare Ziel ist White Noise mit Marmot als NOSTR-Gruppenprotokoll und MLS für den Gruppen-Schlüsselzustand. Der Sprint muss die konkrete Client-Bibliothek für Windows, Geräteaufnahme und -entfernung, Gruppenupdates sowie Schlüsselwiederherstellung praktisch validieren. Forward Secrecy und Post-Compromise Security sind im tatsächlich verwendeten Ablauf nachzuweisen; die bloße Verwendung von MLS/Marmot ist kein vollständiger Sicherheitsnachweis. Die zusätzliche Protokoll-, Bibliotheks- und Interoperabilitätskomplexität kann den angesetzten Aufwand und Zeitplan überschreiten; bei nicht erfüllten Plattform- oder Sicherheitskriterien bleibt der Sync blockiert statt auf NIP-44 zurückzufallen. ([NIP-44](https://github.com/nostr-protocol/nips/blob/master/44.md), [Marmot](https://github.com/marmot-protocol/marmot), [White Noise](https://www.whitenoise.chat/docs/marmot/README.md).)
 
 ## Benötigt LifeLedger einen eigenen NIP?
 
@@ -259,7 +256,7 @@ Das unmittelbare Ziel ist White Noise mit Marmot als NOSTR-Gruppenprotokoll und 
 
 # Definition of Done
 
-- Desktop ↔ Mobile Synchronisation
+- Synthetische Nachrichten zwischen zwei Windows-Desktop-Apps in beide Richtungen
 - End-to-End verschlüsselte Marmot/MLS-Gruppennachrichten
 - Geräteaufnahme, Geräteentfernung und MLS-Schlüsselrotation getestet
 - Forward Secrecy und Post-Compromise Security im verwendeten Ablauf nachgewiesen

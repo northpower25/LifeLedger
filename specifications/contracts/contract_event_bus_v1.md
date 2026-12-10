@@ -85,6 +85,16 @@ Third Party Dependency
 
 Local operation is mandatory. 
 
+## Proposed sync boundary
+
+The approved V1 contract remains local. A future NOSTR transport is an
+optional adapter, not a replacement for the local bus or its delivery,
+authorization and audit requirements. The proposed two-Windows Marmot/MLS
+experiment uses synthetic test messages only; it does not approve distributed
+replay, health-data payloads or FHIR synchronization. A separately versioned
+sync contract and security review are required before health-data sync.
+See [RFC-0010A](../../rfc/RFC-0010A-NOSTR-SYNC.md).
+
 ---
 
 # Architectural Principles

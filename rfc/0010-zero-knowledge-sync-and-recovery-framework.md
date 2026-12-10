@@ -45,6 +45,18 @@ Zero-Knowledge-Sync ist eine optionale Erweiterung.
 
 Der lokale Betrieb bleibt vollständig funktionsfähig und benötigt keinen Cloud-Dienst. Dies folgt den Plattformprinzipien der Roadmaps und Deployment-Szenarien.
 
+### NOSTR-/Marmot-Transport (Entwurf)
+
+Für den Zwei-Windows-Prototyp ist Marmot mit MLS der unmittelbare Zielpfad,
+NOSTR dient als nicht vertrauenswürdiger Transport. Der Prototyp verwendet
+ausschließlich synthetische Testnachrichten; er ist keine Freigabe zur
+Synchronisation echter Gesundheitsdaten. Der lokale Event Bus und fachliche
+Sync-Objekte sind getrennte Verträge. NIP-44 allein ist kein Schutz oder
+Fallback für Gesundheitsdaten; die von Marmot für Steuerungs-/Welcome-
+Umschläge verwendete NIP-59/NIP-44-Schicht ist davon zu unterscheiden.
+Die Anforderungen an AES-256-GCM für Gesundheitsdaten- und Backupobjekte
+bleiben unverändert. Details und offene Gates: [RFC-0010A](RFC-0010A-NOSTR-SYNC.md).
+
 ### Ergänzende Owner-Entscheidung (2026-12-03)
 
 Storage ist nicht die Quelle der Wahrheit. Alle autorisierten,
