@@ -33,9 +33,17 @@ jobs:
           persist-credentials: false
       - name: Install pinned Odin
         uses: ./marmot-mdk/.github/actions/setup-odin
+      - name: Install native OpenSSL build tools
+        run: |
+          choco install strawberryperl nasm --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "Installing OpenSSL build tools failed ($LASTEXITCODE)." }
+          if (-not (Test-Path "C:\Strawberry\perl\bin\perl.exe")) { throw "Strawberry Perl was not found." }
       - name: Build and test the LifeLedger Marmot host (two-device NOSTR test)
         shell: bash
-        run: ./backend/marmot-host/build.sh marmot-mdk test
+        run: |
+          export PATH="/c/Strawberry/perl/bin:/c/Program Files/NASM:$PATH"
+          perl -e 'use Locale::Maketext::Simple; print "Native Perl ready\n"'
+          ./backend/marmot-host/build.sh marmot-mdk test
       - name: Show lockfile changes (only the new workspace member may appear)
         shell: bash
         working-directory: marmot-mdk
