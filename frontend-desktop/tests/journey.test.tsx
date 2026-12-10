@@ -212,7 +212,6 @@ test("burger menu separates patient view and guided security settings", async ()
   expect(screen.getByText("Backup und Wiederherstellung")).toBeTruthy();
   const settings = screen.getByText("Identität und Schutz").closest(".settings-workspace")!;
   fireEvent.click(within(settings).getByText("NOSTR / Marmot"));
-  expect(within(settings).getByText(/NOSTR-Anbindung und Gerätekopplung sind noch nicht verfügbar/)).toBeTruthy();
   expect(within(settings).getByText(/Halte deinen nsec geheim/)).toBeTruthy();
   fireEvent.click(within(settings).getByText("Passkeys"));
   expect(screen.getByRole("button", { name: "Weiteren Passkey registrieren" })).toBeTruthy();

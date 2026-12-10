@@ -16,11 +16,14 @@ permissions:
   contents: read
 
 jobs:
-  marmot-runtime-windows:
-    name: Build Marmot runtime on Windows
+  marmot-host-windows:
+    name: Build and test Marmot host on Windows
     runs-on: windows-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Check out pinned Marmot Development Kit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,11 +33,22 @@ jobs:
           persist-credentials: false
       - name: Install pinned Odin
         uses: ./marmot-mdk/.github/actions/setup-odin
-      - name: Build Marmot runtime
+      - name: Build and test the LifeLedger Marmot host (two-device NOSTR test)
+        shell: bash
+        run: ./backend/marmot-host/build.sh marmot-mdk test
+      - name: Show lockfile changes (only the new workspace member may appear)
+        shell: bash
         working-directory: marmot-mdk
-        run: cargo build --locked -p marmot-app --lib
+        run: git diff --stat Cargo.lock Cargo.toml
+      - name: Upload Marmot host
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lifeledger-marmot-host
+          if-no-files-found: error
+          path: marmot-mdk/target/release/lifeledger-marmot-host.exe
 
   windows-build:
+    needs: marmot-host-windows
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -52,8 +66,6 @@ jobs:
           ./backend/scripts/build_sqlcipher_windows.ps1
       - name: Install backend test dependencies
         run: python -m pip install -e "./backend[test]"
-      - name: Test experimental Marmot identity library
-        run: cargo test --locked --manifest-path backend/marmot-identity/Cargo.toml
       - name: Run backend tests on Windows
         run: python -m pytest backend/tests -q
       - name: Smoke test the large-database integrity harness
@@ -62,6 +74,11 @@ jobs:
           python backend/scripts/test_sqlcipher_large_database.py --size-mib 8
       - name: Build Windows API sidecar
         run: ./backend/scripts/build_windows_sidecar.ps1
+      - name: Download Marmot host
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lifeledger-marmot-host
+          path: frontend-desktop/src-tauri/binaries/lifeledger-api
       - name: Test packaged sidecar TLS and process identity
         run: |
           $env:LIFELEDGER_TEST_SIDECAR = "$PWD/frontend-desktop/src-tauri/binaries/lifeledger-api/lifeledger-api.exe"

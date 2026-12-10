@@ -919,3 +919,12 @@ Event Bus implementation is compliant when:
 - Security requirements met
 - Synthetic event suite passes
 - Backup/Restore verified
+
+---
+
+# Anhang: NOSTR-Testsync (nicht Teil des lokalen Event-Bus)
+
+Der Patienten-Sync-Testvertrag `lifeledger.patient.v1` ist von diesem lokalen
+Event-Bus-Vertrag getrennt, überträgt ausschließlich synthetische Daten über
+Marmot und ist in `docs/implementation/nostr-zwei-rechner-test.md` beschrieben.
+Lokale Events bleiben frei von Gesundheitsdaten und Secrets.

@@ -233,7 +233,7 @@ Akzeptanz:
 - Der SDK-eigene SQLCipher-Speicher und Secret Store sind von LifeLedgers
   bestehendem Storage-Vertrag und Backup getrennt zu betrachten; Windows-
   Schlüsselablage, Backup/Restore, Audit und Datenlöschung sind vor einer
-  Integration zu klären. Die Auswahl ist noch nicht freigegeben.
+  Integration zu klären. Update: Ein eigener Rust-Host (`backend/marmot-host`) bindet `marmot-app` an; Nutzung und Grenzen siehe `docs/implementation/nostr-zwei-rechner-test.md`.
 
 ---
 

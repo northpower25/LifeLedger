@@ -1,0 +1,29 @@
+[package]
+name = "lifeledger-marmot-host"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Dieses Crate wird von backend/marmot-host/build.sh in einen Checkout des
+# gepinnten MDK-Workspaces kopiert (crates/lifeledger-marmot-host), damit die
+# Workspace-Patches und Cargo.lock des MDK unverändert gelten.
+[[bin]]
+name = "lifeledger-marmot-host"
+path = "src/main.rs"
+
+[dependencies]
+marmot-account = { workspace = true }
+marmot-app = { workspace = true }
+cgka-traits = { workspace = true }
+nostr = { workspace = true }
+nostr-sdk = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+zeroize = { workspace = true }
+hex = { workspace = true }
+
+[dev-dependencies]
+nostr-relay-builder = { workspace = true }
+tempfile = { workspace = true }

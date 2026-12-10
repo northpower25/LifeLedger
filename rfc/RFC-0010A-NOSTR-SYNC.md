@@ -21,8 +21,9 @@ oder Secrets. Für fachliche Sync-Objekte ist ein eigener versionierter
 VitaFabric-Vertrag mit Identity, Consent, Capability, Provenienz und Audit
 notwendig.
 
-Der Patiententest ist ein neues Ziel und noch nicht implementiert oder durch
-den lokalen Event-Bus-Vertrag abgedeckt. Die bestehende Outbox enthält nur
+Der Patiententest ist ein neues Ziel; ein Testclient-Prototyp
+(`lifeledger.patient.v1`, siehe `docs/implementation/nostr-zwei-rechner-test.md`)
+existiert, ist aber nicht durch den lokalen Event-Bus-Vertrag abgedeckt. Die bestehende Outbox enthält nur
 opake Referenzen, keine Patientendaten. Vor der Übernahme ist deshalb ein
 eigener versionierter Vertrag für verschlüsselte Patientensynchronisations-
 objekte erforderlich: Erzeugung und Prüfung synthetischer Testdaten,

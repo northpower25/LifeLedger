@@ -8,6 +8,7 @@ import { api, FhirResource } from "./api";
 import { backupAge, backupFilename, backupOverdue, BackupEntry } from "./backup";
 import { createDocumentPreview, DocumentAttachment, DocumentPreview, documentContentType, getDocumentAttachment, releaseDocumentPreview } from "./documents";
 import { Locale, message } from "./i18n";
+import { NostrSettings } from "./NostrSettings";
 import { countries, countryCode } from "./countries";
 
 type OwnerStatus = {
@@ -2528,8 +2529,20 @@ export default function App() {
 
               <details className="settings-group">
                 <summary>{text("nostrSettings")}</summary>
-                <p>{text("nostrUnavailable")}</p>
-                <p className="warning" role="note">{text("nostrSecretWarning")}</p>
+                <NostrSettings locale={locale} token={token} securityProof={securityProof} reauthFields={(
+                  <>
+                    {sessionMethod !== "windows" && (
+                      <label>{text(sessionMethod === "recovery" ? "recoveryLogin" : "currentPassword")}<PasswordInput normalize value={securityPassword}
+                        onChange={setSecurityPassword} errorMessage={text("passwordLengthError")} /></label>
+                    )}
+                    {(ownerStatus?.mfa_policy === "totp"
+                      || ownerStatus?.mfa_policy === "passkey_totp"
+                      || (ownerStatus?.mfa_policy === "passkey_totp_any" && loginSecondFactor === "totp")) && (
+                      <label>{text("freshTotp")}<input inputMode="numeric" pattern="[0-9]{6}" value={securityCode}
+                        onChange={(event) => setSecurityCode(event.target.value)} /></label>
+                    )}
+                  </>
+                )} />
               </details>
 
               <details className="settings-group" open>
