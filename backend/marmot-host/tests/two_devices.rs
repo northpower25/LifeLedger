@@ -44,10 +44,10 @@ impl AccountSecretStore for MemoryStore {
     }
 }
 
-fn host(dir: &tempfile::TempDir, relay: &str) -> Host {
+fn host(dir: &tempfile::TempDir, relay: &str, store: Arc<MemoryStore>) -> Host {
     let home = dir.path().to_path_buf();
     let account_home =
-        AccountHome::open_with_secret_store(&home, Arc::new(MemoryStore::default()));
+        AccountHome::open_with_secret_store(&home, store);
     Host::new(account_home, home, vec![relay.to_owned()], true).expect("host")
 }
 
@@ -74,8 +74,10 @@ async fn identity_transfer_link_and_sync_message() {
 
     let dir_a = tempfile::TempDir::new().unwrap();
     let dir_b = tempfile::TempDir::new().unwrap();
-    let a = host(&dir_a, &url);
-    let b = host(&dir_b, &url);
+    let store_a = Arc::new(MemoryStore::default());
+    let store_b = Arc::new(MemoryStore::default());
+    let a = host(&dir_a, &url, store_a.clone());
+    let b = host(&dir_b, &url, store_b.clone());
     a.start().await.unwrap();
     b.start().await.unwrap();
 
@@ -173,6 +175,45 @@ async fn identity_transfer_link_and_sync_message() {
     })
     .await;
 
+    a.shutdown().await;
+    b.shutdown().await;
+    drop(a);
+    drop(b);
+
+    let a = host(&dir_a, &url, store_a);
+    let b = host(&dir_b, &url, store_b);
+    a.start().await.unwrap();
+    b.start().await.unwrap();
+
+    for (name, device) in [("A", &a), ("B", &b)] {
+        wait_for(&format!("linked devices after restart on {name}"), || async {
+            let result = device.handle("device.list", json!({})).await.ok()?;
+            (result["devices"].as_array()?.len() == 2).then_some(result)
+        }).await;
+        let group = device.handle("sync.find_group", json!({})).await.unwrap();
+        assert_eq!(group["group_id_hex"], group_id);
+    }
+
+    a.handle(
+        "sync.send",
+        json!({"group_id_hex": group_id, "payload": "{\"hello\":\"after restart\"}"}),
+    ).await.map_err(|e| e.message).expect("send after restart");
+    wait_for("message after restart", || async {
+        let polled = b.handle("sync.poll", json!({"group_id_hex": group_id})).await.ok()?;
+        polled["messages"].as_array()?.iter()
+            .any(|m| m["plaintext"] == "{\"hello\":\"after restart\"}")
+            .then_some(polled)
+    }).await;
+
+    let devices = a.handle("device.list", json!({})).await.unwrap();
+    let other = devices["devices"].as_array().unwrap().iter()
+        .find(|device| device["is_this_device"] == false).unwrap();
+    a.handle("device.remove", json!({"slot_id_hex": other["slot_id_hex"]}))
+        .await.map_err(|e| e.message).expect("request device removal");
+    wait_for("device removal", || async {
+        let devices = a.handle("device.list", json!({})).await.ok()?;
+        (devices["devices"].as_array()?.len() == 1).then_some(devices)
+    }).await;
     a.shutdown().await;
     b.shutdown().await;
 }

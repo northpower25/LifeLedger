@@ -47,12 +47,28 @@ Emojis. Vergleichen, *Freigeben*, anschließend *Emojis stimmen überein* — au
 **beiden** Rechnern bestätigen.
 
 **Rechner B:** *Sync beitreten (gekoppeltes Gerät)*.
+Unter *Gekoppelte Geräte* zeigt jedes Gerät die von Marmot gespeicherte
+Geräteliste. Andere Geräte können nach frischer Authentifizierung über
+*Kopplung widerrufen* zur Entfernung vorgemerkt werden. Die Entfernung kann
+verzögert stattfinden; die App zeigt dies an. Ein Gerät, das den gemeinsamen
+nsec kennt, besitzt weiterhin die Kontoidentität: Bei Kompromittierung genügt
+der Widerruf nicht und eine Schlüsselrotation ist erforderlich.
 
 **Synchronisation:** Die App ruft alle 15 s automatisch ab; *Jetzt
 synchronisieren* löst sofort aus. Lege auf A einen synthetischen Patienten an,
 ändere ihn oder lösche ihn — B übernimmt die Änderung. Ändern beide Rechner
 dieselbe Revision gleichzeitig, bleibt eine **Konfliktvariante** erhalten
 (*Konflikte* im Status) statt eines stillen Überschreibens.
+Die Konfliktdetails vergleichen den aktuellen Stand dieses Geräts mit der
+empfangenen Version; sie lösen den Konflikt noch nicht auf. Unverändertes
+erneutes Speichern erzeugt kein neues Sync-Ereignis.
+
+**Test-Chat:** Unter der Patientensynchronisation eine Nachricht eingeben und
+*Nachricht senden* auswählen. Alle Geräte in der bestehenden Marmot-Gruppe
+können sie lesen. *Veröffentlicht* bedeutet nicht, dass die Nachricht bei
+einem anderen Gerät angekommen ist. Der Chat ist ausschließlich für
+synthetische Testnachrichten bestimmt, nicht für die Kommunikation mit
+Familienmitgliedern oder Behandelnden.
 
 ## Sync-Vertrag `lifeledger.patient.v1`
 
@@ -69,6 +85,10 @@ Nachricht (JSON, max. 60 KB) in einer Marmot-Gruppe des gemeinsamen Kontos:
 - `base_rev` ≠ lokale Revision → Konfliktvariante, kein Überschreiben.
 - Events ohne `synthetic:true`, mit ungültiger Ressource oder zu groß werden
   abgelehnt. Es werden keine Dokumente/Anhänge übertragen.
+- Patientenänderungen werden weiterhin als vollständige Patientenressource
+  übertragen; eine feldweise Zusammenführung ist noch nicht implementiert.
+- Chat-Nachrichten verwenden den getrennten Nachrichtentyp
+  `lifeledger.test-chat.v1` und werden lokal verschlüsselt gespeichert.
 
 ## Architektur
 
@@ -88,5 +108,8 @@ Kindprozess des Python-Sidecars (Stdio-JSON, Datei
 - Relay-Änderungen in der App veröffentlichen keine neuen Relay-Listen im Netz;
   beide Rechner müssen manuell dieselben Relays führen.
 - Sync läuft nur bei entsperrter Sitzung.
+- Der automatische Abruf läuft derzeit nur, während der Bereich
+  *Einstellungen → NOSTR/Marmot* geöffnet ist.
+- Dokumente, Medikamente und Versicherungen werden nicht synchronisiert.
 - Nur synthetische Daten; Löschen = Tombstone, keine physische Löschung auf
   Relays.

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { NostrSettings } from "../src/NostrSettings";
 
@@ -12,16 +12,23 @@ const status = (configured: boolean) => ({
   sync: { enabled: false, mode: null, group_ready: false, pending_outbound: 0, conflicts: 0, last_run: null, last_error: null },
 });
 
-function setup(configured: boolean) {
+function setup(configured: boolean, syncEnabled = false) {
   const relays = [{ url: "wss://relay.example", builtin: true, status: null, latency_ms: null, error: null, last_checked: null }];
   let current = relays;
   mocks.api.mockImplementation(async (path: string) => {
-    if (path === "/nostr/status") return status(configured);
+    if (path === "/nostr/status") return {
+      ...status(configured), sync: { ...status(configured).sync, enabled: syncEnabled },
+    };
     if (path === "/nostr/relays") return current;
     if (path === "/nostr/devices/link") return { new_device: null, prompts: [] };
+    if (path === "/nostr/devices") return { devices: [
+      { slot_id_hex: "123456789012", label: "Laptop", platform: "Windows", is_this_device: true, removal_pending: false },
+      { slot_id_hex: "abcdefabcdef", label: "Zweiter Rechner", platform: "Windows", is_this_device: false, removal_pending: false },
+    ], leftover_chats: 0 };
     if (path === "/nostr/identity/reveal") return { npub: "npub1full", nsec: "nsec1secret" };
+    if (path === "/nostr/chat/messages") return [];
     if (path === "/nostr/relays/check") {
-      current = [{ ...relays[0], status: "online", latency_ms: 42 }];
+      current = [{ ...relays[0], status: "connected", latency_ms: 42 }];
       return current;
     }
     return {};
@@ -49,4 +56,57 @@ test("relay status check updates the displayed relay state", async () => {
   expect(await screen.findByText(/ungeprüft/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Status prüfen" }));
   await waitFor(() => expect(screen.getByText(/online \(42 ms\)/)).toBeTruthy());
+});
+
+test("shows linked devices independently of an active pairing request", async () => {
+  setup(true);
+  expect(await screen.findByText(/Laptop.*Dieses Gerät/)).toBeTruthy();
+  expect(screen.getByText(/Zweiter Rechner/)).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: "Kopplung widerrufen" })).toHaveLength(1);
+});
+
+test("queues a custom test message and starts synchronization", async () => {
+  setup(true, true);
+  const input = await screen.findByLabelText("Testnachricht");
+  fireEvent.change(input, { target: { value: "Hallo Testgerät" } });
+  fireEvent.click(screen.getByRole("button", { name: "Nachricht senden" }));
+  await waitFor(() => {
+    const request = mocks.api.mock.calls.find((call) =>
+      call[0] === "/nostr/chat/messages" && call[1]?.method === "POST");
+    expect(JSON.parse(request![1].body)).toEqual({ text: "Hallo Testgerät" });
+    expect(mocks.api.mock.calls.some((call) => call[0] === "/nostr/sync/run")).toBe(true);
+  });
+});
+
+test("revoking another device asks for confirmation and fresh proof", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  const proof = setup(true);
+  fireEvent.click(await screen.findByRole("button", { name: "Kopplung widerrufen" }));
+  await waitFor(() => {
+    const request = mocks.api.mock.calls.find((call) => call[0] === "/nostr/devices/remove");
+    expect(JSON.parse(request![1].body)).toEqual({
+      password: "pw", code: "123456", slot_id_hex: "abcdefabcdef",
+    });
+  });
+  expect(proof).toHaveBeenCalled();
+  confirm.mockRestore();
+});
+
+test("identity creation explains the key pair before requiring proof", async () => {
+  const originalShowModal = HTMLDialogElement.prototype.showModal;
+  const originalClose = HTMLDialogElement.prototype.close;
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
+  HTMLDialogElement.prototype.close = function () { this.removeAttribute("open"); };
+  try {
+    const proof = setup(false);
+    fireEvent.click(await screen.findByRole("button", { name: "Neue Identität erzeugen" }));
+    expect(await screen.findByText(/Der npub ist die öffentliche Adresse/i)).toBeTruthy();
+    const dialog = screen.getByRole("dialog", { name: "Neue Identität erzeugen" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Neue Identität erzeugen" }));
+    await waitFor(() => expect(proof).toHaveBeenCalled());
+  } finally {
+    cleanup();
+    HTMLDialogElement.prototype.showModal = originalShowModal;
+    HTMLDialogElement.prototype.close = originalClose;
+  }
 });

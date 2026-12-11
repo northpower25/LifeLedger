@@ -40,6 +40,9 @@ CREATE TABLE IF NOT EXISTS patient_sync (
 CREATE TABLE IF NOT EXISTS nostr_sync_conflicts (
     conflict_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, patient_id TEXT NOT NULL,
     created_at TEXT NOT NULL, payload BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS nostr_chat_messages (
+    event_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, direction TEXT NOT NULL,
+    created_at TEXT NOT NULL, sent_at TEXT, payload BLOB NOT NULL);
 """
 
 DEFAULT_RELAYS = (
@@ -52,7 +55,9 @@ RELAY_PATTERN = re.compile(r"^wss://[A-Za-z0-9.-]+(:\d{1,5})?(/[A-Za-z0-9._~/-]*
 LOOPBACK_PATTERN = re.compile(r"^ws://(127\.0\.0\.1|localhost)(:\d{1,5})?$")
 ID_PATTERN = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 SYNC_KIND = "lifeledger.patient.v1"
+CHAT_KIND = "lifeledger.test-chat.v1"
 MAX_SYNC_BYTES = 60_000
+MAX_CHAT_BYTES = 4_096
 
 _deps: SimpleNamespace | None = None
 
@@ -188,7 +193,26 @@ def apply_event(connection: Any, session: Any, event: dict[str, Any]) -> str:
         (session.owner_id, patient_id),
     ).fetchone()
     local_rev = row["rev"] if row else 0
-    if event["base_rev"] != local_rev:
+    existing = connection.execute(
+        "SELECT payload FROM patients WHERE owner_id = ? AND resource_id = ?",
+        (session.owner_id, patient_id),
+    ).fetchone()
+    current = (
+        _deps.open_resource(session.key, "patients", patient_id, existing["payload"])
+        if existing else None
+    )
+    equivalent = (
+        event["base_rev"] != local_rev
+        and event["rev"] <= local_rev
+        and current is not None
+        and (
+            (event["op"] == "tombstone" and current.get("active") is False)
+            or (event["op"] == "upsert" and current == _rebuild_patient(event))
+        )
+    )
+    if equivalent:
+        outcome = "equivalent"
+    elif event["base_rev"] != local_rev:
         # A gap or a concurrent edit (an unseen event never matches our history):
         # keep both variants instead of last-writer-wins.
         conflict_id = str(uuid.uuid4())
@@ -205,13 +229,9 @@ def apply_event(connection: Any, session: Any, event: dict[str, Any]) -> str:
         )
         outcome = "conflict"
     else:
-        existing = connection.execute(
-            "SELECT payload FROM patients WHERE owner_id = ? AND resource_id = ?",
-            (session.owner_id, patient_id),
-        ).fetchone()
         if event["op"] == "tombstone":
             if existing:
-                resource = _deps.open_resource(session.key, "patients", patient_id, existing["payload"])
+                resource = current
                 resource["active"] = False
                 connection.execute(
                     "UPDATE patients SET payload = ? WHERE owner_id = ? AND resource_id = ?",
@@ -296,9 +316,16 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         prompt_id: Annotated[str, StringConstraints(min_length=1, max_length=256)]
         label: Annotated[str, StringConstraints(min_length=1, max_length=64)] = "LifeLedger Windows"
 
+    class DeviceRemove(ReauthBase):
+        slot_id_hex: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+
     class SyncEnable(BaseModel):
         model_config = ConfigDict(extra="forbid")
         mode: Annotated[str, StringConstraints(pattern=r"^(create|join)$")]
+
+    class ChatMessage(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        text: Annotated[str, StringConstraints(min_length=1, max_length=MAX_CHAT_BYTES)]
 
     def no_store(response: Response) -> None:
         response.headers["Cache-Control"] = "no-store"
@@ -514,6 +541,54 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         authorize(session)
         return host("device.list")
 
+    @app.post("/api/v1/nostr/devices/remove", tags=["NOSTR"])
+    def remove_device(request: DeviceRemove, session: SessionDependency) -> dict[str, Any]:
+        reauth(session, request)
+        result = host("device.remove", {"slot_id_hex": request.slot_id_hex})
+        audit(session, "NOSTR_DEVICE_REMOVAL_REQUESTED", {"slot_id_hex": request.slot_id_hex})
+        return result
+
+    @app.get("/api/v1/nostr/chat/messages", tags=["NOSTR"])
+    def list_chat_messages(session: SessionDependency, response: Response) -> list[dict[str, Any]]:
+        authorize(session)
+        no_store(response)
+        with transaction(db_path) as connection:
+            ensure_tables(connection)
+            rows = connection.execute(
+                "SELECT event_id, direction, created_at, sent_at, payload FROM nostr_chat_messages "
+                "WHERE owner_id = ? ORDER BY rowid", (session.owner_id,)
+            ).fetchall()
+            return [
+                {
+                    "event_id": row["event_id"], "direction": row["direction"],
+                    "created_at": row["created_at"], "sent_at": row["sent_at"],
+                    "text": decrypt_json(session.key, row["payload"], f"nostr_chat:{row['event_id']}".encode())["text"],
+                }
+                for row in rows
+            ]
+
+    @app.post("/api/v1/nostr/chat/messages", status_code=status.HTTP_201_CREATED, tags=["NOSTR"])
+    def queue_chat_message(request: ChatMessage, session: SessionDependency) -> dict[str, str]:
+        authorize(session)
+        if not request.text.strip() or len(request.text.encode("utf-8")) > MAX_CHAT_BYTES:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_chat_message")
+        with transaction(db_path) as connection:
+            ensure_tables(connection)
+            if _state_get(connection, "sync_enabled") != "1":
+                raise HTTPException(status.HTTP_409_CONFLICT, "sync_not_enabled")
+            event = {
+                "v": 1, "kind": CHAT_KIND, "event_id": str(uuid.uuid4()),
+                "origin": _device_id(connection), "text": request.text,
+                "synthetic": True, "created_at": _now(),
+            }
+            connection.execute(
+                "INSERT INTO nostr_chat_messages(event_id, owner_id, direction, created_at, payload) "
+                "VALUES (?, ?, 'sent', ?, ?)",
+                (event["event_id"], session.owner_id, event["created_at"],
+                 encrypt_json(session.key, event, f"nostr_chat:{event['event_id']}".encode())),
+            )
+        return {"event_id": event["event_id"]}
+
     @app.post("/api/v1/nostr/sync/enable", tags=["NOSTR"])
     def sync_enable(request: SyncEnable, session: SessionDependency) -> dict[str, Any]:
         authorize(session)
@@ -582,6 +657,23 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                         (_now(), row["event_id"]),
                     )
                 summary["sent"] += 1
+            with transaction(db_path) as connection:
+                pending_chat = connection.execute(
+                    "SELECT event_id, payload FROM nostr_chat_messages WHERE owner_id = ? "
+                    "AND direction = 'sent' AND sent_at IS NULL ORDER BY rowid",
+                    (session.owner_id,),
+                ).fetchall()
+            for row in pending_chat:
+                event = decrypt_json(session.key, row["payload"], f"nostr_chat:{row['event_id']}".encode())
+                sent = host("sync.send", {"group_id_hex": group, "payload": json.dumps(event)})
+                if not sent.get("published"):
+                    break
+                with transaction(db_path) as connection:
+                    connection.execute(
+                        "UPDATE nostr_chat_messages SET sent_at = ? WHERE event_id = ?",
+                        (_now(), row["event_id"]),
+                    )
+                summary["sent"] += 1
             polled = host("sync.poll", {"group_id_hex": group, "after": cursor})["messages"]
             newest = cursor
             for message in polled:
@@ -592,7 +684,32 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     text = message["plaintext"]
                     if len(text.encode()) > MAX_SYNC_BYTES:
                         raise ValueError("too_large")
-                    event = _validate_event(json.loads(text))
+                    event = json.loads(text)
+                    if isinstance(event, dict) and event.get("kind") == CHAT_KIND:
+                        if (
+                            event.get("v") != 1 or event.get("synthetic") is not True
+                            or not isinstance(event.get("event_id"), str)
+                            or not ID_PATTERN.fullmatch(event["event_id"])
+                            or not isinstance(event.get("origin"), str)
+                            or not ID_PATTERN.fullmatch(event["origin"])
+                            or not isinstance(event.get("created_at"), str)
+                            or len(event["created_at"]) > 64
+                            or not isinstance(event.get("text"), str)
+                            or not event["text"].strip()
+                            or len(event["text"].encode("utf-8")) > MAX_CHAT_BYTES
+                        ):
+                            raise ValueError("invalid_chat_message")
+                        with transaction(db_path) as connection:
+                            if event["origin"] != _device_id(connection):
+                                connection.execute(
+                                    "INSERT OR IGNORE INTO nostr_chat_messages"
+                                    "(event_id, owner_id, direction, created_at, payload) "
+                                    "VALUES (?, ?, 'received', ?, ?)",
+                                    (event["event_id"], session.owner_id, event["created_at"],
+                                     encrypt_json(session.key, event, f"nostr_chat:{event['event_id']}".encode())),
+                                )
+                        continue
+                    event = _validate_event(event)
                     with transaction(db_path) as connection:
                         outcome = apply_event(connection, session, event)
                 except (ValueError, KeyError, TypeError, HTTPException):
@@ -615,8 +732,9 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         return summary
 
     @app.get("/api/v1/nostr/sync/conflicts", tags=["NOSTR"])
-    def sync_conflicts(session: SessionDependency) -> list[dict[str, Any]]:
+    def sync_conflicts(session: SessionDependency, response: Response) -> list[dict[str, Any]]:
         authorize(session)
+        no_store(response)
         with transaction(db_path) as connection:
             ensure_tables(connection)
             rows = connection.execute(
@@ -626,9 +744,25 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             result = []
             for row in rows:
                 event = decrypt_json(session.key, row["payload"], f"nostr_conflict:{row['conflict_id']}".encode())
+                patient = connection.execute(
+                    "SELECT payload FROM patients WHERE owner_id = ? AND resource_id = ?",
+                    (session.owner_id, row["patient_id"]),
+                ).fetchone()
+                local = (
+                    deps.open_resource(session.key, "patients", row["patient_id"], patient["payload"])
+                    if patient else {}
+                )
+                incoming = event["resource"] if event["op"] == "upsert" else {"active": False}
+                fields = ("active",) if event["op"] == "tombstone" else (
+                    "active", "name", "birthDate", "gender", "telecom", "address",
+                )
+                differences = [
+                    {"field": field, "local": local.get(field), "incoming": incoming.get(field)}
+                    for field in fields if local.get(field) != incoming.get(field)
+                ]
                 result.append({
                     "conflict_id": row["conflict_id"], "patient_id": row["patient_id"],
                     "created_at": row["created_at"], "op": event["op"], "rev": event["rev"],
-                    "base_rev": event["base_rev"],
+                    "base_rev": event["base_rev"], "differences": differences,
                 })
             return result

@@ -1,4 +1,4 @@
-import { ReactNode, useCallback, useEffect, useState } from "react";
+import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { Locale } from "./i18n";
 
@@ -12,6 +12,15 @@ type Status = {
 type Emoji = { emoji: string; description: string };
 type Prompt = { prompt_id: string; state: string; code?: Emoji[] };
 type Link = { new_device?: { state: string; code?: Emoji[]; reason?: string } | null; prompts: Prompt[] };
+type Device = { slot_id_hex: string; is_this_device: boolean; label: string; platform: string; removal_pending: boolean };
+type Conflict = {
+  conflict_id: string; patient_id: string; created_at: string;
+  differences: { field: string; local: unknown; incoming: unknown }[];
+};
+type ChatMessage = {
+  event_id: string; direction: "sent" | "received"; text: string;
+  created_at: string; sent_at: string | null;
+};
 
 const strings = {
   de: {
@@ -22,6 +31,8 @@ const strings = {
     identity: "Identität",
     none: "Noch keine Identität eingerichtet.",
     create: "Neue Identität erzeugen",
+    identityExplanation: "Die App erzeugt ein Schlüsselpaar: Der npub ist die öffentliche Adresse, der nsec der geheime Schlüssel zu dieser Identität. Bewahre den nsec sicher auf und teile ihn nicht. Zum Verbinden eines zweiten Geräts wird stattdessen ein passwortverschlüsselter Export verwendet.",
+    close: "Schließen",
     reveal: "nsec/npub anzeigen",
     hide: "Ausblenden",
     exportTitle: "Auf anderen Rechner übertragen (NIP-49, passwortverschlüsselt)",
@@ -39,17 +50,37 @@ const strings = {
     offline: "offline",
     link: "Gerätekopplung",
     linkHelp: "Neues Gerät: gleiche Identität importieren, dann Kopplung starten. Bestehendes Gerät: Anfrage freigeben. Beide Geräte müssen dieselben Emojis zeigen.",
+    pairingDialog: "Gerätekopplung öffnen",
     start: "Kopplung starten (neues Gerät)",
     approve: "Freigeben",
     confirm: "Emojis stimmen überein",
     cancel: "Abbrechen",
     refresh: "Aktualisieren",
+    devices: "Gekoppelte Geräte",
+    noDevices: "Noch keine gekoppelten Geräte angezeigt.",
+    thisDevice: "Dieses Gerät",
+    deviceError: "Geräteliste konnte nicht geladen werden",
+    removeDevice: "Kopplung widerrufen",
+    removalPending: "Entfernung ausstehend",
+    removalWarning: "Das Gerät aus dieser Kopplung und ihren Chats entfernen? Das kann verzögert erfolgen. Wer den gemeinsamen nsec kennt, behält die Identität; bei Kompromittierung ist eine Schlüsselrotation nötig.",
+    leftoverChats: "Chats, aus denen das Gerät noch entfernt werden muss",
     sync: "Patientensynchronisation",
     syncCreate: "Sync aktivieren (erstes Gerät)",
     syncJoin: "Sync beitreten (gekoppeltes Gerät)",
     syncRun: "Jetzt synchronisieren",
     pending: "Ausstehend",
     conflicts: "Konflikte",
+    showConflicts: "Konfliktdetails laden",
+    conflictHint: "Verglichen werden der aktuelle lokale Stand und die empfangene Version. Es wird nichts automatisch überschrieben.",
+    localValue: "Aktuell auf diesem Gerät",
+    incomingValue: "Empfangene Version",
+    chat: "Test-Chat",
+    chatHint: "Nur synthetische Testnachrichten. Alle Geräte dieser Kopplung können sie lesen.",
+    chatInput: "Testnachricht",
+    chatSend: "Nachricht senden",
+    chatQueued: "Wartet auf Übertragung",
+    chatSent: "Veröffentlicht",
+    chatReceived: "Empfangen",
     lastRun: "Letzter Lauf",
     error: "Fehler",
     working: "Bitte warten …",
@@ -62,6 +93,8 @@ const strings = {
     identity: "Identity",
     none: "No identity configured yet.",
     create: "Create new identity",
+    identityExplanation: "The app creates a key pair: npub is the public address and nsec is the secret key for this identity. Keep the nsec safe and do not share it. Use a password-encrypted export to connect a second device.",
+    close: "Close",
     reveal: "Show nsec/npub",
     hide: "Hide",
     exportTitle: "Transfer to another computer (NIP-49, password-encrypted)",
@@ -79,22 +112,65 @@ const strings = {
     offline: "offline",
     link: "Device pairing",
     linkHelp: "New device: import the same identity, then start pairing. Existing device: approve the request. Both devices must show the same emojis.",
+    pairingDialog: "Open device pairing",
     start: "Start pairing (new device)",
     approve: "Approve",
     confirm: "Emojis match",
     cancel: "Cancel",
     refresh: "Refresh",
+    devices: "Linked devices",
+    noDevices: "No linked devices shown yet.",
+    thisDevice: "This device",
+    deviceError: "Could not load the device list",
+    removeDevice: "Revoke pairing",
+    removalPending: "Removal pending",
+    removalWarning: "Remove this device from the pairing and its chats? Removal may be delayed. Anyone who knows the shared nsec retains the identity; rotate the key if compromised.",
+    leftoverChats: "Chats from which the device still needs to be removed",
     sync: "Patient synchronization",
     syncCreate: "Enable sync (first device)",
     syncJoin: "Join sync (paired device)",
     syncRun: "Synchronize now",
     pending: "Pending",
     conflicts: "Conflicts",
+    showConflicts: "Load conflict details",
+    conflictHint: "The current local data is compared with the received version. Nothing is overwritten automatically.",
+    localValue: "Current value on this device",
+    incomingValue: "Received version",
+    chat: "Test chat",
+    chatHint: "Synthetic test messages only. All devices in this pairing can read them.",
+    chatInput: "Test message",
+    chatSend: "Send message",
+    chatQueued: "Waiting to send",
+    chatSent: "Published",
+    chatReceived: "Received",
     lastRun: "Last run",
     error: "Error",
     working: "Please wait …",
   },
 } as const;
+
+function NostrDialog({ title, closeLabel, onClose, children }: {
+  title: string; closeLabel: string; onClose: () => void; children: ReactNode;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    if (element && !element.open) element.showModal();
+    return () => { if (element?.open) element.close(); };
+  }, []);
+  return (
+    <dialog ref={dialog} className="wizard-dialog" aria-label={title} onCancel={(event) => {
+      event.preventDefault();
+      onClose();
+    }}>
+      <header className="dialog-header">
+        <h3>{title}</h3>
+        <button type="button" onClick={onClose}>{closeLabel}</button>
+      </header>
+      <div className="dialog-body">{children}</div>
+    </dialog>
+  );
+}
 
 export function NostrSettings({ locale, token, securityProof, reauthFields }: {
   locale: Locale;
@@ -106,6 +182,14 @@ export function NostrSettings({ locale, token, securityProof, reauthFields }: {
   const [status, setStatus] = useState<Status | null>(null);
   const [relays, setRelays] = useState<Relay[]>([]);
   const [link, setLink] = useState<Link | null>(null);
+  const [devices, setDevices] = useState<Device[] | null>(null);
+  const [deviceError, setDeviceError] = useState("");
+  const [leftoverChats, setLeftoverChats] = useState(0);
+  const [conflicts, setConflicts] = useState<Conflict[] | null>(null);
+  const [chat, setChat] = useState<ChatMessage[]>([]);
+  const [chatText, setChatText] = useState("");
+  const [identityDialog, setIdentityDialog] = useState(false);
+  const [pairingDialog, setPairingDialog] = useState(false);
   const [revealed, setRevealed] = useState<{ npub: string; nsec: string } | null>(null);
   const [exported, setExported] = useState("");
   const [transferPassphrase, setTransferPassphrase] = useState("");
@@ -147,6 +231,19 @@ export function NostrSettings({ locale, token, securityProof, reauthFields }: {
 
   const pollLink = useCallback(async () => {
     try { setLink(await api<Link>("/nostr/devices/link", {}, token)); } catch { setLink(null); }
+    try {
+      const result = await api<{ devices: Device[]; leftover_chats: number }>("/nostr/devices", {}, token);
+      setDevices(result.devices);
+      setLeftoverChats(result.leftover_chats);
+      setDeviceError("");
+    } catch (cause) {
+      setDevices(null);
+      setDeviceError(String((cause as Error).message));
+    }
+  }, [token]);
+
+  const refreshChat = useCallback(async () => {
+    setChat(await api<ChatMessage[]>("/nostr/chat/messages", {}, token));
   }, [token]);
 
   useEffect(() => {
@@ -158,13 +255,20 @@ export function NostrSettings({ locale, token, securityProof, reauthFields }: {
 
   useEffect(() => {
     if (!status?.sync.enabled) return;
-    const timer = window.setInterval(() => { void post("/sync/run").then(refresh).catch(() => undefined); }, 15000);
+    void refreshChat().catch((cause) => setMessage(String((cause as Error).message)));
+    const timer = window.setInterval(() => {
+      void post("/sync/run").then(refresh).then(refreshChat)
+        .catch((cause) => setMessage(String((cause as Error).message)));
+    }, 15000);
     return () => window.clearInterval(timer);
-  }, [status?.sync.enabled]);
+  }, [status?.sync.enabled, token, refresh, refreshChat]);
 
   const emojis = (code?: Emoji[]) => code && (
     <p className="emoji-code" aria-label="emoji-code" style={{ fontSize: "2rem" }}>{code.map((item) => item.emoji).join(" ")}</p>
   );
+  const fieldLabels: Record<string, string> = locale === "de"
+    ? { active: "Aktiv", name: "Name", birthDate: "Geburtsdatum", gender: "Geschlecht", telecom: "Kontaktdaten", address: "Adresse" }
+    : { active: "Active", name: "Name", birthDate: "Date of birth", gender: "Gender", telecom: "Contact details", address: "Address" };
 
   return (
     <>
@@ -180,7 +284,19 @@ export function NostrSettings({ locale, token, securityProof, reauthFields }: {
         ? <p>npub: <code>{status.npub_hint}</code></p>
         : <p>{t.none}</p>}
       {!status?.identity_configured && (
-        <button type="button" disabled={busy} onClick={() => void run(async () => { await post("/identity/create", await withProof()); })}>{t.create}</button>
+        <button type="button" disabled={busy} onClick={() => setIdentityDialog(true)}>{t.create}</button>
+      )}
+      {identityDialog && (
+        <NostrDialog title={t.create} closeLabel={t.close} onClose={() => setIdentityDialog(false)}>
+          <p>{t.identityExplanation}</p>
+          <p>{t.reauth}</p>
+          {reauthFields}
+          <button type="button" disabled={busy} onClick={() => void run(async () => {
+            await post("/identity/create", await withProof());
+            setIdentityDialog(false);
+          })}>{t.create}</button>
+          {message && <p className="error" role="alert">{message}</p>}
+        </NostrDialog>
       )}
       {status?.identity_configured && (
         <>
@@ -226,7 +342,7 @@ export function NostrSettings({ locale, token, securityProof, reauthFields }: {
           <li key={relay.url}>
             <code>{relay.url}</code>{" "}
             <span data-status={relay.status ?? "unknown"}>
-              {relay.status === "online" ? `✅ ${t.online}${relay.latency_ms != null ? ` (${relay.latency_ms} ms)` : ""}` : relay.status ? `❌ ${t.offline}${relay.error ? `: ${relay.error}` : ""}` : `❔ ${t.never}`}
+              {relay.status === "connected" ? `✅ ${t.online}${relay.latency_ms != null ? ` (${relay.latency_ms} ms)` : ""}` : relay.status === "offline" ? `❌ ${t.offline}${relay.error ? `: ${relay.error}` : ""}` : `❔ ${t.never}`}
             </span>{" "}
             <button type="button" disabled={busy || relays.length <= 1} onClick={() => void run(async () => {
               setRelays(await post<Relay[]>("/relays/remove", await withProof({ url: relay.url })));
@@ -244,7 +360,36 @@ export function NostrSettings({ locale, token, securityProof, reauthFields }: {
       {status?.identity_configured && (
         <>
           <h3>{t.link}</h3>
+          <h4>{t.devices}</h4>
+          {deviceError && <p className="error" role="alert">{t.deviceError}: {deviceError}</p>}
+          {devices && (devices.length ? (
+            <ul>{devices.map((device) => (
+              <li key={device.slot_id_hex}>
+                {device.label || device.platform || device.slot_id_hex.slice(0, 12)}
+                {device.is_this_device ? ` (${t.thisDevice})` : ""}
+                {" · "}<code>{device.slot_id_hex.slice(0, 12)}</code>
+                {device.removal_pending && ` · ${t.removalPending}`}
+                {!device.is_this_device && !device.removal_pending && (
+                  <button type="button" disabled={busy} onClick={() => {
+                    if (window.confirm(t.removalWarning)) void run(async () => {
+                      await post("/devices/remove", await withProof({ slot_id_hex: device.slot_id_hex }));
+                      await pollLink();
+                    });
+                  }}>{t.removeDevice}</button>
+                )}
+              </li>
+            ))}</ul>
+          ) : <p>{t.noDevices}</p>)}
+          {leftoverChats > 0 && <p className="warning">{t.leftoverChats}: {leftoverChats}</p>}
+          <button type="button" onClick={() => setPairingDialog(true)}>
+            {t.pairingDialog}{link?.prompts.length ? ` (${link.prompts.length})` : ""}
+          </button>
+          {pairingDialog && (
+          <NostrDialog title={t.link} closeLabel={t.close} onClose={() => setPairingDialog(false)}>
           <p>{t.linkHelp}</p>
+          <p>{t.reauth}</p>
+          {reauthFields}
+          {message && <p className="error" role="alert">{message}</p>}
           <button type="button" disabled={busy} onClick={() => void run(async () => { await post("/devices/link/start", await withProof()); await pollLink(); })}>{t.start}</button>
           <button type="button" onClick={() => void pollLink()}>{t.refresh}</button>
           {link?.new_device && (
@@ -271,6 +416,8 @@ export function NostrSettings({ locale, token, securityProof, reauthFields }: {
           {(link?.new_device || link?.prompts.length) ? (
             <button type="button" onClick={() => void run(async () => { await post("/devices/link/cancel"); await pollLink(); })}>{t.cancel}</button>
           ) : null}
+          </NostrDialog>
+          )}
 
           <h3>{t.sync}</h3>
           {!status.sync.enabled ? (
@@ -282,7 +429,49 @@ export function NostrSettings({ locale, token, securityProof, reauthFields }: {
             <>
               <p>{t.pending}: {status.sync.pending_outbound} · {t.conflicts}: {status.sync.conflicts} · {t.lastRun}: {status.sync.last_run ?? "–"}</p>
               {status.sync.last_error && <p className="error">{t.error}: {status.sync.last_error}</p>}
-              <button type="button" disabled={busy} onClick={() => void run(async () => { await post("/sync/run"); })}>{t.syncRun}</button>
+              <button type="button" disabled={busy} onClick={() => void run(async () => { await post("/sync/run"); await refreshChat(); })}>{t.syncRun}</button>
+              {status.sync.conflicts > 0 && (
+                <>
+                  <button type="button" disabled={busy} onClick={() => void run(async () => {
+                    setConflicts(await api<Conflict[]>("/nostr/sync/conflicts", {}, token));
+                  })}>{t.showConflicts}</button>
+                  {conflicts && (
+                    <section>
+                      <p>{t.conflictHint}</p>
+                      {conflicts.map((conflict) => (
+                        <div key={conflict.conflict_id}>
+                          <h4>{conflict.patient_id} · {conflict.created_at}</h4>
+                          {conflict.differences.map((difference) => (
+                            <div key={difference.field}>
+                              <strong>{fieldLabels[difference.field] ?? difference.field}</strong>
+                              <p>{t.localValue}: <code>{JSON.stringify(difference.local)}</code></p>
+                              <p>{t.incomingValue}: <code>{JSON.stringify(difference.incoming)}</code></p>
+                            </div>
+                          ))}
+                        </div>
+                      ))}
+                    </section>
+                  )}
+                </>
+              )}
+              <h4>{t.chat}</h4>
+              <p>{t.chatHint}</p>
+              <ol>
+                {chat.map((item) => (
+                  <li key={item.event_id}>
+                    <span>{item.created_at} · {item.direction === "received" ? t.chatReceived : item.sent_at ? t.chatSent : t.chatQueued}</span>
+                    <p>{item.text}</p>
+                  </li>
+                ))}
+              </ol>
+              <label>{t.chatInput}<textarea value={chatText} maxLength={4096} onChange={(event) => setChatText(event.target.value)} /></label>
+              <button type="button" disabled={busy || !chatText.trim()} onClick={() => void run(async () => {
+                await post("/chat/messages", { text: chatText });
+                setChatText("");
+                await refreshChat();
+                await post("/sync/run");
+                await refreshChat();
+              })}>{t.chatSend}</button>
             </>
           )}
         </>

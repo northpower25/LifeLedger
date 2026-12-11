@@ -81,7 +81,7 @@ def handle(cmd: str, args: dict):
                 })
         return {"messages": out}
     if cmd.startswith("device."):
-        return {"new_device": None, "prompts": [], "device_group_stalled": False, "devices": []}
+        return {"new_device": None, "prompts": [], "device_group_stalled": False, "devices": [], "leftover_chats": 0}
     raise_error("unknown_command")
 
 

@@ -361,12 +361,21 @@ impl Host {
             "device.list" => {
                 let account = self.account()?;
                 let devices = self.runtime.linked_devices(&account.label).await?;
+                let leftover_chats = self.runtime.removed_device_leftover_chats(&account.label).await?;
                 Ok(json!({"devices": devices.into_iter().map(|device| json!({
                     "slot_id_hex": device.slot_id_hex,
                     "is_this_device": device.is_this_device,
                     "label": device.label,
                     "platform": device.platform,
-                })).collect::<Vec<_>>()}))
+                    "removal_pending": device.removal_pending,
+                })).collect::<Vec<_>>(), "leftover_chats": leftover_chats}))
+            }
+            "device.remove" => {
+                let account = self.account()?;
+                self.runtime.remove_linked_device(
+                    &account.label, arg(&args, "slot_id_hex")?.to_owned(),
+                ).await?;
+                Ok(json!({}))
             }
             "sync.find_group" => {
                 let account = self.account()?;

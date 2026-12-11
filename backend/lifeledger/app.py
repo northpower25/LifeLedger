@@ -4185,7 +4185,8 @@ def create_app(
                 "resource_id": patient_id,
             })
             _outbox(connection, session.owner_id, session.key, "fhir.updated.v1", patient_id)
-            nostr_sync.record_local_change(connection, session, patient_id, "upsert", resource)
+            if resource != existing:
+                nostr_sync.record_local_change(connection, session, patient_id, "upsert", resource)
         return _patient_dto(resource)
 
     @app.delete(

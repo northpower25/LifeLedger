@@ -113,10 +113,22 @@ def test_patient_changes_sync_between_two_devices(tmp_path):
     assert names == {existing: "Existing", created: "Sync Alice"}
     assert b.post("/api/v1/nostr/sync/run").json()["applied"] == 0  # idempotent
 
+    assert a.put(f"/api/v1/patients/{created}", json=patient_request("Sync Alice")).status_code == 200
+    assert a.post("/api/v1/nostr/sync/run").json()["sent"] == 0
+
     assert a.put(f"/api/v1/patients/{created}", json=patient_request("Sync Alice Renamed")).status_code == 200
     a.post("/api/v1/nostr/sync/run")
     assert b.post("/api/v1/nostr/sync/run").json()["applied"] == 1
     assert b.get(f"/api/v1/patients/{created}").json()["current_name"] == "Sync Alice Renamed"
+
+    same_update = {**patient_request("Sync Alice Renamed"), "gender": "female"}
+    assert a.put(f"/api/v1/patients/{created}", json=same_update).status_code == 200
+    assert b.put(f"/api/v1/patients/{created}", json=same_update).status_code == 200
+    a.post("/api/v1/nostr/sync/run")
+    b.post("/api/v1/nostr/sync/run")
+    a.post("/api/v1/nostr/sync/run")
+    assert a.get("/api/v1/nostr/sync/conflicts").json() == []
+    assert b.get("/api/v1/nostr/sync/conflicts").json() == []
 
     # Concurrent edits are kept as conflict variants, never silently overwritten.
     a.put(f"/api/v1/patients/{created}", json=patient_request("From A"))
@@ -125,7 +137,13 @@ def test_patient_changes_sync_between_two_devices(tmp_path):
     b.post("/api/v1/nostr/sync/run")
     result = b.post("/api/v1/nostr/sync/run")
     assert b.get(f"/api/v1/patients/{created}").json()["current_name"] == "From B"
-    assert len(b.get("/api/v1/nostr/sync/conflicts").json()) == 1
+    response = b.get("/api/v1/nostr/sync/conflicts")
+    assert response.headers["cache-control"] == "no-store"
+    conflicts = response.json()
+    assert len(conflicts) == 1
+    names = next(diff for diff in conflicts[0]["differences"] if diff["field"] == "name")
+    assert names["local"][0]["text"] == "From B"
+    assert names["incoming"][0]["text"] == "From A"
     assert b.get("/api/v1/nostr/status").json()["sync"]["conflicts"] == 1
 
     assert a.delete(f"/api/v1/patients/{existing}").status_code == 204
@@ -159,3 +177,39 @@ def test_invalid_or_non_synthetic_events_are_rejected(tmp_path):
     summary = b.post("/api/v1/nostr/sync/run").json()
     assert summary["rejected"] == 3 and summary["applied"] == 0
     assert b.get("/api/v1/patients").json() == []
+
+
+def test_synthetic_chat_is_queued_and_received_once(tmp_path):
+    a = make_device(tmp_path, "a")
+    b = make_device(tmp_path, "b")
+    assert a.post("/api/v1/nostr/chat/messages", json={"text": "test"}).status_code == 409
+    a.post("/api/v1/nostr/identity/create", json=GOOD)
+    a.post("/api/v1/nostr/sync/enable", json={"mode": "create"})
+    b.post("/api/v1/nostr/sync/enable", json={"mode": "join"})
+    assert a.post("/api/v1/nostr/chat/messages", json={"text": "  "}).status_code in {400, 422}
+    assert a.post("/api/v1/nostr/chat/messages", json={"text": "ü" * 2049}).status_code in {400, 422}
+    sent = a.post("/api/v1/nostr/chat/messages", json={"text": "Hallo vom Testgerät"})
+    assert sent.status_code == 201
+    assert a.get("/api/v1/nostr/chat/messages").json()[0]["sent_at"] is None
+    assert a.post("/api/v1/nostr/sync/run").json()["sent"] == 1
+    assert b.post("/api/v1/nostr/sync/run").status_code == 200
+    received = b.get("/api/v1/nostr/chat/messages")
+    assert received.headers["cache-control"] == "no-store"
+    assert [(item["direction"], item["text"]) for item in received.json()] == [
+        ("received", "Hallo vom Testgerät")
+    ]
+    assert b.post("/api/v1/nostr/sync/run").status_code == 200
+    assert len(b.get("/api/v1/nostr/chat/messages").json()) == 1
+    assert a.get("/api/v1/nostr/chat/messages").json()[0]["sent_at"] is not None
+
+
+def test_removing_device_requires_fresh_mfa(tmp_path):
+    client = make_device(tmp_path, "a")
+    client.post("/api/v1/nostr/identity/create", json=GOOD)
+    slot = "a" * 64
+    assert client.post("/api/v1/nostr/devices/remove", json={
+        "password": PASSWORD, "code": "000000", "slot_id_hex": slot,
+    }).status_code == 401
+    assert client.post("/api/v1/nostr/devices/remove", json={
+        **GOOD, "slot_id_hex": slot,
+    }).status_code == 200

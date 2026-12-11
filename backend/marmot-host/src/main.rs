@@ -40,7 +40,7 @@ fn main() {
             let command = request.get("cmd").and_then(Value::as_str).unwrap_or("");
             let args = request.get("args").cloned().unwrap_or(Value::Null);
             if command == "shutdown" {
-                if let Some(host) = &host {
+                if let Some(host) = host.take() {
                     host.shutdown().await;
                 }
                 reply(&id, Ok(json!({})));
@@ -97,6 +97,9 @@ fn main() {
                 }
                 None => reply(&id, Err(HostError::from("host not initialised"))),
             }
+        }
+        if let Some(host) = host {
+            host.shutdown().await;
         }
     });
 }
