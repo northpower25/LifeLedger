@@ -160,6 +160,26 @@ def _drain(connection: Any, key: bytes, authorize: Policy, project: Project) -> 
                 continue
             if any(state != "accepted" for _, _, state in parents):
                 continue
+            backwards = connection.execute(
+                """WITH RECURSIVE ancestors(id) AS (
+                    SELECT parent_id FROM causal_patient_parents WHERE event_id = ?
+                    UNION
+                    SELECT p.parent_id FROM causal_patient_parents p
+                    JOIN ancestors a ON p.event_id = a.id
+                )
+                SELECT 1 FROM causal_patient_events e JOIN ancestors a ON e.event_id = a.id
+                WHERE e.device_id = ? AND e.device_epoch = ? AND e.stream = ?
+                  AND e.sequence >= ? LIMIT 1""",
+                (event_id, device_id, device_epoch, stream, sequence),
+            ).fetchone()
+            if backwards:
+                connection.execute(
+                    "UPDATE causal_patient_events SET state = 'quarantined' WHERE event_id = ?",
+                    (event_id,),
+                )
+                _quarantine(connection, event_id, canonical, "sequence_not_after_ancestor")
+                progressed = True
+                continue
             if not authorize(deepcopy(event)):
                 continue
             project(connection, deepcopy(event))

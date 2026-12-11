@@ -331,6 +331,11 @@ separaten Testvertrag, **noch nicht den LifeLedger-Sync-Pfad**:
   wird dadurch nicht automatisch freigegeben: Das bleibt Aufgabe des noch
   nicht implementierten Geräte-Enrollments. Bereits angenommene Events und
   andere Streams werden durch die Sperre nicht zurückgerollt.
+- Ein Event darf keine niedrigere oder gleiche Sequenz wie ein kausaler
+  Vorfahre derselben Geräte-Epoch und desselben Streams besitzen. Die Prüfung
+  erfasst auch indirekte Vorfahren über andere Geräte und quarantänisiert
+  Verstöße; bloß außer Reihenfolge empfangene unabhängige Events bleiben
+  zulässig.
 - `causal_patient_projection.py` projiziert die ausdrücklich genannten
   Patientenfelder als verschlüsselte Varianten. Unabhängige Felder werden
   kombiniert, konkurrierende Schreibvorgänge desselben Feldes bleiben

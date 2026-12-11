@@ -232,6 +232,58 @@ def test_cycle_and_cross_resource_parents_cannot_be_applied(stores):
         assert db.execute("SELECT COUNT(*) FROM projected").fetchone()[0] == 1
 
 
+def test_sequence_must_follow_same_device_ancestor_even_across_devices(stores):
+    (a, b), key = stores
+    device, other, epoch, resource = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate(), new_id(), new_id()
+    with transaction(a, key) as db:
+        base = create_baseline(db, key, device, epoch, resource)
+        higher = create_local(
+            db, key, device, epoch, resource, [base["event"]["event_id"]], "update",
+            {"gender": "female"}, authorize=always_authorize, project=project,
+        )
+        middle = create_local(
+            db, key, other, new_id(), resource, [higher["event"]["event_id"]], "update",
+            {"gender": "other"}, authorize=always_authorize, project=project,
+        )
+    backward = copy.deepcopy(higher["event"])
+    backward.update(
+        event_id=new_id(), device_sequence=1,
+        parents=[middle["event"]["event_id"]], changes={"gender": "male"},
+    )
+    # Use an unseen device epoch for the ancestor and descendant, then give
+    # the ancestor a higher sequence so this does not rely on a collision.
+    backward_epoch = new_id()
+    higher_event = copy.deepcopy(higher["event"])
+    higher_event.update(device_epoch=backward_epoch, device_sequence=3)
+    higher = sign_event(higher_event, device)
+    middle_event = copy.deepcopy(middle["event"])
+    middle = sign_event(middle_event, other)
+    backward["device_epoch"] = backward_epoch
+    backward = sign_event(backward, device)
+    with transaction(b, key) as db:
+        assert receive(db, key, backward, authorize=always_authorize, project=project) == "pending"
+        assert receive(db, key, middle, authorize=always_authorize, project=project) == "pending"
+        assert receive(db, key, higher, authorize=always_authorize, project=project) == "pending"
+        assert receive(db, key, base, authorize=always_authorize, project=project) == "accepted"
+        assert db.execute("SELECT state FROM causal_patient_events WHERE event_id = ?",
+                          (backward["event"]["event_id"],)).fetchone()[0] == "quarantined"
+        assert db.execute("SELECT reason FROM causal_patient_quarantine WHERE event_id = ?",
+                          (backward["event"]["event_id"],)).fetchone()[0] == "sequence_not_after_ancestor"
+        assert db.execute("SELECT COUNT(*) FROM projected").fetchone()[0] == 3
+
+
+def test_independent_events_accept_reordered_device_sequences(stores):
+    (a, b), key = stores
+    device, epoch = Ed25519PrivateKey.generate(), new_id()
+    with transaction(a, key) as db:
+        first = create_baseline(db, key, device, epoch, new_id())
+        second = create_baseline(db, key, device, epoch, new_id())
+    with transaction(b, key) as db:
+        assert receive(db, key, second, authorize=always_authorize, project=project) == "accepted"
+        assert receive(db, key, first, authorize=always_authorize, project=project) == "accepted"
+        assert db.execute("SELECT COUNT(*) FROM projected").fetchone()[0] == 2
+
+
 def test_rejects_unauthorized_event_and_requires_transaction(stores):
     (a, b), key = stores
     with transaction(a, key) as db:
