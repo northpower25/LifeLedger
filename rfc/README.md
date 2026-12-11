@@ -18,6 +18,7 @@ Current platform proposals include:
 - [RFC-0008: Family & Delegation Model](0008-family-and-delegation-model.md)
 - [RFC-0009: Marketplace Governance & Trust](0009-marketplace-governance-and-trust-framework.md)
 - [RFC-0010: Zero-Knowledge Sync & Recovery](0010-zero-knowledge-sync-and-recovery-framework.md)
+- [RFC-0010A: Nostr Sync](RFC-0010A-NOSTR-SYNC.md)
 - [RFC-0011: AI Provider & Health Twin](0011-ai-provider-framework-and-health-twin-architecture.md)
 - [RFC-0012: Sustainability, Governance & Operations](0012-sustainability-governance-and-operations.md)
 - [RFC-0013: VitaFabric Data Contracts & FHIR Governance](0013-vitafabric-data-contracts-and-fhir-governance.md)
@@ -27,6 +28,7 @@ Current platform proposals include:
 - [RFC-0017: Event Schemas & Messaging Contracts](0017-event-schemas-and-messaging-contracts.md)
 - [RFC-0018: Identity & Consent APIs](0018-identity-and-consent-apis.md)
 - [RFC-0019: Plugin APIs & SDK Contracts](0019-plugin-apis-and-sdk-contracts.md)
+- [RFC-0021: Kausale Versionierung und Zeitnachweise](0021-causal-versioning-and-time-evidence.md)
 
 The RFCs remain drafts, not accepted architecture or evidence of implemented
 capabilities. The decisions in the [consistency review](../docs/review/rfc-consistency-review.md)

@@ -15,6 +15,13 @@ $sidecar = Join-Path $env:ProgramFiles "LifeLedger/lifeledger-api/lifeledger-api
 if (!(Test-Path $desktop) -or !(Test-Path $sidecar)) {
     throw "Installed desktop or sidecar is missing."
 }
+$marmotHost = Join-Path $env:ProgramFiles "LifeLedger/lifeledger-api/lifeledger-marmot-host.exe"
+if (!(Test-Path $marmotHost)) { throw "Installed Marmot host is missing." }
+$probe = '{"id":1,"cmd":"relay.probe","args":{"relays":["wss://relay.invalid"]}}' + "`n" + '{"id":2,"cmd":"shutdown"}'
+$probeOutput = $probe | & $marmotHost
+if ($LASTEXITCODE -ne 0 -or -not ($probeOutput -match '"ok":true')) {
+    throw "Installed Marmot host did not answer: $probeOutput"
+}
 
 $env:LIFELEDGER_DATABASE = Join-Path $env:RUNNER_TEMP "lifeledger-smoke-$([guid]::NewGuid()).sqlite3"
 if ($env:LIFELEDGER_SQLCIPHER_CRYPTO_DLL) {

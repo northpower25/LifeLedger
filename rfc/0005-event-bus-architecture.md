@@ -27,6 +27,18 @@ Deployment-Komponenten
 
 Der Event Bus ist Bestandteil des Core Runtime.
 
+Der lokale Event Bus bleibt unabhängig von Netzwerk und NOSTR. Ein optionaler
+Marmot-Sync-Adapter ist ein separater Consumer/Producer und ersetzt weder den
+lokalen Bus noch dessen Autorisierungs-, Persistenz- und Auditpflichten.
+Lokale Events enthalten keine Gesundheitsinhalte; die Übertragung fachlicher
+Sync-Objekte benötigt einen eigenen versionierten VitaFabric-Vertrag.
+Ein Zwei-Windows-Testclient überträgt bereits synthetische Patientenressourcen;
+dies ist kein vollständiger fachlicher Event-Store und keine Freigabe für
+echte Gesundheitsdaten. Der vorgeschlagene getrennte VitaFabric-Event-Store
+mit Kausalität und Replay ist in
+[RFC-0021](0021-causal-versioning-and-time-evidence.md) beschrieben;
+zum Transport siehe [RFC-0010A](RFC-0010A-NOSTR-SYNC.md).
+
 Er stellt sicher:
 
 - Entkopplung von Komponenten

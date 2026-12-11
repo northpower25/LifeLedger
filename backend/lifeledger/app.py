@@ -19,6 +19,7 @@ from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from functools import wraps
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Annotated, Any, Callable, Iterator, Literal, ParamSpec, TypeVar
 
 import pyotp
@@ -101,6 +102,7 @@ from .totp import totp_step as _totp_step
 from .hello_challenge import HelloChallenges
 from .identity_store import IdentityStore, IdentityStoreError
 from .passkey_verification import PasskeyCeremonies, PasskeyCredential
+from . import nostr_sync
 from .windows_key_wrapper import (
     WindowsKeyWrapperError,
     create_windows_dek_envelope,
@@ -4098,6 +4100,7 @@ def create_app(
         with transaction(db_path) as connection:
             _authorize(connection, session, "Patient", "write")
             _record_resource(connection, session, "Patient", patient_id, None, resource)
+            nostr_sync.record_local_change(connection, session, patient_id, "upsert", resource)
         return _patient_dto(resource)
 
     @app.get(
@@ -4182,6 +4185,8 @@ def create_app(
                 "resource_id": patient_id,
             })
             _outbox(connection, session.owner_id, session.key, "fhir.updated.v1", patient_id)
+            if resource != existing:
+                nostr_sync.record_local_change(connection, session, patient_id, "upsert", resource)
         return _patient_dto(resource)
 
     @app.delete(
@@ -4214,6 +4219,7 @@ def create_app(
                     "resource_id": patient_id,
                 })
                 _outbox(connection, session.owner_id, session.key, "fhir.deleted.v1", patient_id)
+                nostr_sync.record_local_change(connection, session, patient_id, "tombstone", None)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.post(
@@ -6141,6 +6147,21 @@ def create_app(
         return schema
 
     app.openapi = custom_openapi
+    nostr_sync.install_nostr(app, SimpleNamespace(
+        SessionDependency=SessionDependency,
+        SecurityReauthRequest=SecurityReauthRequest,
+        IdentityStore=IdentityStore,
+        PatientCreate=PatientCreate,
+        build_patient_resource=_build_patient_resource,
+        seal_resource=_seal_resource,
+        open_resource=_open_resource,
+        audit=_audit,
+        check_session=_check_session,
+        verify_session_reauthentication=verify_session_reauthentication,
+        transaction=transaction,
+        db_path=db_path,
+        identity_path=identity_path,
+    ))
     return app
 
 

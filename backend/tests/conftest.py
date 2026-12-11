@@ -6,7 +6,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 @pytest.fixture(autouse=True)
 def use_test_identity_protection_on_non_windows(monkeypatch, request):
-    if os.name == "nt" or request.path.name != "test_api.py":
+    if os.name == "nt" or request.path.name not in {"test_api.py", "test_nostr_sync.py"}:
         return
 
     import lifeledger.identity_store as identity_store

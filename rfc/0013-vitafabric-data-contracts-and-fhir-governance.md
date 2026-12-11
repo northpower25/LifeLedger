@@ -34,6 +34,12 @@ Keine Anwendung, Integration, KI-Komponente
 oder Erweiterung darf Gesundheitsdaten
 an VitaFabric vorbei lesen oder schreiben.
 
+Der Entwurf für fachliche Event-Versionierung, kausale Eltern, Replay und
+Zeitqualität steht in [RFC-0021](0021-causal-versioning-and-time-evidence.md).
+Er beschreibt eine künftige VitaFabric-Fähigkeit, nicht bereits vorhandene
+vollständige Versionshistorie oder FHIR-Abdeckung. Vertragsversionierung und
+Versionen einzelner fachlicher Änderungen sind getrennt zu behandeln.
+
 ---
 
 ## 2. Ziele

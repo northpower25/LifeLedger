@@ -24,6 +24,12 @@ erhalten; diese Anforderungen sind noch nicht implementiert.
 | V4 – Connector- und Sync-Verträge | Sichere VitaFabric-eigene Connector- und Storage-Erweiterungspunkte, synthetischen Referenz-Connector und später optionale externe Integration entwickeln; Abhängigkeit: freigegebene [Plugin-Verträge](plugins.md). Hybrid-Sync und Konfliktlösung gemäß RFC-0010 konkretisieren. | Konformitätssuite für Mapping, Validierung, Herkunft, idempotenten Import, Abbruch, Konflikte, Consent-Widerruf und Ausfälle; nachweisen, dass Erweiterungen Datenbank und Consent-Prüfungen nicht umgehen. Offline-Verhalten testen. |
 | V5 – Interoperabilität erweitern | Weitere Ressourcen/Profile und standardisierte Exporte auf Grundlage konkreter Nutzerfälle und Kompatibilitätsregeln. | FHIR-Validierung gegen dokumentierte Profile, Roundtrip- und Regressionstests sowie unabhängige Interoperabilitätsprüfung vor entsprechenden Aussagen. |
 
+Für den nächsten fachlichen Sync-Ausbau ist
+[S-025](sprints/Sprint-S025-KAUSALE-VERSIONIERUNG-ZEITNACHWEISE.md) zur
+kausalen Versionierung und Zeitqualität vor der Fortsetzung von S-024
+vorgesehen. Der bestehende synthetische Testclient ist davon getrennt zu
+betrachten und belegt noch keine vollständige VitaFabric-Ereignishistorie.
+
 ## Offene Fragen und Vorschläge
 
 - Für die sechs Ressourcen gemäß RFC-0013 ist der HL7 FHIR Validator

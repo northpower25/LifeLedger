@@ -5,6 +5,13 @@ the synthetic-data Owner/MFA and Health Record screens. Packaged UI requests
 are proxied through Rust Tauri commands; the API is never called directly by
 the WebView.
 
+The NOSTR/Marmot settings entry currently shows a security warning only.
+Identity creation, relay configuration, device pairing and synchronization
+are not yet available. An `nsec` grants control of the NOSTR identity; never
+share it or store it unencrypted. If a shared `nsec` is compromised on one
+device, removing that device from an MLS group does not replace the identity
+key. Rotate the identity and re-establish trust on all devices.
+
 On Windows, build the local API sidecar, then start the desktop shell:
 
 ```powershell

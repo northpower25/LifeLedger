@@ -85,6 +85,17 @@ Third Party Dependency
 
 Local operation is mandatory. 
 
+## Proposed sync boundary
+
+The approved V1 contract remains local. A future NOSTR transport is an
+optional adapter, not a replacement for the local bus or its delivery,
+authorization and audit requirements. The proposed two-Windows Marmot/MLS
+experiment targets synthetic Patient records only; it does not approve
+distributed replay, health-data payloads in the local bus, or real health-data
+synchronization. A separately versioned sync contract and security review
+are required for the proposed Patient data path.
+See [RFC-0010A](../../rfc/RFC-0010A-NOSTR-SYNC.md).
+
 ---
 
 # Architectural Principles
@@ -908,3 +919,12 @@ Event Bus implementation is compliant when:
 - Security requirements met
 - Synthetic event suite passes
 - Backup/Restore verified
+
+---
+
+# Anhang: NOSTR-Testsync (nicht Teil des lokalen Event-Bus)
+
+Der Patienten-Sync-Testvertrag `lifeledger.patient.v1` ist von diesem lokalen
+Event-Bus-Vertrag getrennt, überträgt ausschließlich synthetische Daten über
+Marmot und ist in `docs/implementation/nostr-zwei-rechner-test.md` beschrieben.
+Lokale Events bleiben frei von Gesundheitsdaten und Secrets.

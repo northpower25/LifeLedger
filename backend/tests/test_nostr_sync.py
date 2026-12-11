@@ -1,0 +1,215 @@
+import json
+import sys
+from pathlib import Path
+
+import pyotp
+import pytest
+from fastapi.testclient import TestClient
+
+import lifeledger.identity_store as identity_module
+from lifeledger.app import create_app
+from test_api import patient_request, PASSWORD
+
+FAKE_HOST = Path(__file__).with_name("fake_marmot_host.py")
+GOOD = {"password": PASSWORD, "code": "123456"}
+
+
+@pytest.fixture(autouse=True)
+def fake_host(monkeypatch, tmp_path):
+    monkeypatch.setenv(
+        "LIFELEDGER_MARMOT_HOST", json.dumps([sys.executable, str(FAKE_HOST)])
+    )
+    monkeypatch.setenv("FAKE_MARMOT_BUS", str(tmp_path / "bus.jsonl"))
+    original = identity_module.IdentityStore.verify_and_consume_totp
+
+    def accept_test_code(self, code, *args, **kwargs):
+        return code == "123456" or original(self, code, *args, **kwargs)
+
+    monkeypatch.setattr(identity_module.IdentityStore, "verify_and_consume_totp", accept_test_code)
+
+
+def make_device(tmp_path, name):
+    directory = tmp_path / name
+    directory.mkdir()
+    client = TestClient(create_app(directory / "lifeledger.sqlite3", dev_api=True))
+    setup = client.post(
+        "/api/v1/owner/setup", json={"display_name": "Synthetic Owner", "password": PASSWORD}
+    )
+    assert setup.status_code == 201
+    confirmation = client.post("/api/v1/owner/setup/confirm", json={
+        "password": PASSWORD, "code": pyotp.TOTP(setup.json()["totp_secret"]).now()})
+    assert confirmation.status_code == 200
+    client.headers["Authorization"] = f"Bearer {confirmation.json()['access_token']}"
+    return client
+
+
+def test_identity_actions_require_reauthentication_and_hide_secrets(tmp_path):
+    client = make_device(tmp_path, "a")
+    denied = client.post("/api/v1/nostr/identity/create", json={"password": PASSWORD, "code": "000000"})
+    assert denied.status_code == 401
+    assert client.post("/api/v1/nostr/identity/create", json={}).status_code in {400, 401}
+
+    created = client.post("/api/v1/nostr/identity/create", json=GOOD)
+    assert created.status_code == 200, created.text
+    hint = created.json()["npub_hint"]
+    status_body = client.get("/api/v1/nostr/status").json()
+    assert status_body["identity_configured"] is True
+    assert status_body["npub_hint"] == hint and "nsec" not in str(status_body)
+
+    assert client.post("/api/v1/nostr/identity/reveal", json={"password": PASSWORD}).status_code in {400, 401}
+    revealed = client.post("/api/v1/nostr/identity/reveal", json=GOOD)
+    assert revealed.status_code == 200
+    assert revealed.headers["cache-control"] == "no-store"
+    assert revealed.json()["nsec"].startswith("nsec1")
+    assert client.post("/api/v1/nostr/identity/create", json=GOOD).status_code == 409
+
+
+def test_relay_list_is_extensible_reducible_and_checked(tmp_path):
+    client = make_device(tmp_path, "a")
+    relays = client.get("/api/v1/nostr/relays").json()
+    assert len(relays) >= 3 and all(r["url"].startswith("wss://") for r in relays)
+
+    assert client.post("/api/v1/nostr/relays", json={**GOOD, "url": "ws://insecure.example"}).status_code in {400, 422}
+    assert client.post("/api/v1/nostr/relays", json={"password": PASSWORD, "code": "000000", "url": "wss://x.example"}).status_code == 401
+    added = client.post("/api/v1/nostr/relays", json={**GOOD, "url": "wss://down.example"})
+    assert added.status_code == 201
+    checked = {r["url"]: r for r in client.post("/api/v1/nostr/relays/check").json()}
+    assert checked["wss://down.example"]["status"] == "offline"
+    assert any(r["status"] == "connected" for r in checked.values())
+
+    removed = client.post("/api/v1/nostr/relays/remove", json={**GOOD, "url": "wss://down.example"})
+    assert removed.status_code == 200
+    assert all(r["url"] != "wss://down.example" for r in removed.json())
+    for relay in removed.json()[:-1]:
+        client.post("/api/v1/nostr/relays/remove", json={**GOOD, "url": relay["url"]})
+    last = client.get("/api/v1/nostr/relays").json()
+    assert len(last) == 1
+    assert client.post("/api/v1/nostr/relays/remove", json={**GOOD, "url": last[0]["url"]}).status_code == 409
+
+
+def test_patient_changes_sync_between_two_devices(tmp_path):
+    a = make_device(tmp_path, "a")
+    b = make_device(tmp_path, "b")
+    assert a.post("/api/v1/nostr/identity/create", json=GOOD).status_code == 200
+    exported = a.post("/api/v1/nostr/identity/export", json={**GOOD, "export_passphrase": "correct horse battery"})
+    assert exported.status_code == 200
+    wrong = b.post("/api/v1/nostr/identity/import", json={
+        **GOOD, "ncryptsec": exported.json()["ncryptsec"], "export_passphrase": "wrong passphrase!!"})
+    assert wrong.status_code == 409
+    imported = b.post("/api/v1/nostr/identity/import", json={
+        **GOOD, "ncryptsec": exported.json()["ncryptsec"], "export_passphrase": "correct horse battery"})
+    assert imported.status_code == 200
+    assert imported.json()["npub_hint"] == a.get("/api/v1/nostr/status").json()["npub_hint"]
+
+    existing = a.post("/api/v1/patients", json=patient_request("Existing")).json()["id"]
+    assert a.post("/api/v1/nostr/sync/enable", json={"mode": "create"}).status_code == 200
+    assert b.post("/api/v1/nostr/sync/enable", json={"mode": "join"}).status_code == 200
+    created = a.post("/api/v1/patients", json=patient_request("Sync Alice")).json()["id"]
+
+    assert a.post("/api/v1/nostr/sync/run").json()["sent"] == 2
+    received = b.post("/api/v1/nostr/sync/run").json()
+    assert received["applied"] == 2
+    names = {p["id"]: p["current_name"] for p in b.get("/api/v1/patients").json()}
+    assert names == {existing: "Existing", created: "Sync Alice"}
+    assert b.post("/api/v1/nostr/sync/run").json()["applied"] == 0  # idempotent
+
+    assert a.put(f"/api/v1/patients/{created}", json=patient_request("Sync Alice")).status_code == 200
+    assert a.post("/api/v1/nostr/sync/run").json()["sent"] == 0
+
+    assert a.put(f"/api/v1/patients/{created}", json=patient_request("Sync Alice Renamed")).status_code == 200
+    a.post("/api/v1/nostr/sync/run")
+    assert b.post("/api/v1/nostr/sync/run").json()["applied"] == 1
+    assert b.get(f"/api/v1/patients/{created}").json()["current_name"] == "Sync Alice Renamed"
+
+    same_update = {**patient_request("Sync Alice Renamed"), "gender": "female"}
+    assert a.put(f"/api/v1/patients/{created}", json=same_update).status_code == 200
+    assert b.put(f"/api/v1/patients/{created}", json=same_update).status_code == 200
+    a.post("/api/v1/nostr/sync/run")
+    b.post("/api/v1/nostr/sync/run")
+    a.post("/api/v1/nostr/sync/run")
+    assert a.get("/api/v1/nostr/sync/conflicts").json() == []
+    assert b.get("/api/v1/nostr/sync/conflicts").json() == []
+
+    # Concurrent edits are kept as conflict variants, never silently overwritten.
+    a.put(f"/api/v1/patients/{created}", json=patient_request("From A"))
+    b.put(f"/api/v1/patients/{created}", json=patient_request("From B"))
+    a.post("/api/v1/nostr/sync/run")
+    b.post("/api/v1/nostr/sync/run")
+    result = b.post("/api/v1/nostr/sync/run")
+    assert b.get(f"/api/v1/patients/{created}").json()["current_name"] == "From B"
+    response = b.get("/api/v1/nostr/sync/conflicts")
+    assert response.headers["cache-control"] == "no-store"
+    conflicts = response.json()
+    assert len(conflicts) == 1
+    names = next(diff for diff in conflicts[0]["differences"] if diff["field"] == "name")
+    assert names["local"][0]["text"] == "From B"
+    assert names["incoming"][0]["text"] == "From A"
+    assert b.get("/api/v1/nostr/status").json()["sync"]["conflicts"] == 1
+
+    assert a.delete(f"/api/v1/patients/{existing}").status_code == 204
+    a.post("/api/v1/nostr/sync/run")
+    b.post("/api/v1/nostr/sync/run")
+    assert b.get(f"/api/v1/patients/{existing}").json()["active"] is False
+
+
+def test_invalid_or_non_synthetic_events_are_rejected(tmp_path):
+    a = make_device(tmp_path, "a")
+    b = make_device(tmp_path, "b")
+    a.post("/api/v1/nostr/identity/create", json=GOOD)
+    a.post("/api/v1/nostr/sync/enable", json={"mode": "create"})
+    b.post("/api/v1/nostr/sync/enable", json={"mode": "join"})
+    bus = Path(__import__("os").environ["FAKE_MARMOT_BUS"])
+    import json
+
+    base = {"v": 1, "kind": "lifeledger.patient.v1", "origin": "other-device", "op": "upsert",
+            "patient_id": "11111111-1111-1111-1111-111111111111", "rev": 1, "base_rev": 0,
+            "resource": {"resourceType": "Patient", "name": [{"use": "official", "text": "X"}],
+                         "birthDate": "1990-01-01", "gender": "other"}}
+    lines = [
+        {**base, "event_id": "evt-non-synthetic-1", "synthetic": False},
+        {**base, "event_id": "evt-bad-revision-1", "synthetic": True, "rev": 5, "base_rev": 0},
+        {**base, "event_id": "evt-future-birth-1", "synthetic": True,
+         "resource": {**base["resource"], "birthDate": "2999-01-01"}},
+    ]
+    with bus.open("a") as handle:
+        for event in lines:
+            handle.write(json.dumps({"from": "elsewhere", "plaintext": json.dumps(event)}) + "\n")
+    summary = b.post("/api/v1/nostr/sync/run").json()
+    assert summary["rejected"] == 3 and summary["applied"] == 0
+    assert b.get("/api/v1/patients").json() == []
+
+
+def test_synthetic_chat_is_queued_and_received_once(tmp_path):
+    a = make_device(tmp_path, "a")
+    b = make_device(tmp_path, "b")
+    assert a.post("/api/v1/nostr/chat/messages", json={"text": "test"}).status_code == 409
+    a.post("/api/v1/nostr/identity/create", json=GOOD)
+    a.post("/api/v1/nostr/sync/enable", json={"mode": "create"})
+    b.post("/api/v1/nostr/sync/enable", json={"mode": "join"})
+    assert a.post("/api/v1/nostr/chat/messages", json={"text": "  "}).status_code in {400, 422}
+    assert a.post("/api/v1/nostr/chat/messages", json={"text": "ü" * 2049}).status_code in {400, 422}
+    sent = a.post("/api/v1/nostr/chat/messages", json={"text": "Hallo vom Testgerät"})
+    assert sent.status_code == 201
+    assert a.get("/api/v1/nostr/chat/messages").json()[0]["sent_at"] is None
+    assert a.post("/api/v1/nostr/sync/run").json()["sent"] == 1
+    assert b.post("/api/v1/nostr/sync/run").status_code == 200
+    received = b.get("/api/v1/nostr/chat/messages")
+    assert received.headers["cache-control"] == "no-store"
+    assert [(item["direction"], item["text"]) for item in received.json()] == [
+        ("received", "Hallo vom Testgerät")
+    ]
+    assert b.post("/api/v1/nostr/sync/run").status_code == 200
+    assert len(b.get("/api/v1/nostr/chat/messages").json()) == 1
+    assert a.get("/api/v1/nostr/chat/messages").json()[0]["sent_at"] is not None
+
+
+def test_removing_device_requires_fresh_mfa(tmp_path):
+    client = make_device(tmp_path, "a")
+    client.post("/api/v1/nostr/identity/create", json=GOOD)
+    slot = "a" * 64
+    assert client.post("/api/v1/nostr/devices/remove", json={
+        "password": PASSWORD, "code": "000000", "slot_id_hex": slot,
+    }).status_code == 401
+    assert client.post("/api/v1/nostr/devices/remove", json={
+        **GOOD, "slot_id_hex": slot,
+    }).status_code == 200
