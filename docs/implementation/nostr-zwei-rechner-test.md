@@ -93,6 +93,9 @@ Nachricht (JSON, max. 60 KB) in einer Marmot-Gruppe des gemeinsamen Kontos:
 - Zu große ausgehende Events bleiben in der Warteschlange und stoppen den
   Sync-Lauf sichtbar mit `sync_event_too_large`; sie gelten nicht als
   übertragen. Eine automatische Aufteilung gibt es noch nicht.
+- Wenn kein Relay eine Veröffentlichung bestätigt, bleibt das Event zur
+  Wiederholung vorgemerkt und der Lauf meldet `sync_publish_failed`. Eine
+  erfolgreiche Veröffentlichung belegt weiterhin nicht die Zustellung.
 - Patientenänderungen werden weiterhin als vollständige Patientenressource
   übertragen; eine feldweise Zusammenführung ist noch nicht implementiert.
 - Chat-Nachrichten verwenden den getrennten Nachrichtentyp

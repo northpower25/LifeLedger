@@ -68,6 +68,8 @@ def handle(cmd: str, args: dict):
         found = any("group" in m for m in messages())
         return {"group_id_hex": group if found else None}
     if cmd == "sync.send":
+        if os.environ.get("FAKE_MARMOT_FAIL_SEND") == "1":
+            return {"published": 0, "message_ids": []}
         with bus.open("a") as handle_:
             handle_.write(json.dumps({"from": str(home), "plaintext": args["payload"]}) + "\n")
         return {"published": 1, "message_ids": ["x"]}

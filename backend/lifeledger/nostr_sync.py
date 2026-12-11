@@ -657,7 +657,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     raise HTTPException(status.HTTP_409_CONFLICT, "sync_event_too_large")
                 sent = host("sync.send", {"group_id_hex": group, "payload": text})
                 if not sent.get("published"):
-                    break
+                    raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "sync_publish_failed")
                 with transaction(db_path) as connection:
                     connection.execute(
                         "UPDATE nostr_sync_outbox SET sent_at = ? WHERE event_id = ?",
@@ -674,7 +674,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 event = decrypt_json(session.key, row["payload"], f"nostr_chat:{row['event_id']}".encode())
                 sent = host("sync.send", {"group_id_hex": group, "payload": json.dumps(event)})
                 if not sent.get("published"):
-                    break
+                    raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "sync_publish_failed")
                 with transaction(db_path) as connection:
                     connection.execute(
                         "UPDATE nostr_chat_messages SET sent_at = ? WHERE event_id = ?",

@@ -211,6 +211,24 @@ def test_oversized_outbox_event_is_visible_and_remains_pending(tmp_path, monkeyp
     assert not sync["last_error"]
 
 
+def test_unpublished_patient_event_is_reported_and_retried(tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_MARMOT_FAIL_SEND", "1")
+    a = make_device(tmp_path, "a")
+    assert a.post("/api/v1/nostr/identity/create", json=GOOD).status_code == 200
+    assert a.post("/api/v1/nostr/sync/enable", json={"mode": "create"}).status_code == 200
+    assert a.post("/api/v1/patients", json=patient_request("Synthetic")).status_code == 201
+    response = a.post("/api/v1/nostr/sync/run")
+    assert response.status_code == 503
+    assert response.json()["detail"] == "sync_publish_failed"
+    sync = a.get("/api/v1/nostr/status").json()["sync"]
+    assert sync["pending_outbound"] == 1
+    assert sync["last_error"] == "sync_publish_failed"
+    monkeypatch.delenv("FAKE_MARMOT_FAIL_SEND")
+    a.app.state.marmot_bridge.stop()
+    assert a.post("/api/v1/nostr/sync/run").json()["sent"] == 1
+    assert a.get("/api/v1/nostr/status").json()["sync"]["pending_outbound"] == 0
+
+
 def test_revoked_patient_consent_stops_outgoing_sync_and_keeps_outbox(tmp_path):
     a = make_device(tmp_path, "a")
     assert a.post("/api/v1/nostr/identity/create", json=GOOD).status_code == 200
