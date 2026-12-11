@@ -67,7 +67,9 @@ def _now() -> str:
 
 
 def ensure_tables(connection: Any) -> None:
-    connection.executescript(DDL)
+    for statement in DDL.split(";"):
+        if statement.strip():
+            connection.execute(statement)
 
 
 def _state_get(connection: Any, key: str) -> str | None:
@@ -647,7 +649,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 event = decrypt_json(session.key, row["payload"], f"nostr_outbox:{row['event_id']}".encode())
                 text = json.dumps(event, separators=(",", ":"), sort_keys=True)
                 if len(text.encode()) > MAX_SYNC_BYTES:
-                    continue
+                    raise HTTPException(status.HTTP_409_CONFLICT, "sync_event_too_large")
                 sent = host("sync.send", {"group_id_hex": group, "payload": text})
                 if not sent.get("published"):
                     break

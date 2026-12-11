@@ -85,6 +85,9 @@ Nachricht (JSON, max. 60 KB) in einer Marmot-Gruppe des gemeinsamen Kontos:
 - `base_rev` ≠ lokale Revision → Konfliktvariante, kein Überschreiben.
 - Events ohne `synthetic:true`, mit ungültiger Ressource oder zu groß werden
   abgelehnt. Es werden keine Dokumente/Anhänge übertragen.
+- Zu große ausgehende Events bleiben in der Warteschlange und stoppen den
+  Sync-Lauf sichtbar mit `sync_event_too_large`; sie gelten nicht als
+  übertragen. Eine automatische Aufteilung gibt es noch nicht.
 - Patientenänderungen werden weiterhin als vollständige Patientenressource
   übertragen; eine feldweise Zusammenführung ist noch nicht implementiert.
 - Chat-Nachrichten verwenden den getrennten Nachrichtentyp
