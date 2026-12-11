@@ -281,3 +281,18 @@ nicht an den fachlichen Store oder den Nostr-Sync angeschlossen und ersetzt
 keine Schema-, Integritäts-, Ressourcen- oder Autorisierungsprüfung. Der
 Aufrufer muss die Größe des Graphen begrenzen. Eine Event-Annahme oder
 vollständige Synchronisation folgt daraus nicht.
+
+`backend/lifeledger/causal_patient_simulator.py` ergänzt einen isolierten
+In-Memory-Simulator für synthetische Patienten-Feldänderungen. Er bildet
+kausale Vorgänger und parallele Varianten ab, führt unabhängige Feldänderungen
+zusammen und behandelt Listen atomar. Fehlende Vorfahren bleiben ausstehend;
+eine Projektion mit ausstehenden Events ist nicht vollständig. Die Eingabe
+ist auf 1024 Events, 32 Parents je Event und 60.000 Bytes je Änderung
+begrenzt; bei vielen konkurrierenden Änderungen wächst der Vergleichsaufwand
+quadratisch. Für größere Historien wäre ein separat geprüfter Ansatz nötig.
+Auch gleichlautende nebenläufige Änderungen desselben Feldes bleiben mangels
+freigegebener Zusammenführungsregel als Varianten erhalten.
+Die Tests simulieren zwei Zustellreihenfolgen, nicht zwei persistente Stores.
+Der Simulator ist nicht in Anwendung oder Sync eingebunden und validiert
+weder Inhalte noch Identität, Autorisierung oder Integrität. Tombstones,
+Restore, Migration und persistente Deduplizierung sind nicht implementiert.
