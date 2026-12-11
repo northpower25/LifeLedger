@@ -18,6 +18,12 @@ serialisierte Event-Envelope verwendet `event_category`, `event_name` und
 `event_version` als Ganzzahl; `event_type` folgt dem Format
 `<category>.<name>.v<version>`.
 
+Der verpflichtende UTC-`timestamp` des bestehenden lokalen Bus-Envelopes ist
+eine Gerätezeitangabe, kein Kausalitäts- oder Zeitbeweis. Der getrennte
+fachliche Event-Store und optionale Zeitbelege sind ein Entwurf in
+[RFC-0021](0021-causal-versioning-and-time-evidence.md); sie führen
+rückwirkend keine zusätzlichen Pflichtfelder im Bus-Vertrag v1 ein.
+
 ```json
 {
   "event_id": "",
@@ -83,7 +89,8 @@ JSON-Schema, Producer, berechtigte Consumer und Retentionzweck zu.
 Vor Nutzung sind maschinenlesbare JSON-Schemas mit festgelegtem Dialekt,
 Formatprüfung und synthetischen Positiv-/Negativfixtures unter
 `specifications/` zu veröffentlichen. Die obige Illustration ist kein Schema;
-das konkrete ID-Format und Pflicht-Korrelationsfelder sind noch zu beschließen.
+das ID-Format und Pflicht-Korrelationsfelder weiterer Verträge sind gesondert
+zu beschließen; der bestehende lokale Bus-Vertrag v1 nennt UUIDv7.
 Die sechs Slice-Eventtypen sind in RFC-0005 benannt, ihre ausführbaren Schemas
 und Producer-/Consumer-Verträge fehlen.
 

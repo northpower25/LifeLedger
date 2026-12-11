@@ -25,6 +25,13 @@ Es legt fest:
 
 Alle Datenzugriffe innerhalb von LifeLedger, VitaFabric, LifeWeaver und Plugins müssen dieses Modell verwenden. Gesundheitsdaten dürfen niemals außerhalb dieses Modells freigegeben werden. Die Notwendigkeit eines gemeinsamen Identity-&-Consent-Layers ergibt sich direkt aus der Plattformvision, den Roadmaps und den gemeinsamen Plattformfähigkeiten.
 
+Für zeitabhängige Einwilligungen, Delegationen und Notfallzugriffe sind
+Fail-Closed-Entscheidungen bei unbekannter oder unzuverlässiger Zeit noch
+festzulegen. [RFC-0021](0021-causal-versioning-and-time-evidence.md) beschreibt
+getrennte Zeitqualität und optionale, asynchrone RFC-3161-Belege; ein solcher
+Beleg ersetzt weder Autorisierung noch Consent, belegt keinen Urheber und
+darf ohne eigene Freigabe keine externe Übermittlung auslösen.
+
 ---
 
 ## 2. Ziele

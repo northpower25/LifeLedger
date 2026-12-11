@@ -25,6 +25,15 @@ den Produktivbetrieb oder echte Gesundheitsdaten. Die angesetzten 4 Wochen und
 89 Story Points müssen nach dem frühen Bibliotheks- und Plattform-Spike
 validiert werden.
 
+**Aktuelle Abhängigkeit:** Ein synthetischer Marmot-Testclient mit
+ressourcenbasierter Patientenübertragung ist bereits vorhanden. Bevor die
+fachliche Synchronisation auf kausale Events, Replay und sichere Merges
+erweitert wird, ist der vorgeschaltete
+[Sprint S-025](Sprint-S025-KAUSALE-VERSIONIERUNG-ZEITNACHWEISE.md)
+mit den dafür notwendigen Gates umzusetzen. Die höhere Sprintnummer ändert
+diese Reihenfolge nicht. Danach ist die Integration gesondert auf zwei
+Windows-Geräten mit synthetischen Daten abzunehmen.
+
 ---
 
 # Epic
@@ -259,7 +268,12 @@ Das unmittelbare Ziel ist White Noise mit Marmot als NOSTR-Gruppenprotokoll und 
 
 ## Werden Vector Clocks benötigt?
 
-**Antwort:** Für den MVP mit expliziter Konflikterkennung und ohne CRDT sind vollständige Vector Clocks nicht zwingend. `device_sequence` allein reicht für konkurrierende Änderungen desselben Datensatzes jedoch nicht: Das Event-Schema sollte mindestens die Basisrevision bzw. die Eltern-Event-IDs pro Datensatz referenzieren, damit kausale Änderungen von echten Konflikten unterschieden werden. Vector Clocks oder ein CRDT werden erst nötig, wenn LifeLedger Konflikte automatisch zusammenführen soll; bei vielen Geräten sind Vector Clocks zudem mit wachsendem Metadatenaufwand verbunden.
+**Antwort:** Vollständige Vector Clocks sind nicht zwingend. `device_sequence`
+allein reicht für konkurrierende Änderungen desselben Datensatzes nicht:
+Der vorgeschlagene Vertrag verwendet kausale Eltern-Event-IDs pro Ressource.
+Auch ein fachlich definierter deterministischer Merge ist damit möglich;
+Vector Clocks und CRDTs sind mögliche Alternativen, aber keine pauschale
+Voraussetzung für jeden automatischen Merge.
 
 ## Ist der Event-Sourcing Ansatz praktikabel?
 

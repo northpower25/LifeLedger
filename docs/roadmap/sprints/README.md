@@ -43,6 +43,8 @@ müssen für die jeweils betroffenen Arbeiten und Releases erfüllt werden.
 | [10](sprint_10_lifeweaver_ai_mcp.md) | Optionale LifeWeaver-/MCP-Vorbereitung | Eigene Risiko-, Zweckbestimmungs- und Datenfreigabeprüfung |
 | [11](sprint_11_release_readiness.md) | Freigabe- und Betriebsbereitschaft | Abgeschlossene Kern-Gates; keine echte Datenfreigabe ohne explizite Entscheidung |
 | [12](sprint_12_client_expansion.md) | Entscheidung und Ausbau weiterer Clients | Stabiler lokaler Kern; pro Schritt nur eine Zielplattform |
+| [S-024](Sprint-S024-NOSTR-ZERO-KNOWLEDGE-POC.md) | Marmot-/Nostr-Testclient | Synthetischer Prototyp vorhanden; weitere fachliche Sync-Logik nach S-025 |
+| [S-025](Sprint-S025-KAUSALE-VERSIONIERUNG-ZEITNACHWEISE.md) | Kausale Versionierung und Zeitqualität | Vorgeschaltete Grundlage für die Fortsetzung der fachlichen S-024-Synchronisation |
 
 Sprints 08–10 sind ausdrücklich spätere Vorschläge, keine Implementierungsfreigabe.
 Sync/Relay, Zero-Knowledge-Sync, Managed Cloud, Familienfunktionen,

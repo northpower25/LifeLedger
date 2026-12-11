@@ -21,6 +21,12 @@ oder Secrets. Für fachliche Sync-Objekte ist ein eigener versionierter
 VitaFabric-Vertrag mit Identity, Consent, Capability, Provenienz und Audit
 notwendig.
 
+Die Fortsetzung der fachlichen Sync-Implementierung setzt die einschlägigen
+Grundlagen aus [S-025](../docs/roadmap/sprints/Sprint-S025-KAUSALE-VERSIONIERUNG-ZEITNACHWEISE.md)
+und [RFC-0021](0021-causal-versioning-and-time-evidence.md) voraus. Der
+bestehende Testclient bleibt davon unberührt; er ist kein Nachweis für
+Event-Sourcing, lückenloses Replay oder Produktivreife.
+
 Der Patiententest ist ein neues Ziel; ein Testclient-Prototyp
 (`lifeledger.patient.v1`, siehe `docs/implementation/nostr-zwei-rechner-test.md`)
 existiert, ist aber nicht durch den lokalen Event-Bus-Vertrag abgedeckt. Die bestehende Outbox enthält nur
@@ -190,6 +196,10 @@ DOCUMENT_REMOVED
 
 # 6. Eventmodell
 
+Die folgende Illustration ist historisch und kein vollständiges Schema für
+kausales Replay. Der zukünftige fachliche Vertrag benötigt insbesondere
+Elternreferenzen und eine definierte Geräteinstanz nach RFC-0021.
+
 {
   "event_id": "uuid",
   "device_id": "desktop",
@@ -215,7 +225,8 @@ Nicht:
 - Konfliktlösung
 - Eventreihenfolge
 
-Verbindlich:
+Für die lokale Reihenfolge innerhalb einer Geräteinstanz und eines
+definierten Streams:
 
 device_id
 device_sequence
@@ -231,6 +242,10 @@ desktop-157
 iphone-32
 
 iphone-33
+
+Diese Zahlen liefern keine geräteübergreifende Reihenfolge. Kausalität wird
+über validierte Elternereignisse bestimmt; eine Uhrzeit oder das Eintreffen
+bei einem Relay ersetzt sie nicht.
 
 ---
 
@@ -249,6 +264,12 @@ fehlende Events abrufen
 Replay durchführen
 
 lokale Projektion aktualisieren
+
+`last_seen_sequence` allein beweist weder Vollständigkeit noch erkennt er
+ausgelassene frühere Nachrichten. Der zukünftige Vertrag benötigt persistente
+Lücken-/Elternprüfung und autorisierten Abgleich; Relays garantieren keine
+dauerhafte Speicherung. Fehlende Historie bleibt sichtbar, bis sie aus einer
+geeigneten autorisierten Quelle verfügbar ist.
 
 ---
 

@@ -57,6 +57,12 @@ Umschläge verwendete NIP-59/NIP-44-Schicht ist davon zu unterscheiden.
 Die Anforderungen an AES-256-GCM für Gesundheitsdaten- und Backupobjekte
 bleiben unverändert. Details und offene Gates: [RFC-0010A](RFC-0010A-NOSTR-SYNC.md).
 
+Die vorgeschlagene kausale fachliche Versionierung und getrennte Zeitqualität
+beschreibt [RFC-0021](0021-causal-versioning-and-time-evidence.md). Sie
+erweitert diesen Entwurf ohne die Konflikt-, Consent-, Widerrufs- und
+Verschlüsselungsregeln aufzuweichen. Zeitdienste und Belege sind optional;
+Relays liefern keine standardisierten signierten Empfangszeitstempel.
+
 ### Ergänzende Owner-Entscheidung (2026-12-03)
 
 Storage ist nicht die Quelle der Wahrheit. Alle autorisierten,
