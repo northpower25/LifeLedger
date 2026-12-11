@@ -1,6 +1,7 @@
 # Sprint S-025: Kausale Versionierung und Zeitqualität
 
-**Status:** Vorschlag, nicht implementiert. **Reihenfolge:** vor der weiteren
+**Status:** Vorschlag mit experimentellen Teilimplementierungen; kein
+Anwendungs-Sync nach S-025. **Reihenfolge:** vor der weiteren
 fachlichen Multi-Device-Sync-Implementierung in S-024, obwohl die Nummer
 höher ist. Der vorhandene Marmot-Testclient bleibt ein separater
 synthetischer Prototyp. Dauer und Aufwand werden erst nach Scope- und
@@ -8,8 +9,9 @@ Technikprüfung geschätzt; keine Releasezusage.
 
 **Grundlage:** [RFC-0021](../../../rfc/0021-causal-versioning-and-time-evidence.md),
 RFC-0005, RFC-0010/0010A, RFC-0013 und RFC-0017. Alle hier beschriebenen
-Implementierungen sind künftige Arbeit; die Erstellung dieses Dokuments
-verändert keinen Anwendungscode und gibt keine echten Gesundheitsdaten frei.
+Die ursprüngliche Erstellung dieses Dokuments veränderte keinen
+Anwendungscode. Experimentelle Bausteine und ihre Grenzen sind am Ende
+aufgeführt; sie geben keine echten Gesundheitsdaten frei.
 
 ## Ziel
 
@@ -296,3 +298,61 @@ Die Tests simulieren zwei Zustellreihenfolgen, nicht zwei persistente Stores.
 Der Simulator ist nicht in Anwendung oder Sync eingebunden und validiert
 weder Inhalte noch Identität, Autorisierung oder Integrität. Tombstones,
 Restore, Migration und persistente Deduplizierung sind nicht implementiert.
+
+### Experimenteller Store-Vertrag für synthetische Patienten
+
+`causal_patient_event.py` und `causal_patient_store.py` implementieren einen
+separaten Testvertrag, **noch nicht den LifeLedger-Sync-Pfad**:
+
+- Der Stream `synthetic.patient.v1` verwendet UUIDv4 für Event, Ressource und
+  Geräte-Epoch. Der Gerätebezeichner ist der rohe Ed25519-Public-Key als
+  64-stelliges kleingeschriebenes Hex. Die Sequenz ist eine positive
+  64-Bit-SQLite-Ganzzahl innerhalb `(device_id, device_epoch, stream)`.
+- Version 1 signiert `LifeLedger synthetic patient event v1` gefolgt von
+  einem Nullbyte und dem kanonischen Event-JSON: ASCII, JSON-Escapes für
+  Unicode, sortierte Objektfelder, keine Leerzeichen. Das Envelope enthält
+  Event und Ed25519-Signatur als kleingeschriebenes Hex. Eltern sind sortierte,
+  eindeutige Event-UUIDs; Zeit und Relay-Reihenfolge sind nicht Bestandteil
+  der Kausalentscheidung. Ein synthetischer Signatur-Testvektor liegt in
+  `backend/tests/test_causal_patient_event.py`.
+- Der Store erwartet eine laufende schreibende SQLCipher-Transaktion.
+  Eventinhalt wird zusätzlich mit dem übergebenen Schlüssel verschlüsselt.
+  Er hält Parents, Sequenzzuordnung und ID-Deduplizierung dauerhaft vor.
+  Fehlende Parents bleiben ausstehend; ungültige Graphen, ID- und
+  Sequenzkollisionen werden quarantänisiert. Projektion, Audit und
+  Autorisierung sind explizite Aufruferpflichten. Eine lokale Benutzeroperation
+  erzeugt atomar eine Outbox-Vormerkung; eingehende Events erzeugen keine.
+  Die Tests verwenden zwei getrennte SQLCipher-Dateien und synthetische
+  Patienten, nicht die bestehende Anwendungsprojektion oder eine
+  Netzwerkverbindung.
+- `causal_patient_projection.py` projiziert die ausdrücklich genannten
+  Patientenfelder als verschlüsselte Varianten. Unabhängige Felder werden
+  kombiniert, konkurrierende Schreibvorgänge desselben Feldes bleiben
+  einschließlich ihrer Event-IDs als Konflikt erhalten. Eine explizite
+  Nutzeroperation mit beiden Konflikt-Parents kann sie auflösen; Listen
+  bleiben atomar. Ein Tombstone verbirgt die Ressource auch bei konkurrierendem
+  Update. Ein Restore ist nicht implementiert. Die Anzeige liefert auch
+  ausstehende Events und fehlende Parents; sie darf bei Lücken keine
+  Vollständigkeit behaupten. Rebuild überprüft signierte Events und
+  Parent-Index, fordert eine historische Autorisierungsprüfung vom Aufrufer
+  und erzeugt keine Outbox-Einträge. Eine Implementierung historischer
+  Policy-Prüfung existiert noch nicht.
+- Der persistente Store hat keine feste Grenze von 1.024 Events; ein Test
+  prüft 1.025 Ereignisse. Eine unbegrenzte Ressourcen- oder Laufzeitgarantie
+  folgt daraus nicht. Die ältere In-Memory-Simulation behält ihre eigene
+  Grenze und ist nicht der persistente Store.
+- `causal_device_identity.py` kann ein separates lokales Ed25519-Schlüsselpaar
+  mit Windows-DPAPI schützen. Ein vorhandener oder beschädigter Schlüssel wird
+  nicht automatisch ersetzt. Dies ist **keine Gerätefreigabe**: Bindung an
+  Marmot-Kopplung, Consent und Capability sowie Widerruf, Klon- und
+  Restore-Erkennung sind nicht implementiert.
+
+Vor Anschluss an die Anwendung fehlen insbesondere FHIR-Anbindung und
+Validierung der bestehenden Anwendung, Konflikt-UI, auditierte
+Nutzerauflösung und Restore, Geräte-Enrollment, Recovery,
+Missbrauchsbegrenzung und Anti-Entropie. Der Store
+vertraut den übergebenen Autorisierungs- und Projektor-Callbacks; er beweist
+keine Berechtigung und erzwingt deren Seiteneffektfreiheit nicht selbst.
+Dokumenttransport, weitere Ressourcen, Benutzeroberfläche und vollständiger
+Zwei-Windows-Test fehlen ebenfalls. Der bestehende `lifeledger.patient.v1`-
+Prototyp ist unverändert und implementiert diesen Vertrag nicht.
