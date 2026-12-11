@@ -2,6 +2,7 @@ import hashlib
 import io
 import os
 import uuid
+from dataclasses import replace
 
 import pytest
 
@@ -9,6 +10,8 @@ from lifeledger.document_blobs import (
     MAX_DOCUMENT_BYTES,
     BlobIntegrityError,
     blob_path,
+    export_transfer_blob,
+    import_transfer_blob,
     read_blob,
     verify_blob,
     write_blob,
@@ -80,3 +83,68 @@ def test_document_at_100_mib_limit(tmp_path):
     assert len(content) == MAX_DOCUMENT_BYTES
     assert hashlib.sha256(content).hexdigest() == digest
     assert verify_blob(tmp_path, key, identifier) == (MAX_DOCUMENT_BYTES, digest)
+    del content
+    objects, recipient = tmp_path / "objects", tmp_path / "recipient"
+    transfer = export_transfer_blob(tmp_path, key, identifier, objects)
+    recipient_key = os.urandom(32)
+    recipient_id, recipient_digest = import_transfer_blob(
+        blob_path(objects, transfer.object_id), transfer, recipient, recipient_key,
+    )
+    assert recipient_digest == digest
+    assert verify_blob(recipient, recipient_key, recipient_id) == (MAX_DOCUMENT_BYTES, digest)
+
+
+def test_transfer_blob_round_trip_between_distinct_local_keys(tmp_path):
+    source, objects, destination = (tmp_path / name for name in ("source", "objects", "destination"))
+    source_key, destination_key = os.urandom(32), os.urandom(32)
+    content = b"synthetic transfer marker" * 100_000
+    identifier, digest = write_blob(source, source_key, io.BytesIO(content), len(content))
+    transfer = export_transfer_blob(source, source_key, identifier, objects)
+    transport_path = blob_path(objects, transfer.object_id)
+
+    assert transfer.sha256 == digest
+    assert str(transfer.key) not in repr(transfer)
+    assert b"synthetic transfer marker" not in transport_path.read_bytes()
+    local_id, local_digest = import_transfer_blob(transport_path, transfer, destination, destination_key)
+    assert local_digest == digest
+    assert read_blob(destination, destination_key, local_id) == content
+    with pytest.raises(BlobIntegrityError):
+        read_blob(destination, source_key, local_id)
+
+
+@pytest.mark.parametrize("failure", ["key", "ciphertext", "tag", "truncated", "object_id", "digest"])
+def test_invalid_transfer_leaves_no_local_blob(tmp_path, failure):
+    source, objects, destination = (tmp_path / name for name in ("source", "objects", "destination"))
+    key = os.urandom(32)
+    identifier, _ = write_blob(source, key, io.BytesIO(b"document"), 8)
+    transfer = export_transfer_blob(source, key, identifier, objects)
+    path = blob_path(objects, transfer.object_id)
+    if failure == "key":
+        transfer = replace(transfer, key=os.urandom(32))
+    elif failure == "object_id":
+        transfer = replace(transfer, object_id=str(uuid.uuid4()))
+    elif failure == "digest":
+        transfer = replace(transfer, sha256="0" * 64)
+    else:
+        data = bytearray(path.read_bytes())
+        if failure == "truncated":
+            data.pop()
+        else:
+            data[-17 if failure == "ciphertext" else -1] ^= 1
+        path.write_bytes(data)
+    with pytest.raises(BlobIntegrityError):
+        import_transfer_blob(path, transfer, destination, os.urandom(32))
+    assert not destination.exists() or list(destination.iterdir()) == []
+
+
+def test_export_rejects_modified_local_blob_and_removes_partial_output(tmp_path):
+    source, objects = tmp_path / "source", tmp_path / "objects"
+    key = os.urandom(32)
+    identifier, _ = write_blob(source, key, io.BytesIO(b"document"), 8)
+    path = blob_path(source, identifier)
+    data = bytearray(path.read_bytes())
+    data[-1] ^= 1
+    path.write_bytes(data)
+    with pytest.raises(BlobIntegrityError):
+        export_transfer_blob(source, key, identifier, objects)
+    assert list(objects.iterdir()) == []

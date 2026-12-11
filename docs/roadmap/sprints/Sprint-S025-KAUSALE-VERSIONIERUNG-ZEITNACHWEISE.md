@@ -346,6 +346,14 @@ separaten Testvertrag, **noch nicht den LifeLedger-Sync-Pfad**:
   nicht automatisch ersetzt. Dies ist **keine Gerätefreigabe**: Bindung an
   Marmot-Kopplung, Consent und Capability sowie Widerruf, Klon- und
   Restore-Erkennung sind nicht implementiert.
+- `document_blobs.py` unterstützt experimentell die blockweise
+  Umverschlüsselung lokaler Dokumente in ein transportables AES-GCM-Objekt
+  mit zufälligem objektspezifischem Schlüssel und dessen authentifizierten
+  Import unter einem anderen lokalen Schlüssel. Schlüssel und Inhalts-Hash
+  müssen vertraulich und authentifiziert übertragen werden; die Tests prüfen
+  Manipulation und die maximale Dokumentgröße. Das ist noch kein
+  Dokumenttransport: HTTPS-Dienst, Schlüsselverteilung, Sync-Event,
+  Autorisierung und Anbindung an die Anwendung fehlen.
 
 Vor Anschluss an die Anwendung fehlen insbesondere FHIR-Anbindung und
 Validierung der bestehenden Anwendung, Konflikt-UI, auditierte
