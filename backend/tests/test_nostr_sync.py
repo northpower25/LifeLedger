@@ -229,6 +229,30 @@ def test_unpublished_patient_event_is_reported_and_retried(tmp_path, monkeypatch
     assert a.get("/api/v1/nostr/status").json()["sync"]["pending_outbound"] == 0
 
 
+def test_revocation_between_publications_stops_the_remaining_outbox(tmp_path, monkeypatch):
+    a = make_device(tmp_path, "a")
+    assert a.post("/api/v1/nostr/identity/create", json=GOOD).status_code == 200
+    assert a.post("/api/v1/nostr/sync/enable", json={"mode": "create"}).status_code == 200
+    assert a.post("/api/v1/patients", json=patient_request("First")).status_code == 201
+    assert a.post("/api/v1/patients", json=patient_request("Second")).status_code == 201
+    bridge = a.app.state.marmot_bridge
+    original = bridge.call
+    published = []
+
+    def revoke_after_first(command, *args, **kwargs):
+        result = original(command, *args, **kwargs)
+        if command == "sync.send":
+            published.append(result)
+            assert a.post("/api/v1/consent/revoke").status_code == 204
+        return result
+
+    monkeypatch.setattr(bridge, "call", revoke_after_first)
+    response = a.post("/api/v1/nostr/sync/run")
+    assert response.status_code == 403
+    assert len(published) == 1
+    assert a.get("/api/v1/nostr/status").json()["sync"]["pending_outbound"] == 1
+
+
 def test_revoked_patient_consent_stops_outgoing_sync_and_keeps_outbox(tmp_path):
     a = make_device(tmp_path, "a")
     assert a.post("/api/v1/nostr/identity/create", json=GOOD).status_code == 200

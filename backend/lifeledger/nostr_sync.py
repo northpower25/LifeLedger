@@ -655,6 +655,8 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 text = json.dumps(event, separators=(",", ":"), sort_keys=True)
                 if len(text.encode()) > MAX_SYNC_BYTES:
                     raise HTTPException(status.HTTP_409_CONFLICT, "sync_event_too_large")
+                with transaction(db_path) as connection:
+                    deps.authorize_resource(connection, session, "Patient", "read")
                 sent = host("sync.send", {"group_id_hex": group, "payload": text})
                 if not sent.get("published"):
                     raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "sync_publish_failed")

@@ -96,6 +96,9 @@ Nachricht (JSON, max. 60 KB) in einer Marmot-Gruppe des gemeinsamen Kontos:
 - Wenn kein Relay eine Veröffentlichung bestätigt, bleibt das Event zur
   Wiederholung vorgemerkt und der Lauf meldet `sync_publish_failed`. Eine
   erfolgreiche Veröffentlichung belegt weiterhin nicht die Zustellung.
+- Die Patienten-Leseberechtigung wird vor jedem ausgehenden Event erneut
+  geprüft. Ein bereits begonnener Netzwerkversand lässt sich dadurch nicht
+  rückwirkend verhindern.
 - Patientenänderungen werden weiterhin als vollständige Patientenressource
   übertragen; eine feldweise Zusammenführung ist noch nicht implementiert.
 - Chat-Nachrichten verwenden den getrennten Nachrichtentyp
