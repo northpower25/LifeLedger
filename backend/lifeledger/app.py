@@ -1355,6 +1355,15 @@ def _outbox(
     )
 
 
+class _AuthorizationDenied(HTTPException):
+    def __init__(self, session: Session, resource_type: str, operation: str):
+        super().__init__(status.HTTP_403_FORBIDDEN, "consent_or_capability_denied")
+        self.owner_id = session.owner_id
+        self.key = session.key
+        self.resource_type = resource_type
+        self.operation = operation
+
+
 def _authorize(
     connection: sqlite.Connection,
     session: Session,
@@ -1388,12 +1397,7 @@ def _authorize(
         for row in grant_rows
     )
     if not consent_allowed or not capability_allowed:
-        _audit(connection, session.owner_id, session.key, "ACCESS_DENIED", {
-            "resource_type": resource_type,
-            "operation": operation,
-        })
-        connection.commit()
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "consent_or_capability_denied")
+        raise _AuthorizationDenied(session, resource_type, operation)
 
 
 def _check_session(connection: sqlite.Connection, session: Session) -> None:
@@ -1885,8 +1889,18 @@ def create_app(
         selected_key = key or sessions.active_key()
         if selected_key is None:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "database_locked")
-        with database_state_lock, encrypted_transaction(path, selected_key) as opened:
-            yield opened
+        with database_state_lock:
+            try:
+                with encrypted_transaction(path, selected_key) as opened:
+                    yield opened
+            except _AuthorizationDenied as exc:
+                with encrypted_transaction(path, selected_key) as audit_db:
+                    _audit(audit_db, exc.owner_id, exc.key, "ACCESS_DENIED", {
+                        "result": "denied",
+                        "resource_type": exc.resource_type,
+                        "operation": exc.operation,
+                    })
+                raise
 
     def unlock_owner_credential(owner: sqlite.Row, password: str, data_key: bytes) -> bytes | None:
         if _unlock_key(owner, password, data_key) is not None:

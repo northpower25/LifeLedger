@@ -2961,6 +2961,28 @@ def test_wrong_mfa_consent_revocation_and_document_validation_fail_closed(tmp_pa
     assert denied_backup.status_code == 403
 
 
+def test_authorization_denial_rolls_back_work_and_persists_audit(tmp_path, monkeypatch):
+    client, database, _, _ = create_client(tmp_path)
+    assert client.post("/api/v1/consent/revoke").status_code == 204
+    authorize = app_module._authorize
+
+    def authorize_after_write(connection, session, resource_type, operation):
+        connection.execute("INSERT INTO metadata(key, value) VALUES ('partial_write_probe', 'x')")
+        authorize(connection, session, resource_type, operation)
+
+    monkeypatch.setattr(app_module, "_authorize", authorize_after_write)
+    response = client.post("/api/v1/patients", json=patient_request())
+    assert response.status_code == 403
+    assert response.json()["detail"] == "consent_or_capability_denied"
+    with open_encrypted_database(database) as db:
+        assert db.execute("SELECT COUNT(*) FROM metadata WHERE key = 'partial_write_probe'").fetchone()[0] == 0
+        rows = db.execute("SELECT event_id, payload FROM audit WHERE event_type = 'ACCESS_DENIED'").fetchall()
+        assert len(rows) == 1
+        audit = app_module._open(database_key(database), "audit", rows[0]["event_id"], rows[0]["payload"])
+        assert audit["result"] == "denied"
+        assert (audit["resource_type"], audit["operation"]) == ("Patient", "write")
+
+
 def test_setup_cannot_create_a_second_owner_and_bad_backup_is_rejected(tmp_path):
     client, _, _, setup_code = create_client(tmp_path)
     second_setup = client.post(
