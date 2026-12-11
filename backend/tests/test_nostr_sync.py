@@ -339,6 +339,17 @@ def test_invalid_or_non_synthetic_events_are_rejected(tmp_path):
             handle.write(json.dumps({"from": "elsewhere", "plaintext": json.dumps(event)}) + "\n")
     summary = b.post("/api/v1/nostr/sync/run").json()
     assert summary["rejected"] == 3 and summary["applied"] == 0
+    assert b.get("/api/v1/nostr/status").json()["sync"]["rejected"] == 3
+    assert b.post("/api/v1/nostr/sync/run").json()["rejected"] == 0
+    assert b.get("/api/v1/nostr/status").json()["sync"]["rejected"] == 3
+    with transaction(b.app.state.database_path, b.app.state.sessions.active_key()) as connection:
+        rows = connection.execute("SELECT * FROM nostr_sync_rejections").fetchall()
+        assert len(rows) == 3
+        assert all("plaintext" not in row.keys() and "payload" not in row.keys() for row in rows)
+        nostr_sync._state_set(connection, "sync_cursor", "0")
+    replay = b.post("/api/v1/nostr/sync/run").json()
+    assert replay["rejected"] == 3
+    assert replay["rejected_total"] == 3
     assert b.get("/api/v1/patients").json() == []
 
 

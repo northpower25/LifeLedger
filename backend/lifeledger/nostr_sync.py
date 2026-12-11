@@ -40,6 +40,10 @@ CREATE TABLE IF NOT EXISTS patient_sync (
 CREATE TABLE IF NOT EXISTS nostr_sync_conflicts (
     conflict_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, patient_id TEXT NOT NULL,
     created_at TEXT NOT NULL, payload BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS nostr_sync_rejections (
+    owner_id TEXT NOT NULL, group_id TEXT NOT NULL, insert_order INTEGER NOT NULL,
+    recorded_at TEXT NOT NULL,
+    PRIMARY KEY (owner_id, group_id, insert_order));
 CREATE TABLE IF NOT EXISTS nostr_chat_messages (
     event_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, direction TEXT NOT NULL,
     created_at TEXT NOT NULL, sent_at TEXT, payload BLOB NOT NULL);
@@ -387,6 +391,10 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 "SELECT COUNT(*) AS n FROM nostr_sync_outbox WHERE sent_at IS NULL"
             ).fetchone()["n"]
             conflicts = connection.execute("SELECT COUNT(*) AS n FROM nostr_sync_conflicts").fetchone()["n"]
+            rejected = connection.execute(
+                "SELECT COUNT(*) AS n FROM nostr_sync_rejections WHERE owner_id = ?",
+                (session.owner_id,),
+            ).fetchone()["n"]
             last_error = _state_get(connection, "sync_last_error")
             last_run = _state_get(connection, "sync_last_run")
         return {
@@ -399,6 +407,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 "group_ready": group is not None,
                 "pending_outbound": pending,
                 "conflicts": conflicts,
+                "rejected": rejected,
                 "last_run": last_run,
                 "last_error": last_error,
             },
@@ -628,6 +637,14 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         finally:
             run_lock.release()
 
+    def record_rejection(session: Any, group: str, message_order: int) -> None:
+        with transaction(db_path) as connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO nostr_sync_rejections"
+                "(owner_id, group_id, insert_order, recorded_at) VALUES (?, ?, ?, ?)",
+                (session.owner_id, group, message_order, _now()),
+            )
+
     def _sync_once(session: Any) -> dict[str, Any]:
         with transaction(db_path) as connection:
             ensure_tables(connection)
@@ -635,7 +652,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 raise HTTPException(status.HTTP_409_CONFLICT, "sync_not_enabled")
             group = _state_get(connection, "sync_group")
             cursor = int(_state_get(connection, "sync_cursor") or 0)
-        summary = {"sent": 0, "applied": 0, "conflicts": 0, "ignored": 0, "rejected": 0}
+        summary = {"sent": 0, "applied": 0, "conflicts": 0, "ignored": 0, "rejected": 0, "rejected_total": 0}
         try:
             if group is None:
                 group = host("sync.find_group")["group_id_hex"]
@@ -686,7 +703,8 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             polled = host("sync.poll", {"group_id_hex": group, "after": cursor})["messages"]
             newest = cursor
             for message in polled:
-                newest = max(newest, int(message.get("insert_order", 0)))
+                message_order = int(message.get("insert_order", 0))
+                newest = max(newest, message_order)
                 if message.get("direction") == "sent":
                     continue
                 try:
@@ -725,9 +743,11 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 except HTTPException as exc:
                     if exc.status_code in (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN):
                         raise
+                    record_rejection(session, group, message_order)
                     summary["rejected"] += 1
                     continue
                 except (ValueError, KeyError, TypeError):
+                    record_rejection(session, group, message_order)
                     summary["rejected"] += 1
                     continue
                 if outcome == "applied":
@@ -740,6 +760,10 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 _state_set(connection, "sync_cursor", str(newest))
                 _state_set(connection, "sync_last_run", _now())
                 _state_set(connection, "sync_last_error", "")
+                summary["rejected_total"] = connection.execute(
+                    "SELECT COUNT(*) AS n FROM nostr_sync_rejections WHERE owner_id = ?",
+                    (session.owner_id,),
+                ).fetchone()["n"]
         except HTTPException as exc:
             with transaction(db_path) as connection:
                 _state_set(connection, "sync_last_error", str(exc.detail))

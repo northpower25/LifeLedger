@@ -9,10 +9,10 @@ afterEach(() => { cleanup(); mocks.api.mockReset(); });
 
 const status = (configured: boolean) => ({
   host_available: true, identity_configured: configured, npub_hint: configured ? "npub1abc…xyz" : null,
-  sync: { enabled: false, mode: null, group_ready: false, pending_outbound: 0, conflicts: 0, last_run: null, last_error: null },
+  sync: { enabled: false, mode: null, group_ready: false, pending_outbound: 0, conflicts: 0, rejected: 0, last_run: null, last_error: null },
 });
 
-function setup(configured: boolean, syncEnabled = false) {
+function setup(configured: boolean, syncEnabled = false, onSyncApplied = () => {}) {
   const relays = [{ url: "wss://relay.example", builtin: true, status: null, latency_ms: null, error: null, last_checked: null }];
   let current = relays;
   mocks.api.mockImplementation(async (path: string) => {
@@ -27,6 +27,7 @@ function setup(configured: boolean, syncEnabled = false) {
     ], leftover_chats: 0 };
     if (path === "/nostr/identity/reveal") return { npub: "npub1full", nsec: "nsec1secret" };
     if (path === "/nostr/chat/messages") return [];
+    if (path === "/nostr/sync/run") return { applied: 1, rejected: 0 };
     if (path === "/nostr/relays/check") {
       current = [{ ...relays[0], status: "connected", latency_ms: 42 }];
       return current;
@@ -34,7 +35,7 @@ function setup(configured: boolean, syncEnabled = false) {
     return {};
   });
   const proof = vi.fn(async () => ({ password: "pw", code: "123456" }));
-  render(<NostrSettings locale="de" token="t" securityProof={proof} reauthFields={null} />);
+  render(<NostrSettings locale="de" token="t" securityProof={proof} reauthFields={null} onSyncApplied={onSyncApplied} />);
   return proof;
 }
 
@@ -66,7 +67,8 @@ test("shows linked devices independently of an active pairing request", async ()
 });
 
 test("queues a custom test message and starts synchronization", async () => {
-  setup(true, true);
+  const onSyncApplied = vi.fn();
+  setup(true, true, onSyncApplied);
   const input = await screen.findByLabelText("Testnachricht");
   fireEvent.change(input, { target: { value: "Hallo Testgerät" } });
   fireEvent.click(screen.getByRole("button", { name: "Nachricht senden" }));
@@ -75,6 +77,7 @@ test("queues a custom test message and starts synchronization", async () => {
       call[0] === "/nostr/chat/messages" && call[1]?.method === "POST");
     expect(JSON.parse(request![1].body)).toEqual({ text: "Hallo Testgerät" });
     expect(mocks.api.mock.calls.some((call) => call[0] === "/nostr/sync/run")).toBe(true);
+    expect(onSyncApplied).toHaveBeenCalledOnce();
   });
 });
 

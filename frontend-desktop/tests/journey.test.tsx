@@ -5,6 +5,7 @@ import App from "../src/App";
 
 const mocks = vi.hoisted(() => ({ api: vi.fn(), invoke: vi.fn(), open: vi.fn(), save: vi.fn(), remove: vi.fn(), tauri: false }));
 vi.mock("../src/api", () => ({ api: mocks.api }));
+vi.mock("../src/SyncWorker", () => ({ SyncWorker: () => null }));
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => mocks.tauri, invoke: mocks.invoke }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: mocks.open, save: mocks.save }));
 vi.mock("@tauri-apps/plugin-fs", () => ({ writeTextFile: vi.fn(), remove: mocks.remove }));

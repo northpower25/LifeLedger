@@ -9,6 +9,7 @@ import { backupAge, backupFilename, backupOverdue, BackupEntry } from "./backup"
 import { createDocumentPreview, DocumentAttachment, DocumentPreview, documentContentType, getDocumentAttachment, releaseDocumentPreview } from "./documents";
 import { Locale, message } from "./i18n";
 import { NostrSettings } from "./NostrSettings";
+import { SyncWorker } from "./SyncWorker";
 import { countries, countryCode } from "./countries";
 
 type OwnerStatus = {
@@ -334,6 +335,7 @@ export default function App() {
   const [selectedDocument, setSelectedDocument] = useState<DocumentAttachment>();
   const [error, setError] = useState("");
   const [authenticationAuditWarning, setAuthenticationAuditWarning] = useState(false);
+  const [manualSyncChanges, setManualSyncChanges] = useState(0);
   const [backupStatus, setBackupStatus] = useState("");
   const [backupError, setBackupError] = useState("");
   const [savingBackup, setSavingBackup] = useState(false);
@@ -499,6 +501,10 @@ export default function App() {
         .catch(() => { if (active && historyVersion.current === version) setHistoryError(true); });
     }
     return () => { active = false; };
+  }, [token]);
+
+  useEffect(() => {
+    if (!token) setManualSyncChanges(0);
   }, [token]);
 
   useEffect(() => {
@@ -2319,6 +2325,10 @@ export default function App() {
       )}
       {error && <p className="error" role="alert">{error}</p>}
       {token && authenticationAuditWarning && <p className="warning" role="alert">{text("authenticationAuditWarning")}</p>}
+      {token && <SyncWorker token={token} locale={locale} manualChanges={manualSyncChanges} refresh={async () => {
+        await refreshPatients();
+        await Promise.all([refreshTimeline(), refreshCoverages()]);
+      }} />}
       {recoveryStatus && <p role="status">{recoveryStatus}</p>}
       {token && historyError && <p className="error" role="alert">{text("backupHistoryFailed")}</p>}
       {token && backupHistory && !historyError && (
@@ -2529,7 +2539,7 @@ export default function App() {
 
               <details className="settings-group">
                 <summary>{text("nostrSettings")}</summary>
-                <NostrSettings locale={locale} token={token} securityProof={securityProof} reauthFields={(
+                <NostrSettings locale={locale} token={token} onSyncApplied={() => setManualSyncChanges((value) => value + 1)} securityProof={securityProof} reauthFields={(
                   <>
                     {sessionMethod !== "windows" && (
                       <label>{text(sessionMethod === "recovery" ? "recoveryLogin" : "currentPassword")}<PasswordInput normalize value={securityPassword}

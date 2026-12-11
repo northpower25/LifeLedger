@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc -b && vite build",
-    "test": "node --experimental-strip-types --test tests/backup.test.ts tests/documents.test.ts && vitest run tests/journey.test.tsx tests/nostr.test.tsx",
+    "test": "node --experimental-strip-types --test tests/backup.test.ts tests/documents.test.ts && vitest run tests/journey.test.tsx tests/nostr.test.tsx tests/sync-worker.test.tsx",
     "tauri": "tauri"
   },
   "dependencies": {

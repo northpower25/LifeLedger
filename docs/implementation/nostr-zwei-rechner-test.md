@@ -54,7 +54,8 @@ verzögert stattfinden; die App zeigt dies an. Ein Gerät, das den gemeinsamen
 nsec kennt, besitzt weiterhin die Kontoidentität: Bei Kompromittierung genügt
 der Widerruf nicht und eine Schlüsselrotation ist erforderlich.
 
-**Synchronisation:** Die App ruft alle 15 s automatisch ab; *Jetzt
+**Synchronisation:** Die App ruft während der entsperrten Sitzung alle 15 s
+nach Abschluss des vorigen Laufs automatisch ab; *Jetzt
 synchronisieren* löst sofort aus. Lege auf A einen synthetischen Patienten an,
 ändere ihn oder lösche ihn — B übernimmt die Änderung. Ändern beide Rechner
 dieselbe Revision gleichzeitig, bleibt eine **Konfliktvariante** erhalten
@@ -84,7 +85,8 @@ Nachricht (JSON, max. 60 KB) in einer Marmot-Gruppe des gemeinsamen Kontos:
   und veraltete Revisionen werden ignoriert.
 - `base_rev` ≠ lokale Revision → Konfliktvariante, kein Überschreiben.
 - Events ohne `synthetic:true`, mit ungültiger Ressource oder zu groß werden
-  abgelehnt. Es werden keine Dokumente/Anhänge übertragen.
+  abgelehnt und in der lokalen Datenbank gezählt; die abgelehnten Inhalte werden nicht
+  gespeichert oder übernommen. Es werden keine Dokumente/Anhänge übertragen.
 - Die Aktivierung und der Versand vorgemerkter Patientenereignisse prüfen
   Patienten-Leserechte, die Übernahme prüft Patienten-Schreibrechte.
   Bei verweigerter Übernahme wird der Abrufstand nicht weitergeschaltet.
@@ -122,8 +124,9 @@ Kindprozess des Python-Sidecars (Stdio-JSON, Datei
 - Relay-Änderungen in der App veröffentlichen keine neuen Relay-Listen im Netz;
   beide Rechner müssen manuell dieselben Relays führen.
 - Sync läuft nur bei entsperrter Sitzung.
-- Der automatische Abruf läuft derzeit nur, während der Bereich
-  *Einstellungen → NOSTR/Marmot* geöffnet ist.
+- Der automatische Abruf läuft nur, solange die App geöffnet und die Sitzung
+  entsperrt ist. Übernommene Daten können nach Bestätigung in der Ansicht
+  aktualisiert werden; dabei gehen nicht gespeicherte Eingaben verloren.
 - Dokumente, Medikamente und Versicherungen werden nicht synchronisiert.
 - Nur synthetische Daten; Löschen = Tombstone, keine physische Löschung auf
   Relays.

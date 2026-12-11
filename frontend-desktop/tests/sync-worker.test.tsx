@@ -1,0 +1,91 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { SyncWorker } from "../src/SyncWorker";
+
+const mocks = vi.hoisted(() => ({ api: vi.fn() }));
+vi.mock("../src/api", () => ({ api: mocks.api }));
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  mocks.api.mockReset();
+});
+
+test("syncs without the settings view, retries errors and stops on unmount", async () => {
+  vi.useFakeTimers();
+  let attempts = 0;
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/nostr/status") return { sync: { enabled: true, rejected: 0 } };
+    if (path === "/nostr/sync/run") {
+      attempts++;
+      if (attempts === 1) throw new Error("sync_publish_failed");
+      return { applied: 1, rejected_total: 0 };
+    }
+    throw new Error("unexpected_request");
+  });
+  const refresh = vi.fn(async () => {});
+  const confirmation = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const view = render(<SyncWorker token="session" locale="de" refresh={refresh} />);
+  await act(async () => {});
+  expect(screen.getByRole("alert").textContent).toContain("sync_publish_failed");
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("status").textContent).toContain("Synchronisierte Änderungen");
+  fireEvent.click(screen.getByRole("button", { name: "Ansicht aktualisieren" }));
+  expect(refresh).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Ansicht aktualisieren" })); });
+  expect(confirmation).toHaveBeenCalledTimes(2);
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole("status")).toBeNull();
+  view.unmount();
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(attempts).toBe(2);
+});
+
+test("does not overlap sync runs and ignores results after logout", async () => {
+  vi.useFakeTimers();
+  let complete: ((result: object) => void) | undefined;
+  mocks.api.mockImplementation((path: string) => path === "/nostr/status"
+    ? Promise.resolve({ sync: { enabled: true, rejected: 0 } })
+    : new Promise((resolve) => { complete = resolve; }));
+  const view = render(<SyncWorker token="session" locale="de" refresh={async () => {}} />);
+  await act(async () => {});
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(mocks.api.mock.calls.filter(([path]) => path === "/nostr/sync/run")).toHaveLength(1);
+  view.unmount();
+  await act(async () => { complete?.({ applied: 1, rejected_total: 0 }); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  expect(mocks.api).toHaveBeenCalledTimes(2);
+});
+
+test("starts after sync is enabled and reports rejected events", async () => {
+  vi.useFakeTimers();
+  let enabled = false;
+  mocks.api.mockImplementation(async (path: string) => path === "/nostr/status"
+    ? { sync: { enabled, rejected: 0 } }
+    : { applied: 0, rejected_total: 1 });
+  render(<SyncWorker token="session" locale="de" refresh={async () => {}} />);
+  await act(async () => {});
+  expect(mocks.api.mock.calls.filter(([path]) => path === "/nostr/sync/run")).toHaveLength(0);
+  enabled = true;
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  expect(screen.getByRole("alert").textContent).toContain("Abgelehnte Synchronisationsereignisse: 1");
+});
+
+test("keeps the refresh notice when newer changes arrive during refresh", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  let finishRefresh: (() => void) | undefined;
+  const refresh = () => new Promise<void>((resolve) => { finishRefresh = resolve; });
+  mocks.api.mockImplementation(async (path: string) => path === "/nostr/status"
+    ? { sync: { enabled: false, rejected: 0 } }
+    : { applied: 0, rejected_total: 0 });
+  const view = render(<SyncWorker token="session" locale="de" refresh={refresh} manualChanges={1} />);
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "Ansicht aktualisieren" }));
+  view.rerender(<SyncWorker token="session" locale="de" refresh={refresh} manualChanges={2} />);
+  await act(async () => { finishRefresh?.(); });
+  expect(screen.getByRole("status").textContent).toContain("Synchronisierte Änderungen");
+});

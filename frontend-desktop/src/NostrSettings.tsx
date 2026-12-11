@@ -7,7 +7,7 @@ type Status = {
   host_available: boolean;
   identity_configured: boolean;
   npub_hint: string | null;
-  sync: { enabled: boolean; mode: string | null; group_ready: boolean; pending_outbound: number; conflicts: number; last_run: string | null; last_error: string | null };
+  sync: { enabled: boolean; mode: string | null; group_ready: boolean; pending_outbound: number; conflicts: number; rejected: number; last_run: string | null; last_error: string | null };
 };
 type Emoji = { emoji: string; description: string };
 type Prompt = { prompt_id: string; state: string; code?: Emoji[] };
@@ -70,6 +70,7 @@ const strings = {
     syncRun: "Jetzt synchronisieren",
     pending: "Ausstehend",
     conflicts: "Konflikte",
+    rejected: "Abgelehnt",
     showConflicts: "Konfliktdetails laden",
     conflictHint: "Verglichen werden der aktuelle lokale Stand und die empfangene Version. Es wird nichts automatisch überschrieben.",
     localValue: "Aktuell auf diesem Gerät",
@@ -132,6 +133,7 @@ const strings = {
     syncRun: "Synchronize now",
     pending: "Pending",
     conflicts: "Conflicts",
+    rejected: "Rejected",
     showConflicts: "Load conflict details",
     conflictHint: "The current local data is compared with the received version. Nothing is overwritten automatically.",
     localValue: "Current value on this device",
@@ -172,11 +174,12 @@ function NostrDialog({ title, closeLabel, onClose, children }: {
   );
 }
 
-export function NostrSettings({ locale, token, securityProof, reauthFields }: {
+export function NostrSettings({ locale, token, securityProof, reauthFields, onSyncApplied }: {
   locale: Locale;
   token: string;
   securityProof: () => Promise<Record<string, unknown>>;
   reauthFields: ReactNode;
+  onSyncApplied: () => void;
 }) {
   const t = strings[locale === "de" ? "de" : "en"];
   const [status, setStatus] = useState<Status | null>(null);
@@ -227,6 +230,11 @@ export function NostrSettings({ locale, token, securityProof, reauthFields }: {
 
   const post = <T,>(path: string, body: Record<string, unknown> = {}) =>
     api<T>(`/nostr${path}`, { method: "POST", body: JSON.stringify(body) }, token);
+  const syncNow = async () => {
+    const result = await post<{ applied: number; rejected: number }>("/sync/run");
+    if (result.applied > 0) onSyncApplied();
+    if (result.rejected > 0) throw new Error("sync_rejected_events");
+  };
   const withProof = async (extra: Record<string, unknown> = {}) => ({ ...(await securityProof()), ...extra });
 
   const pollLink = useCallback(async () => {
@@ -257,7 +265,7 @@ export function NostrSettings({ locale, token, securityProof, reauthFields }: {
     if (!status?.sync.enabled) return;
     void refreshChat().catch((cause) => setMessage(String((cause as Error).message)));
     const timer = window.setInterval(() => {
-      void post("/sync/run").then(refresh).then(refreshChat)
+      void refresh().then(refreshChat)
         .catch((cause) => setMessage(String((cause as Error).message)));
     }, 15000);
     return () => window.clearInterval(timer);
@@ -427,9 +435,9 @@ export function NostrSettings({ locale, token, securityProof, reauthFields }: {
             </>
           ) : (
             <>
-              <p>{t.pending}: {status.sync.pending_outbound} · {t.conflicts}: {status.sync.conflicts} · {t.lastRun}: {status.sync.last_run ?? "–"}</p>
+              <p>{t.pending}: {status.sync.pending_outbound} · {t.conflicts}: {status.sync.conflicts} · {t.rejected}: {status.sync.rejected} · {t.lastRun}: {status.sync.last_run ?? "–"}</p>
               {status.sync.last_error && <p className="error">{t.error}: {status.sync.last_error}</p>}
-              <button type="button" disabled={busy} onClick={() => void run(async () => { await post("/sync/run"); await refreshChat(); })}>{t.syncRun}</button>
+              <button type="button" disabled={busy} onClick={() => void run(async () => { await syncNow(); await refreshChat(); })}>{t.syncRun}</button>
               {status.sync.conflicts > 0 && (
                 <>
                   <button type="button" disabled={busy} onClick={() => void run(async () => {
@@ -469,7 +477,7 @@ export function NostrSettings({ locale, token, securityProof, reauthFields }: {
                 await post("/chat/messages", { text: chatText });
                 setChatText("");
                 await refreshChat();
-                await post("/sync/run");
+                await syncNow();
                 await refreshChat();
               })}>{t.chatSend}</button>
             </>
