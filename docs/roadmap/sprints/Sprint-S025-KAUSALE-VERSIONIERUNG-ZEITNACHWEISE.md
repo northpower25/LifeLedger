@@ -252,3 +252,32 @@ kein bereits erfülltes S-025-Kriterium und kein Ersatz für die lokalen Tests.
 Diese offenen Entscheidungen blockieren nur ihre jeweiligen Funktionen,
 nicht die lokale kausale Grundlage. Sicherheits- und Datenfreigabegates
 gelten weiterhin.
+
+### Entscheidungen für die weitere Umsetzung (2026-12-11)
+
+- Der erste Durchstich verwendet synthetische Patienten. Nebenläufige
+  Änderungen an unterschiedlichen logischen Feldern sollen automatisch
+  zusammengeführt werden; bei Änderungen desselben Feldes entscheidet der
+  Benutzer. Eltern, Event-IDs und der Kausalgraph bestimmen die
+  Nebenläufigkeit, nicht Zeitstempel.
+- Listen, insbesondere frühere Namen, Adressen und Telekommunikationsdaten,
+  werden jeweils als ein atomarer Wert behandelt; es gibt keinen
+  automatischen Merge einzelner Listeneinträge. Löschungen und Widerrufe
+  unterliegen weiterhin RFC-0010. Die konkrete Feld-/Stream-Registry und
+  Testvektoren sind noch festzulegen.
+- Das anschließende Ziel umfasst weitere Datenarten und Dokumentdateien.
+  Dafür ist ein eigener verschlüsselter Objekttransport erforderlich:
+  zunächst ein lokal betriebener synthetischer HTTPS-Testdienst; Nostr
+  überträgt keine vollständigen Dokumentdateien. Protokoll,
+  Authentifizierung, Schlüsselverteilung, Verfügbarkeit, Löschung und
+  Datenschutz müssen noch spezifiziert und geprüft werden.
+- Die Windows-Testversion bleibt auf synthetische Daten beschränkt. Diese
+  Entscheidungen schließen weder die übrigen Sicherheits- und
+  Migrations-Gates noch bedeuten sie eine Freigabe für echte Daten.
+
+Der isolierte Baustein `backend/lifeledger/causal_graph.py` prüft Parent-IDs,
+Zyklen und fehlende Vorfahren ohne Persistenz oder Seiteneffekte. Er ist
+nicht an den fachlichen Store oder den Nostr-Sync angeschlossen und ersetzt
+keine Schema-, Integritäts-, Ressourcen- oder Autorisierungsprüfung. Der
+Aufrufer muss die Größe des Graphen begrenzen. Eine Event-Annahme oder
+vollständige Synchronisation folgt daraus nicht.
