@@ -63,6 +63,139 @@ separaten Marmot-Adapter auf den freigegebenen Vertrag aufsetzen.
 - Synchronisierung von PDF-/Dokument-Blobs; dafür folgt ein eigener
   verschlüsselter Storage-/Transportvertrag.
 
+## Verbindlicher Implementierungsauftrag für die spätere Umsetzung
+
+Die folgenden Anforderungen sind normative Implementierungsvorgaben für
+S-025. Sie erweitern nicht den Umfang dieses Dokumentationsauftrags: Im
+Rahmen dieser Dokumentänderung wird keine Implementierung begonnen. Die
+technischen Gates weiter unten müssen vor der jeweils betroffenen
+Implementierung geschlossen sein.
+
+1. Never use timestamps for conflict resolution.
+2. Never use relay order for conflict resolution.
+3. Replay operations must be side effect free.
+4. Projection rebuilding must be side effect free.
+5. Synchronization must be idempotent.
+6. Accepted event_ids must be stored permanently.
+7. Event processing must use causal parent validation.
+8. Missing parents must enter SYNC_GAP state.
+9. Duplicate event_ids must be ignored.
+10. Event loops must be impossible by design.
+11. A received event must never be republished.
+12. Only newly created user operations may create new event_ids.
+13. Conflict detection must operate exclusively on causal graph analysis.
+14. Clinical resources SHALL NOT use Last Writer Wins.
+
+Für die Umsetzung konkretisiert RFC-0021 die Begriffe und Grenzen:
+
+- `device_id` ist der kanonisch dargestellte öffentliche Schlüssel eines
+  eigenen Ed25519-Geräteschlüsselpaars; der private Schlüssel bleibt lokal.
+  Geräte-Enrollment und Bindung an Identity, Consent und Capability sind
+  erforderlich. `device_epoch` ist eine UUIDv4; sie wird nach Restore, Klon,
+  nicht belegbarer Sequenzkontinuität und Korruptions-Recovery erneuert.
+  Eine Kloninstallation erhält eine eigene Geräteidentität, bevor sie
+  schreiben darf.
+- `device_sequence` ist streng steigend und nur innerhalb
+  `(device_id, device_epoch, stream)` eindeutig, nicht global und nicht pro
+  Ressource. Sequenzlücken sind nicht mit fehlenden Kausal-Parents
+  gleichzusetzen.
+- Ein Event ist erst nach erfolgreicher Schema-, Integritäts-,
+  Geräte-, Consent-, Capability- und Kausalitätsprüfung sowie dauerhaftem
+  VitaFabric-Commit `accepted`. Ein noch nicht verfügbarer Parent hält das
+  Event pending. Event, Deduplizierungsnachweis, Kausalindex, Projektion und
+  erforderliche Auditdaten bilden eine atomare fachliche Commit-Grenze;
+  lokale Erzeugung umfasst zusätzlich Sequenz und Versandvormerkung.
+- Replay und Projektions-/Recovery-Rebuilds dürfen ihre erforderliche
+  Projektion aktualisieren und vorgeschriebene Auditierung ausführen, aber
+  keine neuen fachlichen Events, Bus-/Sync-Veröffentlichungen oder externen
+  Workflow-Aktionen auslösen. Derselbe Event im `SYNC_GAP`-Pending-Bestand
+  wird idempotent nur einmal nachgehalten.
+- Gleiche `event_id` und gleicher unveränderlicher Inhalt bedeutet
+  Duplikat: ignorieren, ohne erneute Veröffentlichung oder Seiteneffekt.
+  Gleiche ID bei anderem Inhalt ist eine Integritätsverletzung und wird
+  quarantänisiert. Dasselbe vollständige Tupel
+  `(device_id, device_epoch, stream, device_sequence)` bei anderem Event ist
+  ein fataler Protokollverstoß, kein Konflikt. Die Ereignis-ID-Deduplizierung
+  ist dauerhaft und muss unabhängig von Projektionsaufbau, Neustart und Retry
+  erhalten bleiben; accepted IDs dürfen nicht vergessen oder erneut
+  angenommen werden.
+- Fehlende erforderliche Parents setzen `SYNC_GAP`; diese Events bleiben
+  pending, bis Parents nachgeladen und validiert wurden. `SYNC_GAP` darf
+  keinen Konfliktstatus oder Konflikt-Dialog auslösen. Zyklen, Selbst-Parents
+  und ungültige Kausalbeziehungen werden nicht angewandt oder still repariert.
+- Konflikt liegt nur bei nebenläufigen Änderungen derselben Ressource und
+  desselben logischen Feldes ohne ausdrücklich zugelassene deterministische
+  Merge-Operation vor. Zeit, Zustellreihenfolge, Duplikate, Replay und
+  fehlende Parents sind keine Konfliktkriterien. Kausalität wird anhand
+  validierter Parents und des Kausalgraphen ausgewertet; Sequenzen gelten nur
+  innerhalb ihres Geräte-/Epoch-/Stream-Scope.
+- Der fachliche VitaFabric-Event-Store bleibt vom lokalen Event Bus nach
+  RFC-0005/0017 getrennt. Eingehende Events werden nicht zurück in den
+  fachlichen Sync publiziert; zulässige lokale Bus-Benachrichtigungen bleiben
+  gesundheitsdatenfrei. Eventverarbeitung, Replay, Backup-Import,
+  Recovery-Rebuild und Projektions-Rebuild dürfen keine neuen Events
+  auslösen. Neue IDs entstehen ausschließlich durch ausdrücklich neu
+  ausgeführte Benutzeroperationen oder durch davon explizit ausgelöste
+  Workflow-Operationen, nie automatisch als Reaktion auf ein empfangenes
+  Event.
+
+### Zusätzliche Abnahmekriterien für Event- und Sync-Idempotenz
+
+- Replay eines accepted Events erzeugt kein neues Event und verändert keine
+  externe Versandqueue. Projektions-, Recovery- und Import-Rebuilds erzeugen
+  ebenfalls weder Sync-Events noch historische Ereignisse.
+- Wiederholte Synchronisation sowie doppelte Relay-Zustellung erzeugen keine
+  zusätzlichen Events. Empfängt Gerät B ein Event von A, darf B exakt dieses
+  Event nicht erneut publizieren; Deduplizierung und Annahme bleiben auch
+  nach Neustart und Rebuild wirksam.
+- Für gleiche `event_id` mit gleichen Inhaltsbytes wird keine zweite
+  fachliche Anwendung ausgelöst. Gleiche `event_id` mit abweichendem Inhalt
+  wird als Integritätsverletzung quarantänisiert; dasselbe vollständige Tupel
+  `(device_id, device_epoch, stream, device_sequence)` mit abweichendem Event
+  wird als Protokollverletzung erkannt. Beides löst weder einen Konflikt-Merge
+  noch eine unbegrenzte Retry-Schleife aus.
+- Ein Event mit fehlendem Parent bleibt in `SYNC_GAP` und wird nach
+  erfolgreichem Nachladen und Validieren einmalig angewandt. `SYNC_GAP`
+  erzeugt keine Konflikt-UI. Eine bloße Sequenzlücke gilt nicht ohne
+  autorisierten Stream-Nachweis als verlorenes Event.
+- Ein invalides oder zyklisches Parent-Set kann nicht angewandt werden.
+  Quarantäne/Fail-stop ist sichtbar, begrenzt und so isoliert, dass die lokale
+  Anwendung und nicht betroffene Streams weiterarbeiten können.
+- Zwei konkurrierende klinische Änderungen werden ohne LWW erhalten und
+  gemäß RFC-0010 zur Konfliktbehandlung vorgelegt. Zeitstempel,
+  `observed_at`, UUIDv7-Zeitanteile, Relay-Reihenfolge und NTS-/TSA-Zeit
+  verändern weder Konfliktstatus noch Gewinner.
+- Für jeden implementierten Ressourcentyp und Stream existieren versionierte
+  synthetische Testvektoren für zulässige Parents, ungültige Graphen,
+  Deduplizierung und genau die freigegebenen Merge-Operationen. Es gibt
+  keinen pauschalen FHIR-Feld- oder Array-Merge.
+
+## Offene Implementierungs-Gates
+
+Bereits im Änderungsauftrag eindeutig entschiedene Regeln (insbesondere
+Idempotenz, Zeitunabhängigkeit, `SYNC_GAP` für fehlende Parents und Verbot von
+LWW für klinische Ressourcen) sind keine offenen Fragen. Die folgenden
+Details müssen dagegen vor Implementierung spezifiziert werden; der Umfang
+der Blockade ist ausgewiesen:
+
+| Gate | Noch festzulegen | Blockade |
+| --- | --- | --- |
+| Geräte-Enrollment und Schlüsselbindung | Kanonisches Ed25519-Keyformat; Bindung an autorisierte Identität, Consent und Capability; Enrollment, Widerruf und Rotation. Die Nostr-Kontoidentität (`npub`/`nsec`) nach RFC-0010A bleibt von der Ed25519-Geräteidentität getrennt, ohne direkte Wiederverwendung oder Gleichsetzung; ein Bindungs-/Enrollment-Protokoll ist festzulegen und zu prüfen | Kern-Sync und Gerätefreigabe |
+| Klon-/Restore-Semantik | Ob und wann ein Restore dieselbe `device_id` behalten darf; Schlüssel-Wiederherstellung oder Neuausstellung; genaue Sequenz- und Epoch-Aktivierung sowie Schreibsperre, solange Kontinuität unklar ist | Schreiben nach Restore/Klon |
+| `accepted` und transaktionaler Commit | Durchführbare atomare Grenze für Eventbytes, Sequenz, Deduplizierung, Kausalindex, Projektion, Audit und ausgehende Vormerkung; Verhalten bei Audit-/Store-Fehler und Zeitpunkt der Bestätigung | Annahme und Verarbeitung aller Sync-Events |
+| Dauerhafte Deduplizierung versus Retention/Löschung | Datensparsame Speicherung des dauerhaft verpflichtenden `event_id`-Nachweises und Abstimmung mit Backups, Tombstone-/Payload-Löschung, Retention und offline befindlichen Geräten; accepted IDs dürfen nicht vergessen oder erneut angenommen werden; RFC-0005 und RFC-0010 dürfen nicht abgeschwächt werden | Produktiver Sync bis zum Nachweis der Vereinbarkeit |
+| „Same content“ und Integrität | Exakte versionierte Kanonisierung/Byte-Grenzen, Hash- und Signaturbindung, Behandlung variabler/nicht-signierter Metadaten und portable synthetische Testvektoren | Interoperable Duplikatserkennung |
+| Sequenzlücken und Nachladen | Wann ein autorisierter Stream fortlaufende Sequenznachweise liefert, Unterschied zu Parent-Lücken und absichtlich nicht sichtbaren Events; begrenzte Anti-Entropie-, Retry-, Backoff-, Quoten- und Abbruchstrategie | Verlässlicher Multi-Device-Abgleich, nicht lokaler Offline-Betrieb |
+| Fehlerhafte Parents/Sequenzen | Exakter Quarantäne-/Fail-stop-Scope und Recovery-Pfad für Zyklen, ungültige Parents und same-sequence/different-event; Isolation gegenüber anderen Streams und UI | Robuster Sync-Fehlerpfad |
+| Erster Ressourcentyp, Streams und Merge | Auswahl eines RFC-0013-konformen ersten Ressourcentyps, versionierte Stream-Registry, Definition logischer Felder und Positiv-/Negativliste erlaubter Merge-Operationen | Projektor und Konflikterkennung |
+| NTS-Zeitqualität | Quellen, Einwilligung, Quorum, Messalter, Abweichungsgrenzen, Datenschutz und Offline-/Bootstrap-Verhalten | Nur optionale NTS-/Zeitqualität-Funktion |
+| RFC-3161-Zeitbelege | TSA-Vertrauen, Auswahl betroffener Eventklassen, Prüfprofil, externe Übermittlung, Retention und Langzeitvalidierung | Nur optionale TSA-Funktion |
+
+Die Gates zu NTS und TSA blockieren nicht den lokalen kausalen Kern-Sync,
+solange diese optionalen Funktionen deaktiviert bleiben. Alle anderen
+Kern-Gates müssen vor Implementierung des jeweils betroffenen Sync-Pfads
+geschlossen und im ausführbaren Vertrag dokumentiert sein.
+
 ## Akzeptanzkriterien
 
 - A erzeugt und ändert eine synthetische Ressource offline; Replay allein
@@ -71,7 +204,9 @@ separaten Marmot-Adapter auf den freigegebenen Vertrag aufsetzen.
 - Vorgänger vor/nach Kind, Duplikate, verzögerte, fehlende und umsortierte
   Events werden geprüft: fehlende Eltern bleiben sichtbar ausstehend;
   Duplikate ändern nichts; keine fehlenden Daten werden als vollständig
-  gemeldet. Identische ID/Sequenz mit anderem Inhalt wird abgewiesen.
+  gemeldet. Identische ID mit anderem Inhalt oder dasselbe vollständige
+  `(device_id, device_epoch, stream, device_sequence)` für ein anderes Event
+  wird abgewiesen.
 - Zwei unabhängige freigegebene Operationen konvergieren in beiden
   Zustellreihenfolgen; konkurrierende klinisch relevante Werte bleiben
   erhalten und lösen keinen stillen LWW aus. Tombstone-vs-Update und

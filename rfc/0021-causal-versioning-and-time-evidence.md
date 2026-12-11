@@ -83,8 +83,9 @@ verwendet wird, darf dessen Zeitanteil nicht als Kausalitätsnachweis dienen.
   Rollback darf keine teilweise sichtbare Änderung hinterlassen.
 - Ein Gerät darf für zwei verschiedene akzeptierte Events niemals dasselbe
   `(device_id, device_epoch, stream, device_sequence)` ausgeben. Identisches
-  Event erneut empfangen ist idempotent; gleiche Sequenz oder gleiche Event-ID
-  mit anderem Inhalt ist eine Integritätsverletzung und wird quarantänisiert.
+  Event erneut empfangen ist idempotent; dasselbe vollständige Tupel für ein
+  anderes Event oder dieselbe Event-ID mit anderem Inhalt ist eine
+  Integritätsverletzung und wird quarantänisiert.
 - Wiederhergestellte Backups dürfen keine bereits benutzte Sequenz wieder
   ausgeben. Wenn ein unbenutzter Fortsetzungszähler nicht sicher nachweisbar
   ist, wird vor neuen Schreibvorgängen eine **neue Geräteinstanz/Epoch** mit
@@ -103,6 +104,138 @@ verwendet wird, darf dessen Zeitanteil nicht als Kausalitätsnachweis dienen.
   nachfordern; erst nach Kausalitätsprüfung einen echten Konflikt ausweisen.
   Nicht auf einen fehlenden Elternteil „erraten“ oder den Fortschritt als
   vollständig melden.
+
+### Verbindliche Geräte- und Sequenzverträge
+
+Für den fachlichen VitaFabric-Sync gilt:
+
+- Ein Gerät besitzt ein eigenes Ed25519-Schlüsselpaar. `device_id` ist der
+  kanonisch dargestellte öffentliche Schlüssel; der private Schlüssel bleibt
+  lokal auf diesem Gerät. Eine `device_id` wird keinem anderen Gerät erneut
+  zugewiesen und bleibt für die Lebensdauer derselben Installation stabil.
+- `device_epoch` ist eine UUIDv4 und bezeichnet eine eindeutige
+  Installationsinstanz. Sie wird bei Backup-Wiederherstellung, Klonerstellung,
+  nicht nachweisbarer Sequenzkontinuität und Korruptions-Recovery neu erzeugt.
+  Eine Kloninstallation darf nicht mit kopierter Geräteidentität schreiben:
+  vor Schreibfreigabe benötigt sie eine eigene Geräteidentität und Epoch.
+  Welche vorhandene Identität eine Wiederherstellung auf demselben Gerät
+  behalten darf, hängt vom unten genannten Enrollment-/Recovery-Gate ab.
+- `device_sequence` ist nur innerhalb des Tupels
+  `(device_id, device_epoch, stream)` eindeutig und streng steigend. Sie ist
+  weder global noch pro Ressource eindeutig. Sequenzwerte verschiedener
+  Streams oder Geräte begründen keine Reihenfolge zueinander.
+- Der fachliche Sync-Event-Vertrag ist vom lokalen Event-Bus-Vertrag
+  RFC-0005/0017 getrennt. Fachliche Events, ihre Payloads und Sync-Receipts
+  werden nicht als lokale Bus-Events veröffentlicht. Zulässige lokale
+  Benachrichtigungen bleiben gesundheitsdatenfrei und enthalten höchstens
+  opake Referenzen.
+
+### Annahme, Commit und Event-Loop-Schutz
+
+Ein eingehendes Event ist erst **accepted**, wenn Schema, Integrität,
+Geräteautorisierung, Consent, Capability und erforderliche Kausalitätsprüfung
+erfolgreich waren und der VitaFabric-Commit dauerhaft abgeschlossen ist.
+Ein Event mit fehlendem Elternteil ist bis zur Validierung und Übernahme
+pending, nicht accepted. Ein Erfolg nach außen darf nicht vor diesem Commit
+bestätigt werden.
+
+Der Commit ist die atomare fachliche Grenze: Eventbytes und
+Deduplizierungsnachweis, Kausalindex, aktualisierte Projektion und erforderliche
+Auditdaten werden gemeinsam festgeschrieben. Für ein lokal neu erzeugtes
+Event gehören außerdem Sequenzreservierung und Versandvormerkung dazu. Ein
+empfangenes Event erzeugt keine neue Versandvormerkung für denselben
+fachlichen Sync-Vertrag und wird nicht erneut publiziert. Rollback macht
+keinen Teil dieser Änderung als accepted sichtbar. Die konkrete
+Transaktionsgrenze über vorhandene Speicherkomponenten muss vor Umsetzung
+nachgewiesen werden (Implementierungs-Gate).
+
+Nach erfolgreicher Annahme darf ein Event weder durch Replay noch durch
+Synchronisation, Wiederherstellung, Import oder Projektionsaufbau ein neues
+Event mit anderer `event_id` auslösen. Replay und alle Projektions-/Recovery-
+Rebuilds sind frei von fachlichen Seiteneffekten: Der erforderliche Aufbau
+einer Projektion und die vorgeschriebene Auditierung bleiben zulässig, erzeugen
+aber keine neuen fachlichen Events, Bus-/Sync-Veröffentlichungen oder
+externen Workflow-Aktionen. Eine neue `event_id` entsteht nur für eine
+ausdrücklich neu ausgeführte Benutzeroperation oder eine dadurch explizit
+ausgelöste Workflow-Operation, nicht als automatische Reaktion auf ein
+empfangenes Event. Erneute Zustellung desselben Events ist auch im
+`SYNC_GAP`-Pending-Bestand idempotent zu führen: identischer Inhalt bleibt ein
+Pending-Eintrag, abweichender Inhalt mit derselben ID ist eine
+Integritätsverletzung und wird quarantänisiert. Das Event darf nicht mehrfach
+angewandt oder erneut publiziert werden.
+Erneute Zustellung eines bereits accepted `event_id` wird ignoriert und darf
+auch keine weitere lokale Bus- oder Sync-Veröffentlichung auslösen.
+
+Accepted `event_id`-Werte werden dauerhaft und unabhängig von Projektionen,
+Prozessneustarts und Transport-Retries nachgehalten. Gleiche `event_id` mit
+gleichem unveränderlichem Inhalt ist ein Duplikat und wird ignoriert; gleiche
+`event_id` mit abweichendem Inhalt ist eine Integritätsverletzung und wird
+quarantänisiert. Dasselbe vollständige Tupel
+`(device_id, device_epoch, stream, device_sequence)` mit einer anderen
+Event-Identität ist ein fataler Protokollverstoß, kein fachlicher Konflikt.
+Die exakte Vergleichsrepräsentation ist ein Implementierungs-Gate. Der
+dauerhafte Deduplizierungsnachweis darf accepted IDs nicht vergessen oder
+deren erneute Annahme ermöglichen. Er muss mit RFC-0005-Event-Retention und
+RFC-0010-Tombstone-, Widerrufs- und Löschregeln vereinbar sein; eine Löschung
+darf diese Verträge nicht umgehen. Ist das nicht nachgewiesen, bleibt der
+betroffene Sync gesperrt.
+
+### Lücken, Elternvalidierung und Konflikte
+
+Ein erforderlicher, noch nicht verfügbarer Parent setzt den Zustand
+`SYNC_GAP`. Das Event bleibt ausstehend, bis Parents nachgeladen und validiert
+sind. `SYNC_GAP` ist kein Konflikt und darf keine Konflikt-UI auslösen.
+Abwesenheit in einem Relay ist kein Beweis, dass ein Parent nicht existiert.
+Sequenzlücken sind davon getrennt: sie beweisen für sich weder fehlende
+autorisierte Events noch einen Konflikt; absichtlich nicht freigegebene Events
+dürfen nicht als Transportverlust interpretiert werden. Ein Empfänger darf
+einen Eventgraphen erst als vollständig melden, wenn die dafür erforderlichen
+Parents und der autorisierte Stream-Stand nachgewiesen sind.
+
+Self-Parents, zyklische oder sonst strukturell ungültige Parent-Beziehungen
+sind Integritäts-/Protokollfehler und keine Konflikte. Unbekannte Parents
+bleiben zunächst `SYNC_GAP`; nachgewiesen ungültige Parents dürfen nicht
+automatisch repariert oder als gültig angewandt werden. Begrenzte
+Anti-Entropie-, Wiederholungs- und Quarantäneverfahren werden vor
+Implementierung festgelegt; sie dürfen weder endlose Retry-Schleifen noch
+einen Stillstand der übrigen lokalen Anwendung verursachen.
+
+Ein fachlicher Konflikt liegt ausschließlich vor, wenn zwei Änderungen
+nebenläufig sind, dieselbe Ressource und dasselbe logische Feld betreffen und
+keine für diesen Ressourcentyp ausdrücklich freigegebene deterministische
+Merge-Operation existiert. Verschiedene Geräte, Zeitpunkte oder
+Zustellreihenfolgen, fehlende Parents, Replay und Duplikate sind für sich
+keine Konflikte. Klinische Ressourcen verwenden niemals Last Writer Wins.
+
+Konflikte werden ausschließlich anhand der validierten Kausalgraphen und der
+freigegebenen Operationen bestimmt. Zeitstempel einschließlich `observed_at`,
+UUIDv7-Zeitanteile, Relay-Reihenfolge und Nostr-, NTS- oder TSA-Zeitangaben
+dürfen weder Konflikte entscheiden noch Konfliktprioritäten bilden.
+Sequenzen prüfen nur die Reihenfolge innerhalb ihres definierten
+Geräte-/Epoch-/Stream-Bereichs; sie und die Parent-Kanten begründen keine
+geräteübergreifende Ordnung ohne Kausalbeziehung.
+
+### Vor Implementierung zu schließende Gates
+
+Die folgenden Punkte sind notwendige technische Vertragsdetails. Die
+betroffenen Kern-Sync-Funktionen dürfen erst nach dokumentierter Klärung
+implementiert werden:
+
+| Gate | Erforderliche Festlegung | Wirkung bei offenem Gate |
+| --- | --- | --- |
+| Enrollment und Schlüsselbindung | Kanonische Byte-/Textdarstellung des Ed25519-Public-Keys, Bindung an Identity/Consent/Capability sowie Enrollment, Widerruf und Rotation; die Nostr-Kontoidentität (`npub`/`nsec`) nach RFC-0010A ist von der Ed25519-Geräteidentität getrennt, keine direkte Wiederverwendung oder Gleichsetzung; ein Bindungs-/Enrollment-Protokoll ist festzulegen und zu prüfen | Blockiert Geräte- und Multi-Device-Sync |
+| Klon und Restore | Wann `device_id` nach Restore erhalten bleibt oder neu gebunden wird; sichere lokale Schlüsselablage; Erzeugung und Aktivierung der neuen Epoch; Schreibsperre bei ungeklärter Kontinuität | Blockiert Schreibfreigabe nach Restore/Klon |
+| Commit und `accepted` | Transaktionsfähige Grenze für Event, Deduplizierung, Projektion, Audit sowie lokale Outbox; Bestätigung erst nach Commit | Blockiert Annahmebestätigung und Event-Verarbeitung |
+| Deduplizierung und Löschung | Datensparsame Speicherung des dauerhaft verpflichtenden ID-Nachweises und Abstimmung mit Payload-Löschung, Retention, Tombstones und Backups, ohne accepted IDs zu vergessen oder erneut anzunehmen | Blockiert produktiven Sync bis zur Vereinbarkeit; kein Weglöschen von Tombstones |
+| Inhaltsgleichheit und Integrität | Versioniertes kanonisches Eventformat, Hash-/Signaturbindung, Feldgrenzen und synthetische Testvektoren für „same content“ | Blockiert interoperable Deduplizierung |
+| Sequenzlücken und Anti-Entropie | Sequenzstart und -vergabe einschließlich Rollback, Abgrenzung echter erwarteter Stream-Lücken von absichtlich unsichtbaren Events, autorisierte Wasserstände, begrenzte Nachlade-/Retry-/Backoff- und Abbruchregeln | Blockiert verlässliche Lückenerkennung und Wiederanlauf |
+| Ungültige Graphen/Sequenzen | Quarantäne- oder Fail-stop-Geltungsbereich für Zyklen, ungültige Parents und same-sequence/different-event; sichtbare Wiederherstellung ohne Stillstand anderer Streams oder der App | Blockiert robuste Fehlerbehandlung im Sync |
+| Registry und Merge | Erster Ressourcentyp, versionierte Stream-Registry, Definition logischer Felder und Positiv-/Negativliste erlaubter Merge-Operationen | Blockiert Projektions- und Konfliktimplementierung |
+
+Die Gates für konkrete NTS-Quellen, Quorum, Zustimmung, Messalter und
+Abweichungsgrenzen sowie für TSA-Vertrauen und Live-Belege betreffen dagegen
+ausschließlich optionale Zeit-/TSA-Funktionen. Sie blockieren nicht den lokalen
+kausalen Kern-Sync, solange diese Funktionen deaktiviert bleiben.
 
 ## 3. Projektion, Merge und Replay
 
