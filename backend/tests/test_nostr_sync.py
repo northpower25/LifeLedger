@@ -211,6 +211,68 @@ def test_oversized_outbox_event_is_visible_and_remains_pending(tmp_path, monkeyp
     assert not sync["last_error"]
 
 
+def test_revoked_patient_consent_stops_outgoing_sync_and_keeps_outbox(tmp_path):
+    a = make_device(tmp_path, "a")
+    assert a.post("/api/v1/nostr/identity/create", json=GOOD).status_code == 200
+    assert a.post("/api/v1/nostr/sync/enable", json={"mode": "create"}).status_code == 200
+    assert a.post("/api/v1/patients", json=patient_request("Synthetic")).status_code == 201
+    assert a.post("/api/v1/consent/revoke").status_code == 204
+    result = a.post("/api/v1/nostr/sync/run")
+    assert result.status_code == 403
+    sync = a.get("/api/v1/nostr/status").json()["sync"]
+    assert sync["pending_outbound"] == 1
+    assert sync["last_error"] == "consent_or_capability_denied"
+    bus = Path(os.environ["FAKE_MARMOT_BUS"])
+    assert not any("plaintext" in json.loads(line) for line in bus.read_text().splitlines())
+
+
+def test_sync_cannot_be_enabled_when_patient_consent_is_revoked(tmp_path):
+    a = make_device(tmp_path, "a")
+    assert a.post("/api/v1/nostr/identity/create", json=GOOD).status_code == 200
+    assert a.post("/api/v1/patients", json=patient_request("Synthetic")).status_code == 201
+    assert a.post("/api/v1/consent/revoke").status_code == 204
+    assert a.post("/api/v1/nostr/sync/enable", json={"mode": "create"}).status_code == 403
+    sync = a.get("/api/v1/nostr/status").json()["sync"]
+    assert sync["enabled"] is False
+    assert sync["pending_outbound"] == 0
+    assert not Path(os.environ["FAKE_MARMOT_BUS"]).exists()
+
+
+def test_revoked_patient_capability_stops_outgoing_sync(tmp_path):
+    a = make_device(tmp_path, "a")
+    assert a.post("/api/v1/nostr/identity/create", json=GOOD).status_code == 200
+    assert a.post("/api/v1/nostr/sync/enable", json={"mode": "create"}).status_code == 200
+    assert a.post("/api/v1/patients", json=patient_request("Synthetic")).status_code == 201
+    with transaction(a.app.state.database_path, a.app.state.sessions.active_key()) as connection:
+        connection.execute("UPDATE capability_grants SET status = 'REVOKED'")
+    assert a.post("/api/v1/nostr/sync/run").status_code == 403
+    assert a.get("/api/v1/nostr/status").json()["sync"]["pending_outbound"] == 1
+    bus = Path(os.environ["FAKE_MARMOT_BUS"])
+    assert not any("plaintext" in json.loads(line) for line in bus.read_text().splitlines())
+
+
+def test_revoked_patient_consent_does_not_consume_incoming_event(tmp_path):
+    a, b = make_device(tmp_path, "a"), make_device(tmp_path, "b")
+    assert a.post("/api/v1/nostr/identity/create", json=GOOD).status_code == 200
+    assert a.post("/api/v1/nostr/sync/enable", json={"mode": "create"}).status_code == 200
+    assert b.post("/api/v1/nostr/sync/enable", json={"mode": "join"}).status_code == 200
+    assert a.post("/api/v1/patients", json=patient_request("Synthetic")).status_code == 201
+    assert a.post("/api/v1/nostr/sync/run").json()["sent"] == 1
+    assert b.post("/api/v1/consent/revoke").status_code == 204
+    assert b.post("/api/v1/nostr/sync/run").status_code == 403
+    sync = b.get("/api/v1/nostr/status").json()["sync"]
+    assert sync["last_error"] == "consent_or_capability_denied"
+
+    db_path = b.app.state.database_path
+    key = b.app.state.sessions.active_key()
+    with transaction(db_path, key) as connection:
+        assert connection.execute("SELECT COUNT(*) FROM nostr_sync_inbox").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM patients").fetchone()[0] == 0
+        connection.execute("UPDATE consent SET status = 'ACTIVE'")
+    assert b.post("/api/v1/nostr/sync/run").json()["applied"] == 1
+    assert b.get("/api/v1/patients").json()[0]["current_name"] == "Synthetic"
+
+
 def test_invalid_or_non_synthetic_events_are_rejected(tmp_path):
     a = make_device(tmp_path, "a")
     b = make_device(tmp_path, "b")

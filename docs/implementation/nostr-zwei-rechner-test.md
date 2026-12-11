@@ -85,6 +85,11 @@ Nachricht (JSON, max. 60 KB) in einer Marmot-Gruppe des gemeinsamen Kontos:
 - `base_rev` ≠ lokale Revision → Konfliktvariante, kein Überschreiben.
 - Events ohne `synthetic:true`, mit ungültiger Ressource oder zu groß werden
   abgelehnt. Es werden keine Dokumente/Anhänge übertragen.
+- Die Aktivierung und der Versand vorgemerkter Patientenereignisse prüfen
+  Patienten-Leserechte, die Übernahme prüft Patienten-Schreibrechte.
+  Bei verweigerter Übernahme wird der Abrufstand nicht weitergeschaltet.
+  Diese Prüfungen ersetzen weder Geräte-Enrollment noch einen Nachweis
+  gegen gleichzeitigen Widerruf während eines bereits laufenden Versands.
 - Zu große ausgehende Events bleiben in der Warteschlange und stoppen den
   Sync-Lauf sichtbar mit `sync_event_too_large`; sie gelten nicht als
   übertragen. Eine automatische Aufteilung gibt es noch nicht.

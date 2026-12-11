@@ -594,11 +594,14 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
     @app.post("/api/v1/nostr/sync/enable", tags=["NOSTR"])
     def sync_enable(request: SyncEnable, session: SessionDependency) -> dict[str, Any]:
         authorize(session)
+        with transaction(db_path) as connection:
+            deps.authorize_resource(connection, session, "Patient", "read")
         if request.mode == "create":
             group = host("sync.ensure_group")["group_id_hex"]
         else:
             group = host("sync.find_group")["group_id_hex"]
         with transaction(db_path) as connection:
+            deps.authorize_resource(connection, session, "Patient", "read")
             ensure_tables(connection)
             _device_id(connection)
             _state_set(connection, "sync_enabled", "1")
@@ -645,6 +648,8 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     "SELECT event_id, payload FROM nostr_sync_outbox WHERE sent_at IS NULL "
                     "AND owner_id = ? ORDER BY created_at, rowid", (session.owner_id,)
                 ).fetchall()
+                if pending:
+                    deps.authorize_resource(connection, session, "Patient", "read")
             for row in pending:
                 event = decrypt_json(session.key, row["payload"], f"nostr_outbox:{row['event_id']}".encode())
                 text = json.dumps(event, separators=(",", ":"), sort_keys=True)
@@ -713,8 +718,14 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                         continue
                     event = _validate_event(event)
                     with transaction(db_path) as connection:
+                        deps.authorize_resource(connection, session, "Patient", "write")
                         outcome = apply_event(connection, session, event)
-                except (ValueError, KeyError, TypeError, HTTPException):
+                except HTTPException as exc:
+                    if exc.status_code in (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN):
+                        raise
+                    summary["rejected"] += 1
+                    continue
+                except (ValueError, KeyError, TypeError):
                     summary["rejected"] += 1
                     continue
                 if outcome == "applied":

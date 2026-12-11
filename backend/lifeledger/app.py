@@ -6157,6 +6157,7 @@ def create_app(
         open_resource=_open_resource,
         audit=_audit,
         check_session=_check_session,
+        authorize_resource=_authorize,
         verify_session_reauthentication=verify_session_reauthentication,
         transaction=transaction,
         db_path=db_path,
