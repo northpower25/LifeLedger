@@ -38,6 +38,9 @@ _DDL = (
     """CREATE TABLE IF NOT EXISTS causal_patient_quarantine (
         event_id TEXT NOT NULL, digest TEXT NOT NULL, reason TEXT NOT NULL,
         PRIMARY KEY(event_id, digest, reason))""",
+    """CREATE TABLE IF NOT EXISTS causal_patient_halted_streams (
+        device_id TEXT NOT NULL, device_epoch TEXT NOT NULL, stream TEXT NOT NULL,
+        reason TEXT NOT NULL, PRIMARY KEY(device_id, device_epoch, stream))""",
 )
 
 
@@ -86,6 +89,29 @@ def _cycle(connection: Any, event_id: str) -> bool:
         ) SELECT 1 FROM ancestors WHERE id = ? LIMIT 1""",
         (event_id, event_id),
     ).fetchone() is not None
+
+
+def _halt_stream(connection: Any, key: bytes, event: dict[str, Any], reason: str) -> None:
+    scope = (event["device_id"], event["device_epoch"], event["stream"])
+    connection.execute(
+        "INSERT OR IGNORE INTO causal_patient_halted_streams"
+        "(device_id, device_epoch, stream, reason) VALUES (?, ?, ?, ?)",
+        (*scope, reason),
+    )
+    pending = connection.execute(
+        "SELECT event_id, payload FROM causal_patient_events WHERE "
+        "device_id = ? AND device_epoch = ? AND stream = ? AND state = 'pending'",
+        scope,
+    ).fetchall()
+    for event_id, payload in pending:
+        envelope = decrypt_json(key, payload, _aad(event_id))
+        canonical = verify_event(envelope)
+        _quarantine(connection, event_id, canonical, "halted_stream")
+    connection.execute(
+        "UPDATE causal_patient_events SET state = 'quarantined' WHERE "
+        "device_id = ? AND device_epoch = ? AND stream = ? AND state = 'pending'",
+        scope,
+    )
 
 
 def _drain(connection: Any, key: bytes, authorize: Policy, project: Project) -> None:
@@ -177,6 +203,8 @@ def _receive(
         previous = decrypt_json(key, row[1], _aad(event_id))
         if verify_event(previous) != canonical:
             _quarantine(connection, event_id, canonical, "event_id_reuse")
+            _halt_stream(connection, key, event, "event_id_reuse")
+            _drain(connection, key, authorize, project)
             return "quarantined"
         return "duplicate"
     collision = connection.execute(
@@ -186,6 +214,15 @@ def _receive(
     ).fetchone()
     if collision:
         _quarantine(connection, event_id, canonical, "sequence_reuse")
+        _halt_stream(connection, key, event, "sequence_reuse")
+        _drain(connection, key, authorize, project)
+        return "quarantined"
+    if connection.execute(
+        "SELECT 1 FROM causal_patient_halted_streams "
+        "WHERE device_id = ? AND device_epoch = ? AND stream = ?",
+        (event["device_id"], event["device_epoch"], event["stream"]),
+    ).fetchone():
+        _quarantine(connection, event_id, canonical, "halted_stream")
         return "quarantined"
     connection.execute(
         """INSERT INTO causal_patient_events

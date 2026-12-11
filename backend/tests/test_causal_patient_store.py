@@ -92,6 +92,51 @@ def test_changed_event_id_and_sequence_reuse_are_quarantined(stores):
         }
 
 
+def test_sequence_collision_halts_only_affected_epoch_and_quarantines_pending(stores):
+    (a, b), key = stores
+    device, epoch, resource = Ed25519PrivateKey.generate(), new_id(), new_id()
+    with transaction(a, key) as db:
+        base = create_baseline(db, key, device, epoch, resource)
+        child = create_local(
+            db, key, device, epoch, resource, [base["event"]["event_id"]], "update",
+            {"gender": "female"}, authorize=always_authorize, project=project,
+        )
+    collision = copy.deepcopy(child["event"])
+    collision["event_id"] = new_id()
+    collision["changes"] = {"gender": "male"}
+    with transaction(b, key) as db:
+        assert receive(db, key, child, authorize=always_authorize, project=project) == "pending"
+        assert receive(db, key, sign_event(collision, device), authorize=always_authorize,
+                       project=project) == "quarantined"
+        assert db.execute("SELECT state FROM causal_patient_events WHERE event_id = ?",
+                          (child["event"]["event_id"],)).fetchone()[0] == "quarantined"
+    with transaction(b, key) as db:
+        assert receive(db, key, base, authorize=always_authorize, project=project) == "quarantined"
+        assert db.execute("SELECT COUNT(*) FROM projected").fetchone()[0] == 0
+        unrelated = create_baseline(db, key, device, new_id(), new_id())
+        assert unrelated["event"]["device_sequence"] == 1
+        assert db.execute("SELECT COUNT(*) FROM projected").fetchone()[0] == 1
+        assert db.execute("SELECT reason FROM causal_patient_halted_streams").fetchone()[0] == "sequence_reuse"
+
+
+def test_event_id_collision_halts_signing_epoch(stores):
+    (a, b), key = stores
+    device, epoch = Ed25519PrivateKey.generate(), new_id()
+    with transaction(a, key) as db:
+        original = create_baseline(db, key, device, epoch, new_id())
+        later = create_baseline(db, key, device, epoch, new_id())
+    altered = copy.deepcopy(original["event"])
+    altered["changes"]["current_name"] = "Altered"
+    with transaction(b, key) as db:
+        assert receive(db, key, original, authorize=always_authorize, project=project) == "accepted"
+        assert receive(db, key, sign_event(altered, device), authorize=always_authorize,
+                       project=project) == "quarantined"
+    with transaction(b, key) as db:
+        assert receive(db, key, later, authorize=always_authorize, project=project) == "quarantined"
+        assert db.execute("SELECT COUNT(*) FROM projected").fetchone()[0] == 1
+        assert db.execute("SELECT reason FROM causal_patient_halted_streams").fetchone()[0] == "event_id_reuse"
+
+
 def test_failed_projection_rolls_back_event_sequence_and_outbox(stores):
     (a, _), key = stores
     device, epoch, resource = Ed25519PrivateKey.generate(), new_id(), new_id()

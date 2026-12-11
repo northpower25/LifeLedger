@@ -325,6 +325,12 @@ separaten Testvertrag, **noch nicht den LifeLedger-Sync-Pfad**:
   Die Tests verwenden zwei getrennte SQLCipher-Dateien und synthetische
   Patienten, nicht die bestehende Anwendungsprojektion oder eine
   Netzwerkverbindung.
+- Bei wiederverwendeter Event-ID mit anderem Inhalt oder wiederverwendeter
+  Sequenz sperrt der Store den signierenden `(device_id, device_epoch, stream)`
+  dauerhaft und quarantänisiert dessen ausstehende Events. Eine andere Epoch
+  wird dadurch nicht automatisch freigegeben: Das bleibt Aufgabe des noch
+  nicht implementierten Geräte-Enrollments. Bereits angenommene Events und
+  andere Streams werden durch die Sperre nicht zurückgerollt.
 - `causal_patient_projection.py` projiziert die ausdrücklich genannten
   Patientenfelder als verschlüsselte Varianten. Unabhängige Felder werden
   kombiniert, konkurrierende Schreibvorgänge desselben Feldes bleiben
