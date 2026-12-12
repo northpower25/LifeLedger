@@ -1,4 +1,5 @@
 import { QRCodeSVG } from "qrcode.react";
+import jsQR from "jsqr";
 import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { Locale } from "./i18n";
@@ -13,11 +14,6 @@ type PendingInvite = {
   group_id_hex: string; welcomer_npub: string; welcomer_account_id_hex: string;
 };
 
-type BarcodeDetectorInstance = {
-  detect(source: HTMLVideoElement): Promise<Array<{ rawValue: string }>>;
-};
-type BarcodeDetectorConstructor = new (options?: { formats?: string[] }) => BarcodeDetectorInstance;
-
 export function DevicePairing({ locale, token, securityProof, onPaired }: {
   locale: Locale;
   token: string;
@@ -31,7 +27,9 @@ export function DevicePairing({ locale, token, securityProof, onPaired }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [camera, setCamera] = useState(false);
+  const [step, setStep] = useState<"show" | "scan" | "incoming">("show");
   const video = useRef<HTMLVideoElement>(null);
+  const canvas = useRef<HTMLCanvasElement | null>(null);
   const stream = useRef<MediaStream | null>(null);
 
   async function refreshInvites() {
@@ -81,11 +79,10 @@ export function DevicePairing({ locale, token, securityProof, onPaired }: {
   }
 
   async function scanCamera() {
-    const Detector = (window as typeof window & {
-      BarcodeDetector?: BarcodeDetectorConstructor;
-    }).BarcodeDetector;
-    if (!Detector || !navigator.mediaDevices?.getUserMedia) {
-      setError(de ? "QR-Kamera wird nicht unterstützt; QR-Inhalt unten einfügen." : "QR camera is unavailable; paste the QR content below.");
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError(de
+        ? "Dieser WebView unterstützt keinen Kamerazugriff. Der QR-Inhalt kann unten manuell eingefügt werden."
+        : "This WebView does not support camera access. Paste the QR content below.");
       return;
     }
     setCamera(true);
@@ -96,20 +93,34 @@ export function DevicePairing({ locale, token, securityProof, onPaired }: {
       if (!video.current) return;
       video.current.srcObject = stream.current;
       await video.current.play();
-      const detector = new Detector({ formats: ["qr_code"] });
       const scan = async () => {
         if (!stream.current || !video.current) return;
-        const results = await detector.detect(video.current);
-        if (results[0]?.rawValue) {
-          setScanned(results[0].rawValue);
-          stopCamera();
-          return;
+        if (!canvas.current) canvas.current = document.createElement("canvas");
+        const width = video.current.videoWidth;
+        const height = video.current.videoHeight;
+        if (width && height) {
+          canvas.current.width = width;
+          canvas.current.height = height;
+          const context = canvas.current.getContext("2d", { willReadFrequently: true });
+          if (context) {
+            context.drawImage(video.current, 0, 0, width, height);
+            const image = context.getImageData(0, 0, width, height);
+            const code = jsQR(image.data, width, height, { inversionAttempts: "attemptBoth" });
+            if (code?.data) {
+              setScanned(code.data);
+              stopCamera();
+              return;
+            }
+          }
         }
-        window.requestAnimationFrame(() => void scan());
+        window.setTimeout(() => void scan(), 120);
       };
       void scan();
     } catch (cause) {
-      setError(String((cause as Error).message));
+      const reason = cause instanceof Error ? cause.message : String(cause);
+      setError(de
+        ? `Kamerazugriff nicht möglich: ${reason}. Erlaube Kamera im Systemdialog oder füge den QR-Inhalt manuell ein.`
+        : `Camera access failed: ${reason}. Allow camera access or paste the QR content manually.`);
       stopCamera();
     }
   }
@@ -118,6 +129,24 @@ export function DevicePairing({ locale, token, securityProof, onPaired }: {
     setCamera(false);
     stream.current?.getTracks().forEach((track) => track.stop());
     stream.current = null;
+  }
+
+  async function scanImage(file?: File) {
+    if (!file) return;
+    const image = await createImageBitmap(file);
+    const scanCanvas = document.createElement("canvas");
+    scanCanvas.width = image.width;
+    scanCanvas.height = image.height;
+    const context = scanCanvas.getContext("2d", { willReadFrequently: true });
+    if (!context) throw new Error("canvas_unavailable");
+    context.drawImage(image, 0, 0);
+    const data = context.getImageData(0, 0, image.width, image.height);
+    const code = jsQR(data.data, data.width, data.height, { inversionAttempts: "attemptBoth" });
+    if (!code?.data) {
+      setError(de ? "Kein QR-Code im Foto erkannt. Bitte näher und scharf fotografieren." : "No QR code was detected. Take a closer, sharp photo.");
+      return;
+    }
+    setScanned(code.data);
   }
 
   async function inviteScanned() {
@@ -147,39 +176,51 @@ export function DevicePairing({ locale, token, securityProof, onPaired }: {
   }
 
   return <section>
-    <h3>{de ? "Neues eigenes Gerät koppeln" : "Pair a new own device"}</h3>
-    <p>{de
-      ? "Nur ein kurzlebiger, signierter Geräte-QR wird ausgetauscht. Kein nsec, Session-Token oder dauerhaftes Pairing-Geheimnis."
-      : "Only a short-lived signed device QR is exchanged. No nsec, session token, or durable pairing secret."}</p>
+    <p className="wizard-intro">{de
+      ? "Wähle einmal, was dieses Gerät tun soll. Der Rest wird Schritt für Schritt angezeigt; kein nsec oder dauerhaftes Geheimnis wird kopiert."
+      : "Choose what this device should do. The rest is guided step by step; no nsec or durable secret is copied."}</p>
+    <nav className="pairing-tabs" aria-label={de ? "Kopplungsschritt" : "Pairing step"}>
+      <button type="button" className={step === "show" ? "active" : ""} onClick={() => setStep("show")}>{de ? "1. QR zeigen" : "1. Show QR"}</button>
+      <button type="button" className={step === "scan" ? "active" : ""} onClick={() => setStep("scan")}>{de ? "2. QR scannen" : "2. Scan QR"}</button>
+      <button type="button" className={step === "incoming" ? "active" : ""} onClick={() => setStep("incoming")}>{de ? "3. Einladung" : "3. Invitation"}</button>
+    </nav>
     {error && <p className="error" role="alert">{error}</p>}
-    <div>
-      <h4>{de ? "Dieses neue Gerät anzeigen" : "Show this new device"}</h4>
+    {step === "show" && <div className="pairing-step">
+      <h3>{de ? "Dieses Gerät dem anderen Gerät zeigen" : "Show this device to the other device"}</h3>
+      <p>{de ? "Auf dem bereits gekoppelten Gerät den QR scannen, Fingerabdruck vergleichen und mit MFA freigeben." : "Scan with the already paired device, compare the fingerprint and approve with MFA."}</p>
       <button type="button" disabled={busy} onClick={() => void createOffer()}>
         {de ? "Pairing-QR erstellen" : "Create pairing QR"}
       </button>
-      {offer && <>
+      {offer && <div className="pairing-code">
         <QRCodeSVG value={`lifeledger:${JSON.stringify(offer)}`} size={220}
           title={de ? "LifeLedger Geräte-Pairing" : "LifeLedger device pairing"} />
         <p>{de ? "Fingerabdruck" : "Fingerprint"}: <code>{offer.fingerprint}</code></p>
         <p>{offer.app_version} · Protokoll {offer.protocol_min}–{offer.protocol_max}</p>
         <p>{de ? "Gültig bis" : "Valid until"} {new Date(offer.expires_at).toLocaleString(locale)}</p>
-      </>}
-    </div>
-    <div>
-      <h4>{de ? "QR eines anderen eigenen Geräts einscannen" : "Scan another own device QR"}</h4>
+      </div>}
+      <button type="button" className="secondary" onClick={() => setStep("incoming")}>{de ? "Weiter: Einladung prüfen" : "Next: check invitation"}</button>
+    </div>}
+    {step === "scan" && <div className="pairing-step">
+      <h3>{de ? "QR des anderen eigenen Geräts scannen" : "Scan the other own device QR"}</h3>
       <button type="button" disabled={camera} onClick={() => void scanCamera()}>
         {de ? "Kamera öffnen" : "Open camera"}
       </button>
-      {camera && <video ref={video} aria-label={de ? "QR-Kamera" : "QR camera"} />}
+      <label className="secondary camera-file-button">
+        {de ? "Foto mit Kamera aufnehmen" : "Take camera photo"}
+        <input type="file" accept="image/*" capture="environment" onChange={(event) => void scanImage(event.target.files?.[0]).catch((cause) => setError(String((cause as Error).message)))} />
+      </label>
+      {camera && <video ref={video} className="camera-preview" aria-label={de ? "QR-Kamera" : "QR camera"} playsInline muted />}
       <label>{de ? "QR-Inhalt (manueller Fallback)" : "QR content (manual fallback)"}
         <textarea value={scanned} rows={4} onChange={(event) => setScanned(event.target.value)} />
       </label>
       <button type="button" disabled={busy || !scanned} onClick={() => void inviteScanned()}>
         {de ? "Gerät prüfen und einladen" : "Verify and invite device"}
       </button>
-    </div>
-    {invites.length > 0 && <div>
-      <h4>{de ? "Eingegangene Einladungen" : "Incoming invitations"}</h4>
+    </div>}
+    {step === "incoming" && <div className="pairing-step">
+      <h3>{de ? "Eingegangene Einladung bestätigen" : "Confirm incoming invitation"}</h3>
+      <p>{de ? "Die Einladung wird automatisch erkannt. Prüfe den Welcomer und nimm sie mit MFA an." : "The invitation is detected automatically. Verify the welcomer and accept with MFA."}</p>
+      {invites.length === 0 && <p>{de ? "Noch keine Einladung. Lasse das Fenster offen und scanne den QR auf dem anderen Gerät." : "No invitation yet. Leave this open and scan the QR on the other device."}</p>}
       <ul>{invites.map((invite) => <li key={invite.group_id_hex}>
         <code>{invite.welcomer_npub}</code> · <code>{invite.group_id_hex}</code>
         <button type="button" disabled={busy} onClick={() => void (async () => {

@@ -284,6 +284,10 @@ export default function App() {
   const [totpUri, setTotpUri] = useState("");
   const [token, setToken] = useState("");
   const [sessionExpiresAt, setSessionExpiresAt] = useState<string | null>(null);
+  const [inactivityMinutes, setInactivityMinutes] = useState(() => {
+    const saved = Number(window.localStorage.getItem("lifeledger.inactivity-minutes"));
+    return [1, 5, 10, 15, 20, 30].includes(saved) ? saved : 15;
+  });
   const [trustGate, setTrustGate] = useState<"unchecked" | "authorized" | "blocked">("unchecked");
   const [trustError, setTrustError] = useState("");
   const [deviceRevoked, setDeviceRevoked] = useState(false);
@@ -357,6 +361,7 @@ export default function App() {
   const timelineVersion = useRef(0);
   const coverageVersion = useRef(0);
   const selectedPatientRef = useRef("");
+  const lastActivity = useRef(Date.now());
   const documentInput = useRef<HTMLInputElement>(null);
   const [recovering, setRecovering] = useState(false);
   const [resettingDatabase, setResettingDatabase] = useState(false);
@@ -513,15 +518,33 @@ export default function App() {
 
   useEffect(() => {
     if (!token) return;
-    const expired = () => {
+    const expired = async () => {
       clearLocalSession();
       setTrustError(locale === "de"
         ? "Die Sitzung ist abgelaufen. Bitte erneut anmelden. Der Synchronisationsdienst wird danach automatisch fortgesetzt."
         : "The session has expired. Sign in again to resume synchronization.");
+      try { setOwnerStatus(await api<OwnerStatus>("/owner/status")); } catch { /* login view remains available */ }
     };
     window.addEventListener("lifeledger:session-expired", expired);
     return () => window.removeEventListener("lifeledger:session-expired", expired);
   }, [token, locale]);
+
+  useEffect(() => {
+    if (!token) return;
+    const touch = () => { lastActivity.current = Date.now(); };
+    const events: Array<keyof WindowEventMap> = ["pointerdown", "keydown", "mousemove", "touchstart"];
+    for (const event of events) window.addEventListener(event, touch, { passive: true });
+    lastActivity.current = Date.now();
+    const timer = window.setInterval(() => {
+      if (Date.now() - lastActivity.current >= inactivityMinutes * 60_000) {
+        void lock();
+      }
+    }, 15_000);
+    return () => {
+      window.clearInterval(timer);
+      for (const event of events) window.removeEventListener(event, touch);
+    };
+  }, [token, inactivityMinutes]);
 
   useEffect(() => {
     if (!token) return;
@@ -2682,6 +2705,25 @@ export default function App() {
                     )}
                   </>
                 )} />
+              </details>
+
+              <details className="settings-group">
+                <summary>{locale === "de" ? "Automatische Sperre" : "Automatic lock"}</summary>
+                <p>{locale === "de"
+                  ? "Nach der gewählten Inaktivitätszeit wird die Ansicht geleert. Du kannst dich direkt am gleichen Fenster wieder anmelden; die Synchronisation wird danach fortgesetzt."
+                  : "After the selected inactive time, the view is cleared. Sign in again in the same window; synchronization resumes afterward."}</p>
+                <label>{locale === "de" ? "Sperren nach" : "Lock after"}
+                  <select value={inactivityMinutes} onChange={(event) => {
+                    const value = Number(event.target.value);
+                    setInactivityMinutes(value);
+                    window.localStorage.setItem("lifeledger.inactivity-minutes", String(value));
+                    lastActivity.current = Date.now();
+                  }}>
+                    {[1, 5, 10, 15, 20, 30].map((minutes) => <option key={minutes} value={minutes}>
+                      {minutes} {locale === "de" ? "Minuten" : "minutes"}
+                    </option>)}
+                  </select>
+                </label>
               </details>
 
               <details className="settings-group" open>

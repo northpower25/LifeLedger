@@ -28,7 +28,26 @@ function setup(configured: boolean, syncEnabled = false, onSyncApplied = () => {
       },
       peers: [],
     };
-    if (path === "/nostr/causal/devices") return { local: null, devices: [] };
+    if (path === "/nostr/causal/devices") return {
+      local: {
+        device_id: "a".repeat(64), device_epoch: "00000000-0000-4000-8000-000000000001",
+        fingerprint: "f".repeat(64),
+      },
+      devices: [
+        {
+          device_id: "a".repeat(64), device_epoch: "00000000-0000-4000-8000-000000000001",
+          fingerprint: "f".repeat(64), label: "Laptop", status: "approved",
+          created_at: "2026-01-01T00:00:00Z", approved_at: "2026-01-01T00:00:00Z",
+          revoked_at: null, last_seen_at: "2026-01-02T00:00:00Z", capabilities: null,
+        },
+        {
+          device_id: "b".repeat(64), device_epoch: "00000000-0000-4000-8000-000000000002",
+          fingerprint: "e".repeat(64), label: "Zweiter Rechner", status: "approved",
+          created_at: "2026-01-01T00:00:00Z", approved_at: "2026-01-01T00:00:00Z",
+          revoked_at: null, last_seen_at: "2026-01-02T00:00:00Z", capabilities: null,
+        },
+      ],
+    };
     if (path === "/nostr/pairing/invites") return { invites: [] };
     if (path === "/nostr/devices/link") return { new_device: null, prompts: [] };
     if (path === "/nostr/devices") return { devices: [
@@ -51,9 +70,10 @@ function setup(configured: boolean, syncEnabled = false, onSyncApplied = () => {
 
 test("shows the nsec only after an authenticated reveal and hides it again", async () => {
   const proof = setup(true);
+  fireEvent.click(await screen.findByText("Recovery und technische Identität"));
   expect(await screen.findByText("npub1abc…xyz")).toBeTruthy();
   expect(screen.queryByText("nsec1secret")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "nsec/npub anzeigen" }));
+  fireEvent.click(screen.getByRole("button", { name: "nsec anzeigen" }));
   expect(await screen.findByText("nsec1secret")).toBeTruthy();
   expect(proof).toHaveBeenCalled();
   const call = mocks.api.mock.calls.find((c) => c[0] === "/nostr/identity/reveal")!;
@@ -69,7 +89,7 @@ test("explains unavailable sync without showing host-dependent actions", async (
     throw new Error("unexpected_request");
   });
   render(<NostrSettings locale="de" token="t" securityProof={async () => ({})} reauthFields={null} onSyncApplied={() => {}} />);
-  expect((await screen.findByRole("alert")).textContent).toContain("in dieser Installation nicht verfügbar");
+  expect((await screen.findByRole("alert")).textContent).toContain("nicht vorhanden");
   expect(screen.queryByRole("button", { name: "Jetzt synchronisieren" })).toBeNull();
   expect(mocks.api.mock.calls.map(([path]) => path)).toEqual([
     "/nostr/status", "/nostr/relays", "/nostr/capabilities",
@@ -79,21 +99,25 @@ test("explains unavailable sync without showing host-dependent actions", async (
 
 test("relay status check updates the displayed relay state", async () => {
   setup(false);
-  expect(await screen.findByText(/ungeprüft/)).toBeTruthy();
+  fireEvent.click(await screen.findByText("Relays und Netzwerk"));
+  expect(await screen.findByText(/Ungeprüft/)).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Status prüfen" }));
-  await waitFor(() => expect(screen.getByText(/online \(42 ms\)/)).toBeTruthy());
+  await waitFor(() => expect(screen.getByText(/Online.*42 ms/)).toBeTruthy());
 });
 
-test("shows linked devices independently of an active pairing request", async () => {
+test("shows device status, version and lifecycle in one table", async () => {
   setup(true);
-  expect(await screen.findByText(/Laptop.*Dieses Gerät/)).toBeTruthy();
+  expect(await screen.findByText("Verbundene Geräte")).toBeTruthy();
+  expect(screen.getByText(/Laptop/)).toBeTruthy();
   expect(screen.getByText(/Zweiter Rechner/)).toBeTruthy();
-  expect(screen.getAllByRole("button", { name: "Kopplung widerrufen" })).toHaveLength(1);
+  expect((screen.getByRole("checkbox", { name: "Testnachricht an Zweiter Rechner" }) as HTMLInputElement).checked).toBe(true);
+  expect(screen.getAllByRole("button", { name: "Gerät entkoppeln und Freigabe widerrufen" })).toHaveLength(1);
 });
 
 test("separates causal fingerprint approval from Marmot pairing", async () => {
   const proof = setup(true);
-  expect(await screen.findByText(/Device Trust gilt nur für eigene Geräte/)).toBeTruthy();
+  expect(await screen.findByText("Verbundene Geräte")).toBeTruthy();
+  fireEvent.click(await screen.findByText("Manuelle Recovery-Freigabe (fortgeschritten)"));
   fireEvent.change(await screen.findByLabelText("Gerätename"), { target: { value: "Laptop" } });
   fireEvent.change(screen.getByLabelText("Öffentlicher Geräteschlüssel"), { target: { value: "a".repeat(64) } });
   fireEvent.change(screen.getByLabelText("Epoch"), { target: { value: "00000000-0000-4000-8000-000000000001" } });
@@ -126,8 +150,9 @@ test("queues a custom test message and starts synchronization", async () => {
 
 test("configures encrypted Nostr document size after fresh authentication", async () => {
   const proof = setup(true);
-  fireEvent.change(await screen.findByLabelText("Maximale Originalgröße (MiB)"), { target: { value: "8" } });
-  fireEvent.click(screen.getByRole("button", { name: "Dokumenteinstellungen speichern" }));
+  fireEvent.click(await screen.findByText("Dokumente und Limit"));
+  fireEvent.change(await screen.findByLabelText("Maximale Dateigröße (MiB)"), { target: { value: "8" } });
+  fireEvent.click(screen.getByRole("button", { name: "Speichern" }));
   await waitFor(() => {
     const request = mocks.api.mock.calls.find((call) => call[0] === "/nostr/documents/settings");
     expect(JSON.parse(request![1].body)).toEqual({
@@ -156,6 +181,8 @@ test("pairing QR invitation uses fingerprint approval without nsec export", asyn
     return original(path, options);
   });
   vi.spyOn(window, "confirm").mockReturnValue(true);
+  fireEvent.click(await screen.findByRole("button", { name: "Neues eigenes Gerät koppeln" }));
+  fireEvent.click(await screen.findByRole("button", { name: "2. QR scannen" }));
   fireEvent.change(await screen.findByLabelText("QR-Inhalt (manueller Fallback)"), {
     target: { value: JSON.stringify(offer) },
   });
@@ -174,11 +201,13 @@ test("pairing QR invitation uses fingerprint approval without nsec export", asyn
 test("revoking another device asks for confirmation and fresh proof", async () => {
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
   const proof = setup(true);
-  fireEvent.click(await screen.findByRole("button", { name: "Kopplung widerrufen" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Gerät entkoppeln und Freigabe widerrufen" }));
   await waitFor(() => {
-    const request = mocks.api.mock.calls.find((call) => call[0] === "/nostr/devices/remove");
+    const request = mocks.api.mock.calls.find((call) => call[0] === "/nostr/causal/devices/revoke");
     expect(JSON.parse(request![1].body)).toEqual({
-      password: "pw", code: "123456", slot_id_hex: "abcdefabcdef",
+      password: "pw", code: "123456",
+      device_id: "b".repeat(64),
+      device_epoch: "00000000-0000-4000-8000-000000000002",
     });
   });
   expect(proof).toHaveBeenCalled();
@@ -192,10 +221,9 @@ test("identity creation explains the key pair before requiring proof", async () 
   HTMLDialogElement.prototype.close = function () { this.removeAttribute("open"); };
   try {
     const proof = setup(false);
-    fireEvent.click(await screen.findByRole("button", { name: "Neue Identität erzeugen" }));
-    expect(await screen.findByText(/Der npub ist die öffentliche Adresse/i)).toBeTruthy();
-    const dialog = screen.getByRole("dialog", { name: "Neue Identität erzeugen" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Neue Identität erzeugen" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Neues eigenes Gerät koppeln" }));
+    const dialog = screen.getByRole("dialog", { name: "Eigenes Gerät koppeln" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Pairing-QR erstellen" }));
     await waitFor(() => expect(proof).toHaveBeenCalled());
   } finally {
     cleanup();

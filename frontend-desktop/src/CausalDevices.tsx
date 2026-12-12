@@ -12,11 +12,19 @@ type ApprovedDevice = DeviceIdentity & {
   } | null;
 };
 type Devices = { local: DeviceIdentity | null; devices: ApprovedDevice[] };
+type PeerCapability = {
+  device_id: string; device_epoch: string; app_version: string | null;
+  compatibility: "compatible" | "warning" | "incompatible"; last_seen_at: string | null;
+};
 
-export function CausalDevices({ locale, token, securityProof }: {
+export function CausalDevices({
+  locale, token, securityProof, recipientDeviceIds, onRecipientChange,
+}: {
   locale: Locale;
   token: string;
   securityProof: () => Promise<Record<string, unknown>>;
+  recipientDeviceIds?: string[] | null;
+  onRecipientChange?: (deviceId: string, selected: boolean) => void;
 }) {
   const de = locale === "de";
   const [data, setData] = useState<Devices | null>(null);
@@ -26,9 +34,20 @@ export function CausalDevices({ locale, token, securityProof }: {
   const [key, setKey] = useState("");
   const [epoch, setEpoch] = useState("");
   const [fingerprint, setFingerprint] = useState("");
+  const [capabilities, setCapabilities] = useState<Record<string, PeerCapability>>({});
 
   const refresh = useCallback(async () => {
-    setData(await api<Devices>("/nostr/causal/devices", {}, token));
+    const [devices, peer] = await Promise.all([
+      api<Devices>("/nostr/causal/devices", {}, token),
+      api<{ local: PeerCapability; peers: PeerCapability[] }>("/nostr/capabilities", {}, token)
+        .catch(() => ({ local: null, peers: [] })),
+    ]);
+    setData(devices);
+    const current: Record<string, PeerCapability> = {};
+    for (const item of [...peer.peers, ...(peer.local ? [peer.local] : [])]) {
+      if (item?.device_id) current[`${item.device_id}:${item.device_epoch}`] = item;
+    }
+    setCapabilities(current);
   }, [token]);
   useEffect(() => { void refresh().catch((cause) => setError(String((cause as Error).message))); }, [refresh]);
 
@@ -47,31 +66,73 @@ export function CausalDevices({ locale, token, securityProof }: {
     }
   }
 
-  return <section>
-    <h4>{de ? "Vertrauenswürdige eigene Geräte" : "Trusted own devices"}</h4>
-    <p className="warning" role="note">{de
-      ? "Device Trust gilt nur für eigene Geräte desselben Besitzers. Vergleiche Fingerabdruck, App-Version und Epoch; Rollen oder Datenfreigaben an andere Personen gehören nicht zu dieser Kopplung."
-      : "Device Trust applies only to own devices of the same owner. Compare fingerprint, app version and epoch; roles or data sharing with other people are not part of pairing."}</p>
+  return <section className="device-overview">
+    <div className="section-heading">
+      <div>
+        <h3>{de ? "Verbundene Geräte" : "Connected devices"}</h3>
+        <p>{de
+          ? "Nur eigene Geräte desselben Besitzers. Entkoppeln stoppt Synchronisation und weiteren Datenzugriff für dieses Gerät."
+          : "Only own devices of the same owner. Revoking stops synchronization and future data access."}</p>
+      </div>
+    </div>
     {error && <p className="error" role="alert">{error}</p>}
-    {data && (data.local ? <div>
-      <p>{de ? "Dieses Gerät" : "This device"}</p>
-      <p>{de ? "Öffentlicher Schlüssel" : "Public key"}: <code>{data.local.device_id}</code></p>
-      <p>Epoch: <code>{data.local.device_epoch}</code></p>
-      <p>{de ? "Fingerabdruck" : "Fingerprint"}: <code>{data.local.fingerprint}</code></p>
-    </div> : <button type="button" disabled={busy} onClick={() => void perform("identity")}>
+    {data && !data.local && <button type="button" disabled={busy} onClick={() => void perform("identity")}>
       {de ? "Lokalen Geräteschlüssel erstellen" : "Create local device key"}
-    </button>)}
-    {data && <ul>{data.devices.map((device) => <li key={`${device.device_id}:${device.device_epoch}`}>
-      <strong>{device.label}</strong> · <code>{device.fingerprint}</code> · <code>{device.device_epoch}</code>
-      <br />
-      {device.status === "approved" ? (de ? "Verbunden" : "Connected") : device.status === "pending" ? (de ? "Freigabe ausstehend" : "Approval pending") : (de ? "Entkoppelt" : "Revoked")}
-      {device.capabilities && <> · {device.capabilities.app_version} · Protokoll {device.capabilities.protocol_min}–{device.capabilities.protocol_max}</>}
-      {device.created_at && <> · {de ? "angelegt" : "created"} {new Date(device.created_at).toLocaleString(locale)}</>}
-      {device.approved_at && <> · {de ? "gekoppelt" : "paired"} {new Date(device.approved_at).toLocaleString(locale)}</>}
-      {device.last_seen_at && <> · {de ? "zuletzt gesehen" : "last seen"} {new Date(device.last_seen_at).toLocaleString(locale)}</>}
-      {device.revoked_at && <> · {de ? "entkoppelt" : "revoked"} {new Date(device.revoked_at).toLocaleString(locale)}</>}
-      {device.device_id !== data.local?.device_id && device.status === "pending" &&
-        <button type="button" disabled={busy} onClick={() => {
+    </button>}
+    {data && <div className="table-wrap"><table className="device-table">
+      <thead><tr>
+        <th>{de ? "Gerät" : "Device"}</th>
+        <th>{de ? "Status" : "Status"}</th>
+        <th>{de ? "Version" : "Version"}</th>
+        <th>{de ? "Zuletzt gesehen" : "Last seen"}</th>
+        {onRecipientChange && <th>{de ? "Testnachricht" : "Test message"}</th>}
+        <th>{de ? "Aktionen" : "Actions"}</th>
+      </tr></thead>
+      <tbody>{data.devices.map((device) => {
+        const capability = capabilities[`${device.device_id}:${device.device_epoch}`];
+        const isLocal = device.device_id === data.local?.device_id;
+        return <tr key={`${device.device_id}:${device.device_epoch}`}>
+          <td>
+            <strong>{device.label}{isLocal ? ` (${de ? "dieses Gerät" : "this device"})` : ""}</strong>
+            <details>
+              <summary>{de ? "Technische Details" : "Technical details"}</summary>
+              <dl>
+                <dt>{de ? "Fingerabdruck" : "Fingerprint"}</dt><dd><code>{device.fingerprint}</code></dd>
+                <dt>Device ID</dt><dd><code>{device.device_id}</code></dd>
+                <dt>Epoch</dt><dd><code>{device.device_epoch}</code></dd>
+                <dt>{de ? "Verbunden" : "Paired"}</dt><dd>{device.approved_at ? new Date(device.approved_at).toLocaleString(locale) : "–"}</dd>
+                <dt>{de ? "Entkoppelt" : "Revoked"}</dt><dd>{device.revoked_at ? new Date(device.revoked_at).toLocaleString(locale) : "–"}</dd>
+              </dl>
+            </details>
+          </td>
+          <td><span className={`status-badge status-${device.status}`}>
+            {device.status === "approved" ? (de ? "Verbunden" : "Connected")
+              : device.status === "pending" ? (de ? "Freigabe ausstehend" : "Approval pending")
+                : (de ? "Entkoppelt" : "Revoked")}
+          </span></td>
+          <td>
+            <strong>{device.capabilities?.app_version ?? capability?.app_version ?? "–"}</strong>
+            {capability?.app_version && <small className={`compatibility-${capability.compatibility}`}>
+              {capability.compatibility === "compatible"
+                ? (de ? "Kompatibel" : "Compatible")
+                : capability.compatibility === "warning"
+                  ? (de ? "Update empfohlen" : "Update recommended")
+                  : (de ? "Update erforderlich" : "Update required")}
+            </small>}
+            {!capability?.app_version && !isLocal && <small>{de ? "Noch nicht gemeldet" : "Not reported yet"}</small>}
+          </td>
+          <td>{device.last_seen_at ? new Date(device.last_seen_at).toLocaleString(locale) : "–"}</td>
+          {onRecipientChange && <td className="message-recipient-cell">
+            {!isLocal && device.status === "approved" && <input
+              type="checkbox"
+              aria-label={`${de ? "Testnachricht an" : "Test message to"} ${device.label}`}
+              checked={recipientDeviceIds === null || recipientDeviceIds?.includes(device.device_id)}
+              onChange={(event) => onRecipientChange(device.device_id, event.target.checked)}
+            />}
+          </td>}
+          <td className="device-actions">
+          {!isLocal && device.status === "pending" &&
+        <button type="button" className="icon-button" title={de ? "Fingerabdruck prüfen und freigeben" : "Verify fingerprint and approve"} aria-label={de ? "Fingerabdruck prüfen und freigeben" : "Verify fingerprint and approve"} disabled={busy} onClick={() => {
           const confirmed = window.prompt(de
             ? "Fingerabdruck des zweiten Geräts erneut eingeben:"
             : "Enter the second device fingerprint again:");
@@ -80,14 +141,17 @@ export function CausalDevices({ locale, token, securityProof }: {
             label: device.label, device_id: device.device_id,
             device_epoch: device.device_epoch, fingerprint: confirmed,
           });
-        }}>{de ? "Fingerabdruck bestätigen" : "Confirm fingerprint"}</button>}
-      {device.device_id !== data.local?.device_id && device.status === "approved" &&
-        <button type="button" disabled={busy} onClick={() => {
+        }}>✓</button>}
+      {!isLocal && device.status === "approved" &&
+        <button type="button" className="icon-button danger" title={de ? "Gerät entkoppeln und Freigabe widerrufen" : "Unpair and revoke access"} aria-label={de ? "Gerät entkoppeln und Freigabe widerrufen" : "Unpair and revoke access"} disabled={busy} onClick={() => {
           if (window.confirm(de ? "Diese Gerätefreigabe widerrufen?" : "Revoke this device approval?")) {
             void perform("devices/revoke", { device_id: device.device_id, device_epoch: device.device_epoch });
           }
-        }}>{de ? "Freigabe widerrufen" : "Revoke approval"}</button>}
-    </li>)}</ul>}
+        }}>⛓</button>}
+          </td>
+        </tr>;
+      })}</tbody>
+    </table></div>}
     {data && <details><summary>{de ? "Manuelle Recovery-Freigabe (fortgeschritten)" : "Manual recovery approval (advanced)"}</summary>
     <form onSubmit={(event) => {
       event.preventDefault();
