@@ -1549,6 +1549,101 @@ paths:
         '400': *id001
       security:
       - HTTPBearer: []
+  /api/v1/nostr/causal/devices:
+    get:
+      tags:
+      - NOSTR
+      summary: Causal Devices
+      operationId: causal_devices_api_v1_nostr_causal_devices_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Causal Devices Api V1 Nostr Causal Devices Get
+      security:
+      - HTTPBearer: []
+  /api/v1/nostr/causal/identity:
+    post:
+      tags:
+      - NOSTR
+      summary: Causal Identity Create
+      operationId: causal_identity_create_api_v1_nostr_causal_identity_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SecurityReauthRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Causal Identity Create Api V1 Nostr Causal Identity
+                  Post
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/nostr/causal/devices/approve:
+    post:
+      tags:
+      - NOSTR
+      summary: Causal Device Approve
+      operationId: causal_device_approve_api_v1_nostr_causal_devices_approve_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CausalDeviceApproval'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Causal Device Approve Api V1 Nostr Causal Devices
+                  Approve Post
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/nostr/causal/devices/revoke:
+    post:
+      tags:
+      - NOSTR
+      summary: Causal Device Revoke
+      operationId: causal_device_revoke_api_v1_nostr_causal_devices_revoke_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CausalDeviceRevoke'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Causal Device Revoke Api V1 Nostr Causal Devices Revoke
+                  Post
+        '400': *id001
+      security:
+      - HTTPBearer: []
   /api/v1/nostr/status:
     get:
       tags:
@@ -2611,6 +2706,151 @@ components:
       - passphrase
       - backup_base64
       title: BackupRestore
+    CausalDeviceApproval:
+      properties:
+        password:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 14
+          - type: 'null'
+          title: Password
+        windows_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Windows Challenge
+        windows_signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Windows Signature
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        passkey_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Passkey Challenge
+        passkey_response:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Passkey Response
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+        device_id:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+          title: Device Id
+        device_epoch:
+          type: string
+          maxLength: 36
+          minLength: 36
+          title: Device Epoch
+        fingerprint:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+          title: Fingerprint
+        label:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: Label
+      additionalProperties: false
+      type: object
+      required:
+      - device_id
+      - device_epoch
+      - fingerprint
+      - label
+      title: CausalDeviceApproval
+    CausalDeviceRevoke:
+      properties:
+        password:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 14
+          - type: 'null'
+          title: Password
+        windows_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Windows Challenge
+        windows_signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Windows Signature
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        passkey_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Passkey Challenge
+        passkey_response:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Passkey Response
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+        device_id:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+          title: Device Id
+        device_epoch:
+          type: string
+          maxLength: 36
+          minLength: 36
+          title: Device Epoch
+      additionalProperties: false
+      type: object
+      required:
+      - device_id
+      - device_epoch
+      title: CausalDeviceRevoke
     ChangePasswordRequest:
       properties:
         password:
