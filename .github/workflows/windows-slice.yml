@@ -56,7 +56,6 @@ jobs:
           path: marmot-mdk/target/release/lifeledger-marmot-host.exe
 
   windows-build:
-    needs: marmot-host-windows
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -82,11 +81,6 @@ jobs:
           python backend/scripts/test_sqlcipher_large_database.py --size-mib 8
       - name: Build Windows API sidecar
         run: ./backend/scripts/build_windows_sidecar.ps1
-      - name: Download Marmot host
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: lifeledger-marmot-host
-          path: frontend-desktop/src-tauri/binaries/lifeledger-api
       - name: Test packaged sidecar TLS and process identity
         run: |
           $env:LIFELEDGER_TEST_SIDECAR = "$PWD/frontend-desktop/src-tauri/binaries/lifeledger-api/lifeledger-api.exe"
@@ -100,12 +94,12 @@ jobs:
       - name: Build Windows desktop and installers
         working-directory: frontend-desktop
         run: npm run tauri build
-      - name: Smoke test installed MSI startup and shutdown
-        run: ./backend/scripts/test_windows_installer.ps1
-      - name: Upload unsigned internal test builds
+      - name: Smoke test installed offline MSI startup and shutdown
+        run: ./backend/scripts/test_windows_installer.ps1 -WithoutMarmotHost
+      - name: Upload unsigned internal offline test builds
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: LifeLedger-windows-internal-test
+          name: LifeLedger-windows-offline-internal-test
           if-no-files-found: error
           path: |
             frontend-desktop/src-tauri/target/release/bundle/**/*.msi

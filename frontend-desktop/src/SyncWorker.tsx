@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { Locale } from "./i18n";
 
-type SyncStatus = { sync: { enabled: boolean; rejected: number } };
+type SyncStatus = { host_available: boolean; sync: { enabled: boolean; rejected: number } };
 type SyncResult = { applied: number; rejected_total: number };
 
 export function SyncWorker({ token, locale, refresh, manualChanges = 0 }: {
@@ -31,7 +31,9 @@ export function SyncWorker({ token, locale, refresh, manualChanges = 0 }: {
         const status = await api<SyncStatus>("/nostr/status", {}, token);
         if (!active) return;
         setRejected(status.sync.rejected);
-        if (status.sync.enabled) {
+        if (status.sync.enabled && !status.host_available) {
+          setError("marmot_host_unavailable");
+        } else if (status.sync.enabled) {
           const result = await api<SyncResult>("/nostr/sync/run", { method: "POST" }, token);
           if (!active) return;
           if (result.applied > 0) {

@@ -26,7 +26,8 @@ const strings = {
   de: {
     title: "NOSTR / Marmot (Testclient, nur synthetische Daten)",
     warning: "Halte deinen nsec geheim. Wer ihn besitzt, kann deine NOSTR-Identität verwenden. Ein gemeinsamer Schlüssel, der auf einem Gerät kompromittiert wird, betrifft alle Geräte; das Entfernen eines Geräts ersetzt keine Schlüsselrotation. Verwende ausschließlich synthetische Daten.",
-    hostMissing: "Die Marmot-Laufzeit wurde nicht gefunden. NOSTR ist in dieser Installation nicht verfügbar.",
+    hostMissing: "Die Marmot-Laufzeit wurde nicht gefunden. Gerätefreigabe und Synchronisation sind in dieser Installation nicht verfügbar. Dokumentdateien werden nicht übertragen.",
+    experimental: "Experimentell: Die Gerätefreigabe ist nicht vollständig abgesichert, der Patienten-Sync ist nicht kausal und Dokumentdateien werden nicht übertragen. Nur synthetische Daten verwenden.",
     reauth: "Erzeugen, Anzeigen, Export, Import und Relay-Änderungen erfordern frische Authentifizierung inkl. aller aktivierten MFA-Faktoren (siehe Felder oben).",
     identity: "Identität",
     none: "Noch keine Identität eingerichtet.",
@@ -89,7 +90,8 @@ const strings = {
   en: {
     title: "NOSTR / Marmot (test client, synthetic data only)",
     warning: "Keep your nsec private. Anyone who has it can act as your NOSTR identity. A shared key compromised on one device affects every device; removing one device does not replace the key. Use synthetic data only.",
-    hostMissing: "The Marmot runtime was not found. NOSTR is unavailable in this installation.",
+    hostMissing: "The Marmot runtime was not found. Device approval and synchronization are unavailable in this installation. Document files are not transferred.",
+    experimental: "Experimental: Device approval is not fully secured, patient sync is not causal, and document files are not transferred. Use synthetic data only.",
     reauth: "Creating, revealing, exporting, importing and relay changes require fresh authentication including all enabled MFA factors (see the fields above).",
     identity: "Identity",
     none: "No identity configured yet.",
@@ -255,21 +257,21 @@ export function NostrSettings({ locale, token, securityProof, reauthFields, onSy
   }, [token]);
 
   useEffect(() => {
-    if (!status?.identity_configured) return;
+    if (!status?.host_available || !status.identity_configured) return;
     void pollLink();
     const timer = window.setInterval(() => void pollLink(), 4000);
     return () => window.clearInterval(timer);
-  }, [status?.identity_configured, pollLink]);
+  }, [status?.host_available, status?.identity_configured, pollLink]);
 
   useEffect(() => {
-    if (!status?.sync.enabled) return;
+    if (!status?.host_available || !status.sync.enabled) return;
     void refreshChat().catch((cause) => setMessage(String((cause as Error).message)));
     const timer = window.setInterval(() => {
       void refresh().then(refreshChat)
         .catch((cause) => setMessage(String((cause as Error).message)));
     }, 15000);
     return () => window.clearInterval(timer);
-  }, [status?.sync.enabled, token, refresh, refreshChat]);
+  }, [status?.host_available, status?.sync.enabled, token, refresh, refreshChat]);
 
   const emojis = (code?: Emoji[]) => code && (
     <p className="emoji-code" aria-label="emoji-code" style={{ fontSize: "2rem" }}>{code.map((item) => item.emoji).join(" ")}</p>
@@ -278,10 +280,21 @@ export function NostrSettings({ locale, token, securityProof, reauthFields, onSy
     ? { active: "Aktiv", name: "Name", birthDate: "Geburtsdatum", gender: "Geschlecht", telecom: "Kontaktdaten", address: "Adresse" }
     : { active: "Active", name: "Name", birthDate: "Date of birth", gender: "Gender", telecom: "Contact details", address: "Address" };
 
+  if (!status) {
+    return <>
+      <p className="warning" role="note">{t.experimental}</p>
+      <p className="warning" role="note">{t.warning}</p>
+      {message && <p className="error" role="alert">{message}</p>}
+    </>;
+  }
+  if (!status.host_available) {
+    return <p className="warning" role="alert">{t.hostMissing}</p>;
+  }
+
   return (
     <>
+      <p className="warning" role="note">{t.experimental}</p>
       <p className="warning" role="note">{t.warning}</p>
-      {status && !status.host_available && <p className="warning" role="alert">{t.hostMissing}</p>}
       <p>{t.reauth}</p>
       {reauthFields}
       {message && <p className="error" role="alert">{message}</p>}

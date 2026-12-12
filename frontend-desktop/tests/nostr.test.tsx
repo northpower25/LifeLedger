@@ -52,6 +52,18 @@ test("shows the nsec only after an authenticated reveal and hides it again", asy
   expect(screen.queryByText("nsec1secret")).toBeNull();
 });
 
+test("explains unavailable sync without showing host-dependent actions", async () => {
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/nostr/status") return { ...status(true), host_available: false, sync: { ...status(true).sync, enabled: true } };
+    if (path === "/nostr/relays") return [];
+    throw new Error("unexpected_request");
+  });
+  render(<NostrSettings locale="de" token="t" securityProof={async () => ({})} reauthFields={null} onSyncApplied={() => {}} />);
+  expect((await screen.findByRole("alert")).textContent).toContain("in dieser Installation nicht verfügbar");
+  expect(screen.queryByRole("button", { name: "Jetzt synchronisieren" })).toBeNull();
+  expect(mocks.api.mock.calls.map(([path]) => path)).toEqual(["/nostr/status", "/nostr/relays"]);
+});
+
 test("relay status check updates the displayed relay state", async () => {
   setup(false);
   expect(await screen.findByText(/ungeprüft/)).toBeTruthy();

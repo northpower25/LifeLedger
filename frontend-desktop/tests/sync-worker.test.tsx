@@ -17,7 +17,7 @@ test("syncs without the settings view, retries errors and stops on unmount", asy
   vi.useFakeTimers();
   let attempts = 0;
   mocks.api.mockImplementation(async (path: string) => {
-    if (path === "/nostr/status") return { sync: { enabled: true, rejected: 0 } };
+    if (path === "/nostr/status") return { host_available: true, sync: { enabled: true, rejected: 0 } };
     if (path === "/nostr/sync/run") {
       attempts++;
       if (attempts === 1) throw new Error("sync_publish_failed");
@@ -48,7 +48,7 @@ test("does not overlap sync runs and ignores results after logout", async () => 
   vi.useFakeTimers();
   let complete: ((result: object) => void) | undefined;
   mocks.api.mockImplementation((path: string) => path === "/nostr/status"
-    ? Promise.resolve({ sync: { enabled: true, rejected: 0 } })
+    ? Promise.resolve({ host_available: true, sync: { enabled: true, rejected: 0 } })
     : new Promise((resolve) => { complete = resolve; }));
   const view = render(<SyncWorker token="session" locale="de" refresh={async () => {}} />);
   await act(async () => {});
@@ -64,7 +64,7 @@ test("starts after sync is enabled and reports rejected events", async () => {
   vi.useFakeTimers();
   let enabled = false;
   mocks.api.mockImplementation(async (path: string) => path === "/nostr/status"
-    ? { sync: { enabled, rejected: 0 } }
+    ? { host_available: true, sync: { enabled, rejected: 0 } }
     : { applied: 0, rejected_total: 1 });
   render(<SyncWorker token="session" locale="de" refresh={async () => {}} />);
   await act(async () => {});
@@ -80,7 +80,7 @@ test("keeps the refresh notice when newer changes arrive during refresh", async 
   let finishRefresh: (() => void) | undefined;
   const refresh = () => new Promise<void>((resolve) => { finishRefresh = resolve; });
   mocks.api.mockImplementation(async (path: string) => path === "/nostr/status"
-    ? { sync: { enabled: false, rejected: 0 } }
+    ? { host_available: true, sync: { enabled: false, rejected: 0 } }
     : { applied: 0, rejected_total: 0 });
   const view = render(<SyncWorker token="session" locale="de" refresh={refresh} manualChanges={1} />);
   await act(async () => {});
@@ -88,4 +88,12 @@ test("keeps the refresh notice when newer changes arrive during refresh", async 
   view.rerender(<SyncWorker token="session" locale="de" refresh={refresh} manualChanges={2} />);
   await act(async () => { finishRefresh?.(); });
   expect(screen.getByRole("status").textContent).toContain("Synchronisierte Änderungen");
+});
+
+test("does not run previously enabled sync without the Marmot host", async () => {
+  mocks.api.mockResolvedValue({ host_available: false, sync: { enabled: true, rejected: 0 } });
+  render(<SyncWorker token="session" locale="de" refresh={async () => {}} />);
+  await act(async () => {});
+  expect(screen.getByRole("alert").textContent).toContain("marmot_host_unavailable");
+  expect(mocks.api.mock.calls.map(([path]) => path)).toEqual(["/nostr/status"]);
 });

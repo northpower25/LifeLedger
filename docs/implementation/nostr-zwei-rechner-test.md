@@ -5,6 +5,16 @@ zwischen zwei Windows-Rechnern mit der LifeLedger Windows App über NOSTR/Marmot
 (MLS, Ende-zu-Ende-verschlüsselt; kein NIP-44-Fallback). Der Installer ist
 unsigniert und nur für interne Tests gedacht.
 
+**Aktueller Offline-Testinstaller:** Der Windows-Workflow baut den Installer
+ohne Marmot-Host, unabhängig vom separaten Marmot-Testjob. Gerätefreigabe und
+Synchronisation sind darin nicht verfügbar; Dokumentdateien werden nicht
+übertragen. Die folgende Zwei-Rechner-Anleitung gilt nur für ältere oder separat
+erstellte Testbuilds, die den Marmot-Host tatsächlich enthalten. Die
+Gerätefreigabe ist experimentell und nicht vollständig abgesichert, der
+Patienten-Sync ist nicht kausal. Ein fehlgeschlagener Marmot-Testjob kann den
+gesamten Workflow weiterhin als fehlgeschlagen markieren, verhindert aber
+nicht die Erstellung des Offline-Installers durch `windows-build`.
+
 ## Sicherheitshinweis zum nsec (auch in der App-GUI)
 
 - Halte deinen **nsec geheim**. Wer ihn besitzt, kann deine NOSTR-Identität
