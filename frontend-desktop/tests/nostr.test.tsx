@@ -20,7 +20,16 @@ function setup(configured: boolean, syncEnabled = false, onSyncApplied = () => {
       ...status(configured), sync: { ...status(configured).sync, enabled: syncEnabled },
     };
     if (path === "/nostr/relays") return current;
+    if (path === "/nostr/capabilities") return {
+      local: {
+        device_id: "a".repeat(64), device_epoch: "local",
+        label: "Dieses Gerät", status: "approved", app_version: "0.1.2",
+        protocol_min: 1, protocol_max: 1, compatibility: "compatible",
+      },
+      peers: [],
+    };
     if (path === "/nostr/causal/devices") return { local: null, devices: [] };
+    if (path === "/nostr/pairing/invites") return { invites: [] };
     if (path === "/nostr/devices/link") return { new_device: null, prompts: [] };
     if (path === "/nostr/devices") return { devices: [
       { slot_id_hex: "123456789012", label: "Laptop", platform: "Windows", is_this_device: true, removal_pending: false },
@@ -62,7 +71,10 @@ test("explains unavailable sync without showing host-dependent actions", async (
   render(<NostrSettings locale="de" token="t" securityProof={async () => ({})} reauthFields={null} onSyncApplied={() => {}} />);
   expect((await screen.findByRole("alert")).textContent).toContain("in dieser Installation nicht verfügbar");
   expect(screen.queryByRole("button", { name: "Jetzt synchronisieren" })).toBeNull();
-  expect(mocks.api.mock.calls.map(([path]) => path)).toEqual(["/nostr/status", "/nostr/relays"]);
+  expect(mocks.api.mock.calls.map(([path]) => path)).toEqual([
+    "/nostr/status", "/nostr/relays", "/nostr/capabilities",
+    "/nostr/sync/import/status",
+  ]);
 });
 
 test("relay status check updates the displayed relay state", async () => {
@@ -81,7 +93,7 @@ test("shows linked devices independently of an active pairing request", async ()
 
 test("separates causal fingerprint approval from Marmot pairing", async () => {
   const proof = setup(true);
-  expect(await screen.findByText(/Diese Freigabe ist unabhängig von der Marmot-Kopplung/)).toBeTruthy();
+  expect(await screen.findByText(/Device Trust gilt nur für eigene Geräte/)).toBeTruthy();
   fireEvent.change(await screen.findByLabelText("Gerätename"), { target: { value: "Laptop" } });
   fireEvent.change(screen.getByLabelText("Öffentlicher Geräteschlüssel"), { target: { value: "a".repeat(64) } });
   fireEvent.change(screen.getByLabelText("Epoch"), { target: { value: "00000000-0000-4000-8000-000000000001" } });
@@ -114,9 +126,7 @@ test("queues a custom test message and starts synchronization", async () => {
 
 test("configures encrypted Nostr document size after fresh authentication", async () => {
   const proof = setup(true);
-  const checkbox = await screen.findByLabelText("Dokumenttransport aktivieren");
-  fireEvent.click(checkbox);
-  fireEvent.change(screen.getByLabelText("Maximale Originalgröße (MiB)"), { target: { value: "8" } });
+  fireEvent.change(await screen.findByLabelText("Maximale Originalgröße (MiB)"), { target: { value: "8" } });
   fireEvent.click(screen.getByRole("button", { name: "Dokumenteinstellungen speichern" }));
   await waitFor(() => {
     const request = mocks.api.mock.calls.find((call) => call[0] === "/nostr/documents/settings");
@@ -125,6 +135,40 @@ test("configures encrypted Nostr document size after fresh authentication", asyn
     });
   });
   expect(proof).toHaveBeenCalledOnce();
+});
+
+test("pairing QR invitation uses fingerprint approval without nsec export", async () => {
+  setup(true);
+  const original = mocks.api.getMockImplementation()!;
+  const offer = {
+    version: 1, nonce: "a".repeat(32), npub: "npub1other",
+    group_id_hex: null, device_id: "b".repeat(64),
+    device_epoch: "00000000-0000-4000-8000-000000000002",
+    fingerprint: "c".repeat(64), app_version: "0.1.2",
+    protocol_min: 1, protocol_max: 1,
+    created_at: "2026-12-12T18:00:00+00:00",
+    expires_at: "2026-12-12T18:05:00+00:00",
+    signature: "d".repeat(128),
+  };
+  mocks.api.mockImplementation(async (path: string, options?: RequestInit) => {
+    if (path === "/nostr/pairing/invite") return { group_id_hex: "e".repeat(64) };
+    if (path === "/nostr/sync/enable") return { enabled: true };
+    return original(path, options);
+  });
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  fireEvent.change(await screen.findByLabelText("QR-Inhalt (manueller Fallback)"), {
+    target: { value: JSON.stringify(offer) },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Gerät prüfen und einladen" }));
+  await waitFor(() => {
+    const request = mocks.api.mock.calls.find(([path]) => path === "/nostr/pairing/invite");
+    expect(request).toBeTruthy();
+    const body = JSON.parse(request![1].body);
+    expect(body.offer).toEqual(offer);
+    expect(body.approval).toBe("approved");
+    expect(body.fingerprint).toBe(offer.fingerprint);
+    expect(JSON.stringify(body)).not.toContain("nsec");
+  });
 });
 
 test("revoking another device asks for confirmation and fresh proof", async () => {

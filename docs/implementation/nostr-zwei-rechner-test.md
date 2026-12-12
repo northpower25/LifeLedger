@@ -17,13 +17,14 @@ muss für den NOSTR-Installer erfolgreich gebaut und hochgeladen werden; ein
 anschließend fehlgeschlagener Host-Test verhindert dessen Build nicht, kann
 aber den Gesamtworkflow als fehlgeschlagen markieren.
 
-## Sicherheitshinweis zum nsec (auch in der App-GUI)
+## Sicherheitshinweis zur Identität (auch in der App-GUI)
 
 - Halte deinen **nsec geheim**. Wer ihn besitzt, kann deine NOSTR-Identität
   verwenden.
-- Beide Rechner teilen sich dieselbe Identität. Wird der Schlüssel auf einem
-  Gerät kompromittiert, sind **alle** Geräte betroffen. Das Entfernen eines
-  Geräts ersetzt keine Schlüsselrotation.
+- Der neue Pairing-Ablauf erzeugt auf jedem Rechner eine eigene NOSTR- und
+  Ed25519-Geräteidentität. Ein nsec-Export/Import wird dafür nicht verwendet.
+- Der bisherige NIP-49-Export bleibt nur im Bereich *Recovery-Identität* für
+  bestehende Testbestände und Recovery verfügbar.
 - Der nsec liegt ausschließlich im Windows Credential Manager (Dienst
   `org.lifeledger.marmot`), nie in der LifeLedger-Datenbank, in Backups, Logs
   oder Events. Erzeugen, Anzeigen, Export, Import und Relay-Änderungen
@@ -35,47 +36,28 @@ aber den Gesamtworkflow als fehlgeschlagen markieren.
 **Rechner A**
 
 1. LifeLedger installieren, Owner einrichten (Passwort + 2FA/3FA).
-2. Einstellungen → *NOSTR / Marmot*: Authentifizierungsfelder ausfüllen,
-   *Neue Identität erzeugen*.
+2. Einstellungen → *NOSTR / Marmot* → *Neues eigenes Gerät koppeln* wählen.
 3. Relays prüfen (*Status prüfen*), bei Bedarf hinzufügen (`wss://…`) oder
    nicht funktionierende entfernen (Änderungen erfordern Authentifizierung).
-4. *Sync aktivieren (erstes Gerät)*. Vorhandene synthetische Patienten werden
-   als Events in die Warteschlange gestellt.
-5. Transfer-Passphrase (mind. 12 Zeichen) eingeben, *Verschlüsselten Schlüssel
-   exportieren*. Der `ncryptsec1…`-String (NIP-49, scrypt log_n=18, XChaCha20-
-   Poly1305) darf über einen beliebigen Kanal übertragen werden, die Passphrase
-   **nicht** über denselben Kanal.
+4. Den Pairing-Dialog öffnen und den QR-Code beziehungsweise signierten
+   QR-Inhalt von Rechner B scannen.
+5. App-Version, Fingerabdruck und Gerätedaten vergleichen, mit MFA bestätigen
+   und das Gerät einladen. Der nsec wird nicht übertragen.
 
 **Rechner B**
 
 1. LifeLedger installieren, eigenen Owner einrichten.
-2. Einstellungen → *NOSTR / Marmot*: `ncryptsec1…` und Passphrase eingeben,
-   *Identität importieren*. Die angezeigte npub muss mit A übereinstimmen.
-3. Gleiche Relays wie A verwenden (hinzufügen).
-4. *Kopplung starten (neues Gerät)*: Es erscheinen Emojis.
+2. Einstellungen → *NOSTR / Marmot* → *Pairing-QR erstellen*. Dadurch werden
+   lokale NOSTR- und gerätespezifische Ed25519-Schlüssel erzeugt.
+3. Den QR-Code Rechner A vorhalten oder dessen Inhalt übertragen.
+4. Unter *Eingegangene Einladungen* die Einladung von Rechner A annehmen. Die
+   App übernimmt die feste Gruppen-ID.
+5. Den Fingerabdruck von Rechner A prüfen und bestätigen.
+6. Bei *Initiale Datenübernahme* wählen: *Vollständigen Bestand übernehmen*
+   oder *Nur neue Daten ab jetzt*.
 
-**Rechner A:** Unter *Gerätekopplung* erscheint die Anfrage mit denselben
-Emojis. Vergleichen, *Freigeben*, anschließend *Emojis stimmen überein* — auf
-**beiden** Rechnern bestätigen.
-
-**Rechner B:** *Sync beitreten (gekoppeltes Gerät)*.
-Unter *Gekoppelte Geräte* zeigt jedes Gerät die von Marmot gespeicherte
-Geräteliste. Andere Geräte können nach frischer Authentifizierung über
-*Kopplung widerrufen* zur Entfernung vorgemerkt werden. Die Entfernung kann
-verzögert stattfinden; die App zeigt dies an. Ein Gerät, das den gemeinsamen
-nsec kennt, besitzt weiterhin die Kontoidentität: Bei Kompromittierung genügt
-der Widerruf nicht und eine Schlüsselrotation ist erforderlich.
-
-**Separate kausale Gerätefreigabe (experimentell):** Unter *Gekoppelte Geräte*
-kann jedes Gerät nach erneuter Authentifizierung einen lokalen, Windows-DPAPI-
-geschützten Signaturschlüssel erzeugen. Öffentlichen Schlüssel, Epoch und
-Fingerabdruck auf jedem Rechner über einen unabhängigen vertrauenswürdigen
-Kanal vergleichen und die Daten des jeweils anderen Geräts ausdrücklich
-freigeben. Die Freigabe und ihr Widerruf gelten nur auf dem Rechner, auf dem
-sie vorgenommen werden; eine widerrufene Epoch kann nicht erneut freigegeben
-werden. Sie sind unabhängig von der Marmot-Kopplung. Annahme und Versand
-kausaler Events prüfen diese Freigabe; eine Marmot-Kopplung allein genügt
-nicht.
+Die Gerätekopplung wird als signierte Enrollment-/Capability-/Revocation-Kette
+an andere eigene Geräte verteilt. Jede Epoch bleibt separat widerrufbar.
 
 **Synchronisation:** Die App ruft während der entsperrten Sitzung alle 15 s
 nach Abschluss des vorigen Laufs automatisch ab; *Jetzt
@@ -88,9 +70,10 @@ speichern; das erzeugt ein Ereignis mit beiden Konfliktköpfen als Eltern und
 löst den Konflikt. Identische parallele Werte konvergieren automatisch.
 Unverändertes erneutes Speichern erzeugt kein neues Sync-Ereignis.
 
-**Test-Chat:** Unter der Patientensynchronisation eine Nachricht eingeben und
-*Nachricht senden* auswählen. Alle Geräte in der bestehenden Marmot-Gruppe
-können sie lesen. *Veröffentlicht* bedeutet nicht, dass die Nachricht bei
+**Test-Chat:** Unter der Patientensynchronisation eine Nachricht eingeben,
+alle freigegebenen Geräte oder einzelne Empfänger auswählen und
+*Nachricht senden*. Nicht adressierte Geräte verwerfen die Nachricht.
+*Veröffentlicht* bedeutet nicht, dass die Nachricht bei
 einem anderen Gerät angekommen ist. Der Chat ist ausschließlich für
 synthetische Testnachrichten bestimmt, nicht für die Kommunikation mit
 Familienmitgliedern oder Behandelnden.
@@ -137,7 +120,8 @@ Nachricht (JSON, max. 60 KB) in einer Marmot-Gruppe des gemeinsamen Kontos:
 - Patientenänderungen übertragen nur die tatsächlich geänderten Felder; Listen
   innerhalb eines Felds bleiben atomar.
 - Chat-Nachrichten verwenden den getrennten Nachrichtentyp
-  `lifeledger.test-chat.v1` und werden lokal verschlüsselt gespeichert.
+  `lifeledger.test-chat.v2`, signierte Empfängerlisten und werden lokal
+  verschlüsselt gespeichert.
 
 ## Kausale Freigabe und Dokumenttransport
 
@@ -147,8 +131,8 @@ Nachricht (JSON, max. 60 KB) in einer Marmot-Gruppe des gemeinsamen Kontos:
    vertrauenswürdigen Kanal vergleichen. Auf jedem Rechner den Fingerabdruck
    des anderen Geräts eingeben und ausdrücklich freigeben. Marmot-Kopplung und
    Fingerabdruckfreigabe sind getrennte Prüfungen.
-3. Unter *Verschlüsselte Dokumentübertragung über NOSTR* den Transfer
-   aktivieren und die maximale Originalgröße in MiB wählen (Standard 4 MiB,
+3. Dokumenttransport ist für eigene freigegebene Geräte standardmäßig aktiv.
+   Nur das technische Größenlimit ist konfigurierbar (Standard 4 MiB,
    höchstens 16 MiB). Relays können größere Nachrichten ablehnen; das
    konfigurierte Limit ist deshalb keine Zustellgarantie.
 4. Patientenänderungen werden als signierte kausale Events übertragen.
@@ -162,6 +146,23 @@ Nachricht (JSON, max. 60 KB) in einer Marmot-Gruppe des gemeinsamen Kontos:
    Empfänger importieren erst nach Signatur-, Gerätefreigabe- und
    Dokumenthashprüfung. Dateien über dem eingestellten Limit bleiben lokal
    und werden sichtbar als nicht übertragen gemeldet.
+
+## Session, Entkopplung und lokale Daten
+
+- Bei `session_expired` sperrt und leert die GUI sensitive Ansichten und den
+  Sync-Worker. Nach erneuter Anmeldung wird die Geräteberechtigung online
+  geprüft und der Sync automatisch fortgesetzt; ein App-Neustart ist nicht
+  erforderlich.
+- Vor Anzeige vorhandener Daten wird eine aktive Sync-Verbindung auf aktuelle
+  Gerätefreigabe geprüft. Offline oder Timeout führt zu gesperrten Daten,
+  nicht zur Löschung.
+- Ein authentifiziert empfangener Widerruf sperrt das Gerät sofort. Die App
+  bietet danach an, lokale Daten, Dokumentobjekte und Marmot-Zustand
+  kryptografisch unbrauchbar zu machen und eine leere Datenbank neu
+  anzulegen. Ein Netzwerkfehler allein löst diese Löschung niemals aus.
+- Der Widerruf wird vor der Marmot-Entfernung veröffentlicht. Die
+  Geräteliste zeigt gekoppelt, ausstehend und entkoppelt sowie Kopplungs-,
+  Sicht- und Widerrufszeit.
 
 ## Architektur
 

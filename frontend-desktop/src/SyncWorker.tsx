@@ -5,11 +5,12 @@ import type { Locale } from "./i18n";
 type SyncStatus = { host_available: boolean; sync: { enabled: boolean; rejected: number } };
 type SyncResult = { applied: number; rejected_total: number };
 
-export function SyncWorker({ token, locale, refresh, manualChanges = 0 }: {
+export function SyncWorker({ token, locale, refresh, manualChanges = 0, onAuthorizationFailure }: {
   token: string;
   locale: Locale;
   refresh: () => Promise<void>;
   manualChanges?: number;
+  onAuthorizationFailure?: (code: string) => void;
 }) {
   const [error, setError] = useState("");
   const [rejected, setRejected] = useState(0);
@@ -48,6 +49,9 @@ export function SyncWorker({ token, locale, refresh, manualChanges = 0 }: {
       } catch (cause) {
         if (active && (!(cause instanceof Error) || cause.message !== "sync_in_progress")) {
           setError(cause instanceof Error ? cause.message : "sync_failed");
+          if (cause instanceof Error && cause.message === "device_authorization_revoked") {
+            onAuthorizationFailure?.(cause.message);
+          }
         }
       } finally {
         if (active) timer = setTimeout(() => void run(), 15_000);
@@ -59,7 +63,7 @@ export function SyncWorker({ token, locale, refresh, manualChanges = 0 }: {
       active = false;
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [token]);
+  }, [token, onAuthorizationFailure]);
 
   useEffect(() => {
     if (manualChanges > 0) {

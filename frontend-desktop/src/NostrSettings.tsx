@@ -1,6 +1,7 @@
 import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { CausalDevices } from "./CausalDevices";
+import { DevicePairing } from "./DevicePairing";
 import type { Locale } from "./i18n";
 
 type Relay = { url: string; builtin: boolean; status: string | null; latency_ms: number | null; error: string | null; last_checked: string | null };
@@ -8,7 +9,12 @@ type Status = {
   host_available: boolean;
   identity_configured: boolean;
   npub_hint: string | null;
-  sync: { enabled: boolean; mode: string | null; group_ready: boolean; pending_outbound: number; conflicts: number; rejected: number; last_run: string | null; last_error: string | null };
+  sync: {
+    enabled: boolean; mode: string | null; group_id: string | null; group_ready: boolean;
+    pending_outbound: number; conflicts: number; rejected: number; last_run: string | null;
+    last_error: string | null; authorization: string;
+    import_status: string | null; import_manifest_id: string | null;
+  };
   documents?: { enabled: boolean; max_mib: number; pending: number; last_error: string | null };
 };
 type Emoji = { emoji: string; description: string };
@@ -22,6 +28,23 @@ type Conflict = {
 type ChatMessage = {
   event_id: string; direction: "sent" | "received"; text: string;
   created_at: string; sent_at: string | null;
+};
+type CapabilityDevice = {
+  device_id: string; device_epoch: string; label: string; status: string;
+  approved_at: string | null; revoked_at: string | null; last_seen_at: string | null;
+  app_version: string | null; protocol_min: number | null; protocol_max: number | null;
+  compatibility: "compatible" | "warning" | "incompatible";
+};
+type Capabilities = {
+  local: CapabilityDevice & { compatibility: "compatible" };
+  peers: CapabilityDevice[];
+};
+type ImportStatus = {
+  manifest_id: string | null; status: string;
+  manifest: {
+    patient_event_count: number; patient_total_bytes: number;
+    document_count: number; document_total_bytes: number;
+  } | null;
 };
 
 const strings = {
@@ -214,16 +237,29 @@ export function NostrSettings({ locale, token, securityProof, reauthFields, onSy
   const [newRelay, setNewRelay] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const [documentEnabled, setDocumentEnabled] = useState(false);
   const [documentMaxMib, setDocumentMaxMib] = useState(4);
+  const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
+  const [recipientDeviceIds, setRecipientDeviceIds] = useState<string[] | null>(null);
+  const [importStatus, setImportStatus] = useState<ImportStatus | null>(null);
 
   const refresh = useCallback(async () => {
     try {
       const current = await api<Status>("/nostr/status", {}, token);
       const list = await api<Relay[]>("/nostr/relays", {}, token);
       setStatus(current ?? null);
+      try {
+        setCapabilities(await api<Capabilities>("/nostr/capabilities", {}, token));
+      } catch {
+        setCapabilities(null);
+      }
+      if (current?.sync?.enabled) {
+        setImportStatus(await api<ImportStatus>(
+          "/nostr/sync/import/status", {}, token
+        ).catch(() => null));
+      } else {
+        setImportStatus(null);
+      }
       if (current?.documents) {
-        setDocumentEnabled(current.documents.enabled);
         setDocumentMaxMib(current.documents.max_mib);
       }
       setRelays(Array.isArray(list) ? list : []);
@@ -318,6 +354,11 @@ export function NostrSettings({ locale, token, securityProof, reauthFields, onSy
       {message && <p className="error" role="alert">{message}</p>}
       {busy && <p>{t.working}</p>}
 
+      <details className="settings-group">
+        <summary>{locale === "de" ? "Recovery-Identität (fortgeschritten)" : "Recovery identity (advanced)"}</summary>
+        <p className="warning">{locale === "de"
+          ? "Nur für Recovery. Der normale Gerätepaarungsablauf enthält keinen nsec-Export und nutzt gerätespezifische Schlüssel."
+          : "Recovery only. Normal pairing does not export nsec and uses device-specific keys."}</p>
       <h3>{t.identity}</h3>
       {status?.identity_configured
         ? <p>npub: <code>{status.npub_hint}</code></p>
@@ -374,6 +415,7 @@ export function NostrSettings({ locale, token, securityProof, reauthFields, onSy
           })}>{t.import}</button>
         </>
       )}
+      </details>
 
       <h3>{t.relays}</h3>
       <ul>
@@ -419,19 +461,37 @@ export function NostrSettings({ locale, token, securityProof, reauthFields, onSy
               </li>
             ))}</ul>
           ) : <p>{t.noDevices}</p>)}
+          <DevicePairing locale={locale} token={token} securityProof={securityProof} onPaired={async () => { await refresh(); }} />
           <CausalDevices locale={locale} token={token} securityProof={securityProof} />
+          {capabilities && Array.isArray(capabilities.peers) && capabilities.peers.some((peer) =>
+            peer.compatibility !== "compatible"
+          ) && (
+            <section className="warning" role="status">
+              <h4>{locale === "de" ? "Versionskompatibilität" : "Version compatibility"}</h4>
+              {capabilities.peers.filter((peer) =>
+                peer.compatibility !== "compatible"
+              ).map((peer) => <p key={`${peer.device_id}:${peer.device_epoch}`}>
+                <strong>{peer.label}</strong>: {peer.app_version ?? (locale === "de" ? "unbekannt" : "unknown")} · {
+                  peer.compatibility === "incompatible"
+                    ? (locale === "de" ? "nicht kompatibel – Sync gesperrt, Update erforderlich" : "incompatible – sync blocked, update required")
+                    : (locale === "de" ? "kompatibel, aber Update empfohlen" : "compatible, update recommended")
+                }
+              </p>)}
+            </section>
+          )}
           <section>
             <h4>{t.documents}</h4>
             <p className="warning" role="note">{t.documentsHint}</p>
             {status.documents?.last_error && <p className="error" role="alert">{t.error}: {status.documents.last_error}</p>}
-            <label><input type="checkbox" checked={documentEnabled} onChange={(event) => setDocumentEnabled(event.target.checked)} />{t.enableDocuments}</label>
             <label>{t.documentLimit}<input type="number" min={1} max={16} value={documentMaxMib} onChange={(event) => setDocumentMaxMib(Number(event.target.value))} /></label>
             <p>{status.documents?.pending ?? 0} {t.pending.toLowerCase()}</p>
             <button type="button" disabled={busy} onClick={() => void run(async () => {
-              await post("/documents/settings", await withProof({ enabled: documentEnabled, max_mib: documentMaxMib }));
+              await post("/documents/settings", await withProof({ enabled: true, max_mib: documentMaxMib }));
             })}>{t.saveDocumentSettings}</button>
           </section>
           {leftoverChats > 0 && <p className="warning">{t.leftoverChats}: {leftoverChats}</p>}
+          <details>
+          <summary>{locale === "de" ? "Legacy-Marmot-Kopplung (Recovery)" : "Legacy Marmot pairing (recovery)"}</summary>
           <button type="button" onClick={() => setPairingDialog(true)}>
             {t.pairingDialog}{link?.prompts.length ? ` (${link.prompts.length})` : ""}
           </button>
@@ -469,17 +529,58 @@ export function NostrSettings({ locale, token, securityProof, reauthFields, onSy
           ) : null}
           </NostrDialog>
           )}
+          </details>
 
           <h3>{t.sync}</h3>
           {!status.sync.enabled ? (
             <>
               <button type="button" disabled={busy} onClick={() => void run(async () => { await post("/sync/enable", { mode: "create" }); })}>{t.syncCreate}</button>
-              <button type="button" disabled={busy} onClick={() => void run(async () => { await post("/sync/enable", { mode: "join" }); })}>{t.syncJoin}</button>
+              <button type="button" disabled={busy || !status.sync.group_id} onClick={() => void run(async () => {
+                await post("/sync/enable", { mode: "join", group_id_hex: status.sync.group_id });
+              })}>{t.syncJoin}</button>
             </>
           ) : (
             <>
               <p>{t.pending}: {status.sync.pending_outbound} · {t.conflicts}: {status.sync.conflicts} · {t.rejected}: {status.sync.rejected} · {t.lastRun}: {status.sync.last_run ?? "–"}</p>
               {status.sync.last_error && <p className="error">{t.error}: {status.sync.last_error}</p>}
+              {status.sync.authorization === "REVOKED" && (
+                <p className="error" role="alert">
+                  {locale === "de"
+                    ? "Dieses Gerät wurde entkoppelt. Neue Synchronisation ist gesperrt."
+                    : "This device has been revoked. New synchronization is blocked."}
+                </p>
+              )}
+              {status.sync.import_status === "confirmation_required" && status.sync.import_manifest_id && (
+                <section className="warning" role="group" aria-label={locale === "de" ? "Initiale Datenübernahme" : "Initial data transfer"}>
+                  <h4>{locale === "de" ? "Initiale Datenübernahme" : "Initial data transfer"}</h4>
+                  <p>{locale === "de"
+                    ? "Wähle einmal, ob der vor der Kopplung vorhandene Gesamtbestand übertragen wird oder nur neue Änderungen ab jetzt."
+                    : "Choose once whether the existing complete data set is transferred or only new changes from now on."}</p>
+                  {importStatus?.manifest && <p>
+                    {locale === "de" ? "Vollstand" : "Existing data"}:{" "}
+                    {importStatus.manifest.patient_event_count} {locale === "de" ? "Patientenereignisse" : "patient events"},{" "}
+                    {importStatus.manifest.document_count} {locale === "de" ? "Dokumente" : "documents"},{" "}
+                    {((importStatus.manifest.patient_total_bytes + importStatus.manifest.document_total_bytes) / 1024 / 1024).toFixed(1)} MiB
+                  </p>}
+                  {capabilities?.peers?.some((peer) => peer.status === "pending") && (
+                    <p className="warning">{locale === "de"
+                      ? "Zuerst den Fingerabdruck des Quellgeräts oben bestätigen."
+                      : "Confirm the source device fingerprint above first."}</p>
+                  )}
+                  <button type="button" disabled={busy || Boolean(capabilities?.peers?.some((peer) => peer.status === "pending"))} onClick={() => void run(async () => {
+                    await post("/sync/import/confirm", await withProof({
+                      manifest_id: status.sync.import_manifest_id,
+                      mode: "FULL",
+                    }));
+                  })}>{locale === "de" ? "Vollständigen Bestand übernehmen" : "Import complete existing data"}</button>
+                  <button type="button" disabled={busy || Boolean(capabilities?.peers?.some((peer) => peer.status === "pending"))} onClick={() => void run(async () => {
+                    await post("/sync/import/confirm", await withProof({
+                      manifest_id: status.sync.import_manifest_id,
+                      mode: "NEW_ONLY",
+                    }));
+                  })}>{locale === "de" ? "Nur neue Daten ab jetzt" : "New data only from now"}</button>
+                </section>
+              )}
               <button type="button" disabled={busy} onClick={() => void run(async () => { await syncNow(); await refreshChat(); })}>{t.syncRun}</button>
               {status.sync.conflicts > 0 && (
                 <>
@@ -515,9 +616,39 @@ export function NostrSettings({ locale, token, securityProof, reauthFields, onSy
                   </li>
                 ))}
               </ol>
+              {capabilities && Array.isArray(capabilities.peers) && capabilities.peers.some((peer) => peer.status === "approved") && (
+                <fieldset>
+                  <legend>{locale === "de" ? "Empfänger" : "Recipients"}</legend>
+                  <label><input
+                    type="checkbox"
+                    checked={recipientDeviceIds === null}
+                    onChange={(event) => setRecipientDeviceIds(event.target.checked ? null : [])}
+                  />{locale === "de" ? "Alle freigegebenen Geräte" : "All approved devices"}</label>
+                  {capabilities.peers.filter((peer) => peer.status === "approved").map((peer) => (
+                    <label key={`${peer.device_id}:${peer.device_epoch}`}>
+                      <input
+                        type="checkbox"
+                        checked={recipientDeviceIds === null || recipientDeviceIds.includes(peer.device_id)}
+                        onChange={(event) => {
+                          const selected = recipientDeviceIds ?? capabilities.peers
+                            .filter((item) => item.status === "approved")
+                            .map((item) => item.device_id);
+                          setRecipientDeviceIds(event.target.checked
+                            ? Array.from(new Set([...selected, peer.device_id]))
+                            : selected.filter((id) => id !== peer.device_id));
+                        }}
+                      />
+                      {peer.label} · {peer.device_id.slice(0, 8)}{peer.compatibility === "incompatible" ? " (Update erforderlich)" : ""}
+                    </label>
+                  ))}
+                </fieldset>
+              )}
               <label>{t.chatInput}<textarea value={chatText} maxLength={4096} onChange={(event) => setChatText(event.target.value)} /></label>
               <button type="button" disabled={busy || !chatText.trim()} onClick={() => void run(async () => {
-                await post("/chat/messages", { text: chatText });
+                await post("/chat/messages", {
+                  text: chatText,
+                  ...(recipientDeviceIds === null ? {} : { target_device_ids: recipientDeviceIds }),
+                });
                 setChatText("");
                 await refreshChat();
                 await syncNow();

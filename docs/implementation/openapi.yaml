@@ -83,6 +83,23 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OwnerStatusResponse'
+  /api/v1/owner/session/status:
+    get:
+      tags:
+      - Owner
+      summary: Owner Session Status
+      operationId: owner_session_status_api_v1_owner_session_status_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Owner Session Status Api V1 Owner Session Status Get
+      security:
+      - HTTPBearer: []
   /api/v1/owner/passkey/login/challenge:
     post:
       tags:
@@ -151,6 +168,24 @@ paths:
         '204':
           description: Successful Response
         '400': *id001
+  /api/v1/system/reset-revoked-device:
+    post:
+      tags:
+      - System
+      summary: Reset Revoked Device
+      operationId: reset_revoked_device_api_v1_system_reset_revoked_device_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetRevokedDevice'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '400': *id001
+      security:
+      - HTTPBearer: []
   /api/v1/owner/windows/register/challenge:
     post:
       tags:
@@ -1549,6 +1584,95 @@ paths:
         '400': *id001
       security:
       - HTTPBearer: []
+  /api/v1/nostr/pairing/offer:
+    post:
+      tags:
+      - NOSTR
+      summary: Pairing Offer
+      operationId: pairing_offer_api_v1_nostr_pairing_offer_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PairingOfferRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Pairing Offer Api V1 Nostr Pairing Offer Post
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/nostr/pairing/invite:
+    post:
+      tags:
+      - NOSTR
+      summary: Pairing Invite
+      operationId: pairing_invite_api_v1_nostr_pairing_invite_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PairingInvite'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Pairing Invite Api V1 Nostr Pairing Invite Post
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/nostr/pairing/invites:
+    get:
+      tags:
+      - NOSTR
+      summary: Pairing Invites
+      operationId: pairing_invites_api_v1_nostr_pairing_invites_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Pairing Invites Api V1 Nostr Pairing Invites Get
+      security:
+      - HTTPBearer: []
+  /api/v1/nostr/pairing/accept:
+    post:
+      tags:
+      - NOSTR
+      summary: Pairing Accept
+      operationId: pairing_accept_api_v1_nostr_pairing_accept_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PairingAccept'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Pairing Accept Api V1 Nostr Pairing Accept Post
+        '400': *id001
+      security:
+      - HTTPBearer: []
   /api/v1/nostr/causal/devices:
     get:
       tags:
@@ -1642,6 +1766,42 @@ paths:
                 title: Response Causal Device Revoke Api V1 Nostr Causal Devices Revoke
                   Post
         '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/nostr/causal/management-gate:
+    get:
+      tags:
+      - NOSTR
+      summary: Causal Management Gate
+      operationId: causal_management_gate_api_v1_nostr_causal_management_gate_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Causal Management Gate Api V1 Nostr Causal Management
+                  Gate Get
+      security:
+      - HTTPBearer: []
+  /api/v1/nostr/capabilities:
+    get:
+      tags:
+      - NOSTR
+      summary: Sync Capabilities
+      operationId: sync_capabilities_api_v1_nostr_capabilities_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Sync Capabilities Api V1 Nostr Capabilities Get
       security:
       - HTTPBearer: []
   /api/v1/nostr/status:
@@ -2076,6 +2236,49 @@ paths:
                 type: object
                 title: Response Sync Enable Api V1 Nostr Sync Enable Post
         '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/nostr/sync/import/confirm:
+    post:
+      tags:
+      - NOSTR
+      summary: Sync Import Confirm
+      operationId: sync_import_confirm_api_v1_nostr_sync_import_confirm_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SyncImportConfirm'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Sync Import Confirm Api V1 Nostr Sync Import Confirm
+                  Post
+        '400': *id001
+      security:
+      - HTTPBearer: []
+  /api/v1/nostr/sync/import/status:
+    get:
+      tags:
+      - NOSTR
+      summary: Sync Import Status
+      operationId: sync_import_status_api_v1_nostr_sync_import_status_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Sync Import Status Api V1 Nostr Sync Import Status
+                  Get
       security:
       - HTTPBearer: []
   /api/v1/nostr/sync/run:
@@ -2801,6 +3004,19 @@ components:
           maxLength: 64
           minLength: 1
           title: Label
+        slot_id_hex:
+          anyOf:
+          - type: string
+            pattern: ^[0-9a-f]{64}$
+          - type: 'null'
+          title: Slot Id Hex
+        status:
+          type: string
+          enum:
+          - pending
+          - approved
+          title: Status
+          default: approved
       additionalProperties: false
       type: object
       required:
@@ -2870,6 +3086,12 @@ components:
           maxLength: 36
           minLength: 36
           title: Device Epoch
+        slot_id_hex:
+          anyOf:
+          - type: string
+            pattern: ^[0-9a-f]{64}$
+          - type: 'null'
+          title: Slot Id Hex
       additionalProperties: false
       type: object
       required:
@@ -2952,6 +3174,15 @@ components:
           maxLength: 4096
           minLength: 1
           title: Text
+        target_device_ids:
+          anyOf:
+          - items:
+              type: string
+              pattern: ^[0-9a-f]{64}$
+            type: array
+            maxItems: 256
+          - type: 'null'
+          title: Target Device Ids
       additionalProperties: false
       type: object
       required:
@@ -3048,6 +3279,19 @@ components:
           type: string
           pattern: ^[0-9a-f]{64}$
           title: Slot Id Hex
+        device_id:
+          anyOf:
+          - type: string
+            pattern: ^[0-9a-f]{64}$
+          - type: 'null'
+          title: Device Id
+        device_epoch:
+          anyOf:
+          - type: string
+            maxLength: 36
+            minLength: 36
+          - type: 'null'
+          title: Device Epoch
       additionalProperties: false
       type: object
       required:
@@ -4246,6 +4490,280 @@ components:
       - crypto_version
       - backup_format_version
       title: OwnerStatusResponse
+    PairingAccept:
+      properties:
+        password:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 14
+          - type: 'null'
+          title: Password
+        windows_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Windows Challenge
+        windows_signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Windows Signature
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        passkey_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Passkey Challenge
+        passkey_response:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Passkey Response
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+        group_id_hex:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+          title: Group Id Hex
+        expected_welcomer:
+          type: string
+          maxLength: 80
+          minLength: 59
+          title: Expected Welcomer
+      additionalProperties: false
+      type: object
+      required:
+      - group_id_hex
+      - expected_welcomer
+      title: PairingAccept
+    PairingInvite:
+      properties:
+        password:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 14
+          - type: 'null'
+          title: Password
+        windows_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Windows Challenge
+        windows_signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Windows Signature
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        passkey_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Passkey Challenge
+        passkey_response:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Passkey Response
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+        offer:
+          $ref: '#/components/schemas/PairingOffer'
+        fingerprint:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+          title: Fingerprint
+        label:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: Label
+        approval:
+          type: string
+          const: approved
+          title: Approval
+          default: approved
+      additionalProperties: false
+      type: object
+      required:
+      - offer
+      - fingerprint
+      - label
+      title: PairingInvite
+    PairingOffer:
+      properties:
+        version:
+          type: integer
+          const: 1
+          title: Version
+        nonce:
+          type: string
+          pattern: ^[0-9a-f]{32}$
+          title: Nonce
+        npub:
+          type: string
+          maxLength: 80
+          minLength: 59
+          title: Npub
+        group_id_hex:
+          anyOf:
+          - type: string
+            pattern: ^[0-9a-f]{64}$
+          - type: 'null'
+          title: Group Id Hex
+        device_id:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+          title: Device Id
+        device_epoch:
+          type: string
+          maxLength: 36
+          minLength: 36
+          title: Device Epoch
+        fingerprint:
+          type: string
+          pattern: ^[0-9a-f]{64}$
+          title: Fingerprint
+        app_version:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: App Version
+        protocol_min:
+          type: integer
+          title: Protocol Min
+        protocol_max:
+          type: integer
+          title: Protocol Max
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        expires_at:
+          type: string
+          format: date-time
+          title: Expires At
+        signature:
+          type: string
+          pattern: ^[0-9a-f]{128}$
+          title: Signature
+      additionalProperties: false
+      type: object
+      required:
+      - version
+      - nonce
+      - npub
+      - device_id
+      - device_epoch
+      - fingerprint
+      - app_version
+      - protocol_min
+      - protocol_max
+      - created_at
+      - expires_at
+      - signature
+      title: PairingOffer
+    PairingOfferRequest:
+      properties:
+        password:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 14
+          - type: 'null'
+          title: Password
+        windows_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Windows Challenge
+        windows_signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Windows Signature
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        passkey_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Passkey Challenge
+        passkey_response:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Passkey Response
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+        creator:
+          type: boolean
+          title: Creator
+          default: false
+      additionalProperties: false
+      type: object
+      title: PairingOfferRequest
     PasskeySetupChallengeRequest:
       properties:
         password:
@@ -4741,6 +5259,17 @@ components:
       additionalProperties: false
       type: object
       title: RemoveCredentialRequest
+    ResetRevokedDevice:
+      properties:
+        confirmation:
+          type: string
+          const: ERASE_REVOKED_DEVICE
+          title: Confirmation
+      additionalProperties: false
+      type: object
+      required:
+      - confirmation
+      title: ResetRevokedDevice
     ResetSyntheticDatabase:
       properties:
         confirmation:
@@ -4993,11 +5522,86 @@ components:
           type: string
           pattern: ^(create|join)$
           title: Mode
+        group_id_hex:
+          anyOf:
+          - type: string
+            pattern: ^[0-9a-f]{64}$
+          - type: 'null'
+          title: Group Id Hex
       additionalProperties: false
       type: object
       required:
       - mode
       title: SyncEnable
+    SyncImportConfirm:
+      properties:
+        password:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 14
+          - type: 'null'
+          title: Password
+        windows_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Windows Challenge
+        windows_signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Windows Signature
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        passkey_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Passkey Challenge
+        passkey_response:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Passkey Response
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+        manifest_id:
+          type: string
+          maxLength: 36
+          minLength: 36
+          title: Manifest Id
+        mode:
+          type: string
+          enum:
+          - FULL
+          - NEW_ONLY
+          title: Mode
+      additionalProperties: false
+      type: object
+      required:
+      - manifest_id
+      - mode
+      title: SyncImportConfirm
     TimelineEntry:
       properties:
         occurred_at:

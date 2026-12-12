@@ -60,6 +60,7 @@ test("desktop creates a file backup and validates the selected file", async () =
     if (path === "/backup/file" || path === "/backup/file/validate") return undefined;
     if (path === "/backup/file/verify") return { size_bytes: 12, sha256: "a".repeat(64) };
     if (path === "/backup/saved") return { saved_at: "2026-01-01", path: "C:\\synthetic.llbackup" };
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -106,6 +107,7 @@ test("setup registers the selected passkey policy without asking for TOTP", asyn
       return { access_token: "passkey-token" };
     }
     if (path === "/backup/history" || path === "/patients") return [];
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -157,6 +159,7 @@ test("passkey login requests a Windows assertion and uses TOTP only for combined
     };
     if (path === "/owner/passkey/login") return { access_token: "passkey-token" };
     if (path === "/backup/history" || path === "/patients") return [];
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
 
@@ -198,6 +201,7 @@ test("burger menu separates patient view and guided security settings", async ()
     };
     if (path === "/owner/unlock") return { access_token: "token" };
     if (path === "/backup/history" || path === "/patients") return [];
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -269,6 +273,7 @@ test("2FA uses one credential dropdown and 3FA restricts the second to the other
     };
     if (path === "/owner/passkey/login") return { access_token: "token" };
     if (path === "/patients" || path === "/backup/history") return [];
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -314,6 +319,7 @@ test("prepares a new TOTP before freshly proving existing 3FA factors", async ()
     };
     if (path === "/owner/security/totps") return { credential_id: "new-totp" };
     if (path === "/backup/history" || path === "/patients") return [];
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -395,6 +401,7 @@ test("prepares a new passkey before requesting the current authenticator code", 
     };
     if (path === "/owner/security/passkeys") return { credential_id: "new-passkey" };
     if (path === "/backup/history" || path === "/patients") return [];
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -460,6 +467,7 @@ test("restores a TOTP from its existing recovery secret without generating a rep
     if (path === "/owner/security/reauth/challenge") return { mfa_policy: "totp" };
     if (path === "/owner/security/totps") return { credential_id: "restored-totp" };
     if (path === "/backup/history" || path === "/patients") return [];
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -539,6 +547,7 @@ test("reconnects a provider passkey from its recovery key", async () => {
       credential_id: "restored-passkey", recovery_key: "renewed-recovery-key",
     };
     if (path === "/backup/history" || path === "/patients") return [];
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -602,6 +611,7 @@ test("shows an existing passkey recovery key only after fresh 2FA", async () => 
       recovery_key: "displayed-recovery-key",
     };
     if (path === "/backup/history" || path === "/patients") return [];
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -649,6 +659,7 @@ test("Windows login reauthenticates replacement with Hello and TOTP, not a passw
     if (path === "/owner/windows/login") return { access_token: "windows-token" };
     if (path === "/backup/history" || path === "/patients") return [];
     if (path === "/backup/file/validate" || path === "/backup/file/replace") return undefined;
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -694,6 +705,7 @@ test("shows backend restore errors without discarding the replacement form", asy
     if (path === "/backup/history" || path === "/patients") return [];
     if (path === "/backup/file/validate") return undefined;
     if (path === "/backup/file/replace") throw new Error("invalid_backup");
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -750,6 +762,7 @@ test("successful restore closes the settings dialog after Passkey and Windows He
     ];
     if (path === "/patients") return [];
     if (path === "/backup/file/validate" || path === "/backup/file/replace") return undefined;
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -787,6 +800,7 @@ test("an audit failure during login is visible in both languages", async () => {
       security_warning: "authentication_audit_unavailable",
     };
     if (path === "/backup/history" || path === "/patients") return [];
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -809,6 +823,7 @@ test("locking refreshes Windows login availability from the identity store", asy
     if (path === "/owner/unlock") return { access_token: "synthetic-token" };
     if (path === "/owner/lock") return undefined;
     if (path === "/backup/history" || path === "/patients") return [];
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -857,6 +872,7 @@ test("Windows-first setup offers Windows Hello after registration and logout", a
     if (path === "/owner/windows/login") return { access_token: "windows-token" };
     if (path === "/owner/lock") return undefined;
     if (path === "/backup/history" || path === "/patients") return [];
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -939,6 +955,7 @@ test("adds a password to the same Windows-first owner and exposes all available 
     }
     if (path === "/owner/lock") return undefined;
     if (path === "/backup/history" || path === "/patients") return [];
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -1041,6 +1058,7 @@ test("backup without a local password requires Recovery Secret confirmation", as
     if (path === "/backup/history" || path === "/patients") return [];
     if (path === "/backup/file") return undefined;
     if (path === "/backup/file/verify") return { size_bytes: 12, sha256: "a".repeat(64) };
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   mocks.invoke.mockResolvedValue({ signature: "signature" });
@@ -1109,6 +1127,7 @@ test("empty backup recovery refreshes all restored sign-in methods immediately",
       restored = true;
       return undefined;
     }
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -1140,6 +1159,7 @@ test("legacy local storage requires explicit discard before setup or recovery", 
       reset = true;
       return {};
     }
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
 
@@ -1162,6 +1182,7 @@ test("resuming an already confirmed setup switches to unlock", async () => {
       resumed = true;
       return { totp_secret: "", totp_uri: "", owner_confirmed: true };
     }
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -1178,6 +1199,7 @@ test("backup creation rejects thirteen supplementary Unicode codepoints", async 
     if (path === "/owner/status") return { owner_exists: true, owner_confirmed: true, credential_kind: "password" };
     if (path === "/owner/unlock") return { access_token: "synthetic-token" };
     if (path === "/backup/history" || path === "/patients") return [];
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -1243,6 +1265,7 @@ test("a new patient can immediately receive a document and medication even while
       });
       return {};
     }
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
@@ -1301,6 +1324,7 @@ test("a delayed timeline response cannot replace the newly selected patient's re
     if (path === "/patients/second/timeline") return [
       { occurred_at: "2026-01-01T00:00:00Z", resource_type: "Patient", resource: secondResource },
     ];
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -1335,6 +1359,7 @@ test("patient selection loads editable data and preserves additional contacts an
       const body = JSON.parse(String(options.body));
       return { ...first, ...body };
     }
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -1374,6 +1399,7 @@ test("German and English country names are stored as ISO codes", async () => {
     if (path === "/coverages" && options.method === "POST") {
       return {};
     }
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
 
@@ -1438,6 +1464,7 @@ test("FHIR import previews unsupported-resource warnings and requires an explici
       return { resource_count: 1, field_count: 4, unsupported_count: 1, warning_count: 1, warnings: preview.warnings };
     }
     if (path.endsWith("/coverage-dates") || path.startsWith("/coverages?beneficiary_id=") || path.endsWith("/timeline")) return [];
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -1493,6 +1520,7 @@ test("FHIR import refreshes the selected patient's editable data immediately aft
       return { resource_count: 1, field_count: 1, unsupported_count: 0, warning_count: 0, warnings: [] };
     }
     if (path.endsWith("/coverage-dates") || path.startsWith("/coverages?beneficiary_id=") || path.endsWith("/timeline")) return [];
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
 
@@ -1549,6 +1577,7 @@ test("FHIR import requires explicit conflict and field choices", async () => {
       });
       return { resource_count: 2, field_count: 1, unsupported_count: 0, warning_count: 0, warnings: [] };
     }
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -1590,6 +1619,7 @@ test("a delayed coverage response cannot replace the newly selected patient's co
     if (path === "/coverages?beneficiary_id=first") return pending;
     if (path === "/coverages?beneficiary_id=second") return [coverage("second-insurer")];
     if (path.endsWith("/timeline")) return [];
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);
@@ -1614,6 +1644,7 @@ test("coverage dates display known timestamps and do not invent missing cancella
     if (path === "/coverages?beneficiary_id=p") return [coverage];
     if (path === "/patients/p/coverage-dates") return [{ id: "c", created_at: "2026-01-05T12:00:00Z", cancelled_at: null }];
     if (path.endsWith("/timeline")) return [];
+    if (path === "/nostr/status") return { sync: { enabled: false } };
     throw new Error(`Unexpected request: ${path}`);
   });
   render(<App />);

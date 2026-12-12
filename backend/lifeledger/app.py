@@ -836,6 +836,64 @@ class ResetSyntheticDatabase(BaseModel):
     confirmation: Literal["DISCARD_SYNTHETIC_DATA"]
 
 
+class ResetRevokedDevice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirmation: Literal["ERASE_REVOKED_DEVICE"]
+
+
+def _write_wipe_marker(path: Path, marker: dict[str, Any]) -> None:
+    temporary = Path(f"{path}.wipe")
+    with temporary.open("w", encoding="utf-8") as target:
+        os.chmod(temporary, 0o600)
+        json.dump(marker, target, sort_keys=True, separators=(",", ":"))
+        target.flush()
+        os.fsync(target.fileno())
+    os.replace(temporary, path)
+
+
+def _complete_revoked_wipe(
+    db_path: Path, identity_path: Path, blobs_dir: Path,
+) -> None:
+    known_files = (
+        db_path,
+        Path(f"{db_path}-wal"),
+        Path(f"{db_path}-shm"),
+        Path(f"{db_path}-journal"),
+        bootstrap_path(db_path),
+        identity_path,
+        Path(f"{identity_path}.lock"),
+        Path(f"{db_path}.causal-device"),
+        Path(f"{db_path}.causal-device.lock"),
+        Path(f"{db_path}.setup"),
+        bootstrap_path(Path(f"{db_path}.setup")),
+        Path(f"{db_path}.recovery"),
+        bootstrap_path(Path(f"{db_path}.recovery")),
+        Path(f"{db_path}.replace"),
+        bootstrap_path(Path(f"{db_path}.replace")),
+        Path(f"{db_path}.replace-old"),
+        Path(f"{db_path}.replace-in-progress"),
+        Path(f"{db_path}.recovery-in-progress"),
+        Path(f"{db_path}.recovery-wal"),
+        Path(f"{db_path}.recovery-shm"),
+        Path(f"{db_path}.recovery-journal"),
+        Path(f"{db_path}.replace-wal"),
+        Path(f"{db_path}.replace-shm"),
+        Path(f"{db_path}.replace-journal"),
+    )
+    for candidate in known_files:
+        candidate.unlink(missing_ok=True)
+    for directory in (
+        blobs_dir,
+        Path(f"{blobs_dir}.transfer"),
+        Path(f"{blobs_dir}.received"),
+        Path(f"{db_path}.marmot"),
+    ):
+        if directory.is_symlink():
+            directory.unlink()
+        elif directory.exists():
+            shutil.rmtree(directory)
+
+
 BACKUP_TABLES = (
     "identity_owner", "patients", "document_references", "medication_statements",
     "coverages", "consent", "capability_grants", "audit", "event_outbox", "metadata",
@@ -1409,6 +1467,23 @@ def _check_session(connection: sqlite.Connection, session: Session) -> None:
         or owner["owner_id"] != session.owner_id
     ):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "session_expired")
+    has_revocation_state = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+        "AND name IN ('causal_local_device', 'causal_authorization_tombstones') "
+        "GROUP BY name"
+    ).fetchall()
+    if len(has_revocation_state) == 2:
+        local = connection.execute(
+            "SELECT device_id, device_epoch FROM causal_local_device WHERE owner_id = ?",
+            (session.owner_id,),
+        ).fetchone()
+        if local and connection.execute(
+            "SELECT 1 FROM causal_authorization_tombstones "
+            "WHERE owner_id = ? AND device_id = ? AND device_epoch = ? "
+            "AND status = 'REVOKED'",
+            (session.owner_id, local["device_id"], local["device_epoch"]),
+        ).fetchone():
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "device_authorization_revoked")
 
 
 def _record_resource(
@@ -1757,6 +1832,22 @@ def create_app(
     db_path = Path(configured_path)
     blobs_dir = Path(f"{db_path}.blobs")
     identity_path = Path(f"{db_path}.identity")
+    revocation_marker_path = nostr_sync.revocation_marker_path(db_path)
+    try:
+        revocation_marker = json.loads(
+            revocation_marker_path.read_text(encoding="utf-8")
+        )
+        if (
+            revocation_marker.get("wipe_authorized") is True
+            and revocation_marker.get("wipe_complete") is not True
+        ):
+            _complete_revoked_wipe(db_path, identity_path, blobs_dir)
+            revocation_marker["wipe_complete"] = True
+            _write_wipe_marker(revocation_marker_path, revocation_marker)
+    except FileNotFoundError:
+        pass
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError("revocation marker unavailable or invalid") from exc
     database_state_lock = DatabaseStateLock(db_path)
     database_initialized = False
     sessions = SessionStore()
@@ -2283,6 +2374,7 @@ def create_app(
         session: Session, request: SecurityReauthRequest, identity: IdentityStore
     ) -> None:
         with transaction(db_path, session.key) as connection:
+            _check_session(connection, session)
             owner = _owner_row(connection)
             if owner is None or owner["owner_id"] != session.owner_id:
                 raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
@@ -2490,6 +2582,19 @@ def create_app(
             backup_format_version=BACKUP_FORMAT_VERSION,
         )
 
+    @app.get("/api/v1/owner/session/status", tags=["Owner"])
+    def owner_session_status(session: SessionDependency) -> dict[str, Any]:
+        with transaction(db_path, session.key) as connection:
+            _check_session(connection, session)
+        now = datetime.now(timezone.utc)
+        return {
+            "active": True,
+            "expires_at": session.expires_at.isoformat(),
+            "expires_in": max(0, int((session.expires_at - now).total_seconds())),
+            "reauthentication_supported": True,
+            "refresh_token_supported": False,
+        }
+
     @app.post("/api/v1/owner/passkey/login/challenge", tags=["Owner"])
     def passkey_login_challenge(
         request: SecurityChallengeRequest | None = None,
@@ -2570,7 +2675,7 @@ def create_app(
     )
     def reset_synthetic_database(request: ResetSyntheticDatabase) -> Response:
         with database_state_lock:
-            sessions.clear()
+            app.state.marmot_bridge.stop()
             known_files = (
                 db_path,
                 Path(f"{db_path}-wal"),
@@ -2602,6 +2707,68 @@ def create_app(
                 blobs_dir.unlink()
             elif blobs_dir.exists():
                 shutil.rmtree(blobs_dir)
+            sessions.clear()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.post(
+        "/api/v1/system/reset-revoked-device",
+        status_code=status.HTTP_204_NO_CONTENT,
+        tags=["System"],
+    )
+    def reset_revoked_device(
+        request: ResetRevokedDevice, session: SessionDependency
+    ) -> Response:
+        marker_path = nostr_sync.revocation_marker_path(db_path)
+        try:
+            marker = json.loads(marker_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "revocation_marker_unavailable"
+            ) from exc
+        if (
+            not session.active
+            or session.expires_at <= datetime.now(timezone.utc)
+            or marker.get("owner_id") != session.owner_id
+        ):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "session_expired")
+        if db_path.exists():
+            with transaction(db_path, session.key) as connection:
+                owner = _owner_row(connection)
+                if owner is None or owner["owner_id"] != session.owner_id:
+                    raise HTTPException(status.HTTP_401_UNAUTHORIZED, "session_expired")
+                local = connection.execute(
+                    "SELECT device_id, device_epoch FROM causal_local_device "
+                    "WHERE owner_id = ?", (session.owner_id,)
+                ).fetchone()
+                if (
+                    local is None
+                    or marker.get("device_id") != local["device_id"]
+                    or marker.get("device_epoch") != local["device_epoch"]
+                ):
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT, "revocation_marker_mismatch"
+                    )
+                tombstone = connection.execute(
+                    "SELECT event_id FROM causal_authorization_tombstones "
+                    "WHERE owner_id = ? AND device_id = ? AND device_epoch = ? "
+                    "AND status = 'REVOKED'",
+                    (session.owner_id, local["device_id"], local["device_epoch"]),
+                ).fetchone()
+                if tombstone is None or tombstone["event_id"] != marker.get("event_id"):
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT, "revocation_not_verified"
+                    )
+            marker["wipe_authorized"] = True
+            marker["wipe_complete"] = False
+            _write_wipe_marker(marker_path, marker)
+        elif marker.get("wipe_authorized") is not True:
+            raise HTTPException(status.HTTP_409_CONFLICT, "revocation_not_verified")
+        with database_state_lock:
+            app.state.marmot_bridge.stop()
+            _complete_revoked_wipe(db_path, identity_path, blobs_dir)
+            marker["wipe_complete"] = True
+            _write_wipe_marker(marker_path, marker)
+            sessions.clear()
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.post("/api/v1/owner/windows/register/challenge", tags=["Owner"])

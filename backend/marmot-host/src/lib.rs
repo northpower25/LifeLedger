@@ -13,7 +13,7 @@ use marmot_app::{
     DeviceLinkEndReason, DeviceLinkPromptState, DeviceLinkSnapshot, MarmotApp, MarmotAppConfig,
     MarmotAppRuntime, NewDeviceLinkState,
 };
-use nostr::nips::nip19::FromBech32;
+use nostr::nips::nip19::{FromBech32, ToBech32};
 use nostr::nips::nip49::{EncryptedSecretKey, KeySecurity};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
@@ -339,7 +339,7 @@ impl Host {
                         DeviceLinkChoices {
                             label,
                             add_to_all_chats: true,
-                            bring_history: true,
+                            bring_history: false,
                         },
                     )
                     .await?;
@@ -379,22 +379,111 @@ impl Host {
             }
             "sync.find_group" => {
                 let account = self.account()?;
+                let requested = arg(&args, "group_id_hex")?;
                 let group = self
                     .app
                     .groups(&account.label)?
                     .into_iter()
-                    .find(|group| group.profile.name == SYNC_GROUP_NAME);
+                    .find(|group| group.group_id_hex == requested);
                 Ok(json!({"group_id_hex": group.map(|group| group.group_id_hex)}))
+            }
+            "sync.invite_member" => {
+                let account = self.account()?;
+                let group_id = GroupId::new(hex::decode(arg(&args, "group_id_hex")?)?);
+                let result = self
+                    .runtime
+                    .invite_members(
+                        &account.label,
+                        &group_id,
+                        &[arg(&args, "member_npub")?.to_owned()],
+                    )
+                    .await?;
+                Ok(json!(result))
+            }
+            "sync.pending_invites" => {
+                let account = self.account()?;
+                let invites = self
+                    .app
+                    .pending_group_invites(&account.label)?
+                    .into_iter()
+                    .map(|invite| {
+                        let welcomer_hex =
+                            invite.welcomer.as_ref().map(|id| hex::encode(id.as_slice()));
+                        let welcomer_npub = invite.welcomer.and_then(|id| {
+                            nostr::prelude::PublicKey::from_slice(id.as_slice())
+                                .ok()
+                                .and_then(|key| key.to_bech32().ok())
+                        });
+                        json!({
+                            "group_id_hex": hex::encode(invite.group_id.as_slice()),
+                            "welcomer_account_id_hex": welcomer_hex,
+                            "welcomer_npub": welcomer_npub,
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                Ok(json!({"invites": invites}))
+            }
+            "sync.accept_invite" => {
+                let account = self.account()?;
+                let group_id = GroupId::new(hex::decode(arg(&args, "group_id_hex")?)?);
+                let expected = arg(&args, "expected_welcomer")?;
+                let invite = self
+                    .app
+                    .pending_group_invites(&account.label)?
+                    .into_iter()
+                    .find(|invite| invite.group_id == group_id)
+                    .ok_or_else(|| HostError::new("group_invite_not_found", "Invite not found"))?;
+                let welcomer_hex = invite
+                    .welcomer
+                    .as_ref()
+                    .map(|id| hex::encode(id.as_slice()))
+                    .ok_or_else(|| {
+                        HostError::new("group_invite_without_welcomer", "Invite has no welcomer")
+                    })?;
+                let welcomer_npub = invite
+                    .welcomer
+                    .and_then(|id| {
+                        nostr::prelude::PublicKey::from_slice(id.as_slice())
+                            .ok()
+                            .and_then(|key| key.to_bech32().ok())
+                    })
+                    .ok_or_else(|| {
+                        HostError::new("group_invite_welcomer_invalid", "Invalid welcomer")
+                    })?;
+                if expected != welcomer_hex && expected != welcomer_npub {
+                    return Err(HostError::new(
+                        "group_invite_welcomer_mismatch",
+                        "Unexpected welcomer",
+                    ));
+                }
+                self.runtime
+                    .accept_group_invite(&account.label, &group_id)
+                    .await?;
+                Ok(json!({
+                    "group_id_hex": hex::encode(group_id.as_slice()),
+                    "welcomer_account_id_hex": welcomer_hex,
+                    "welcomer_npub": welcomer_npub,
+                }))
             }
             "sync.ensure_group" => {
                 let account = self.account()?;
+                let requested = args.get("group_id_hex").and_then(Value::as_str);
                 let existing = self
                     .app
                     .groups(&account.label)?
                     .into_iter()
-                    .find(|group| group.profile.name == SYNC_GROUP_NAME);
+                    .find(|group| match requested {
+                        Some(group_id) => group.group_id_hex == group_id,
+                        None => false,
+                    });
                 if let Some(group) = existing {
                     return Ok(json!({"group_id_hex": group.group_id_hex, "created": false}));
+                }
+                if requested.is_some() {
+                    return Err(HostError::new(
+                        "group_not_found",
+                        "The persisted group is not available",
+                    ));
                 }
                 let created = self
                     .runtime

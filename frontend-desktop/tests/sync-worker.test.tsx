@@ -44,6 +44,21 @@ test("syncs without the settings view, retries errors and stops on unmount", asy
   expect(attempts).toBe(2);
 });
 
+test("reports an active-session revocation to the parent without a reload", async () => {
+  const onAuthorizationFailure = vi.fn();
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/nostr/status") return { host_available: true, sync: { enabled: true, rejected: 0 } };
+    throw new Error("device_authorization_revoked");
+  });
+  render(<SyncWorker
+    token="session" locale="de" refresh={async () => {}}
+    onAuthorizationFailure={onAuthorizationFailure}
+  />);
+  await act(async () => {});
+  expect(onAuthorizationFailure).toHaveBeenCalledWith("device_authorization_revoked");
+  expect(screen.getByRole("alert").textContent).toContain("device_authorization_revoked");
+});
+
 test("does not overlap sync runs and ignores results after logout", async () => {
   vi.useFakeTimers();
   let complete: ((result: object) => void) | undefined;

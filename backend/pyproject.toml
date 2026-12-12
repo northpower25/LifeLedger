@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lifeledger-offline-api"
-version = "0.1.0"
+version = "0.1.2"
 description = "Local-only synthetic-data API for the LifeLedger first vertical slice"
 requires-python = ">=3.12"
 dependencies = [

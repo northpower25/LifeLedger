@@ -7,6 +7,15 @@ export type FhirResource = {
 };
 
 const API = "http://127.0.0.1:8765/api/v1";
+const SESSION_EXPIRED_EVENT = "lifeledger:session-expired";
+
+function requestError(body: Record<string, unknown>, status: number): Error {
+  const detail = typeof body?.detail === "string" ? body.detail : `request_failed_${status}`;
+  if (detail === "session_expired" || detail === "session_required") {
+    window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
+  }
+  return new Error(detail);
+}
 
 export async function api<T>(
   path: string,
@@ -27,7 +36,7 @@ export async function api<T>(
     });
     if (reply.status < 200 || reply.status >= 300) {
       const body = JSON.parse(reply.body || "{}");
-      throw new Error(body?.detail ?? `request_failed_${reply.status}`);
+      throw requestError(body, reply.status);
     }
     if (reply.status === 204) return undefined as T;
     return JSON.parse(reply.body) as T;
@@ -35,8 +44,8 @@ export async function api<T>(
 
   const response = await fetch(`${API}${path}`, { ...options, headers });
   if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    throw new Error(body?.detail ?? `request_failed_${response.status}`);
+    const body = await response.json().catch(() => ({}));
+    throw requestError(body, response.status);
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;

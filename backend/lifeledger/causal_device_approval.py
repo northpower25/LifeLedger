@@ -35,13 +35,42 @@ def ensure_schema(connection: Any) -> None:
         """CREATE TABLE IF NOT EXISTS causal_local_device (
             owner_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, device_epoch TEXT NOT NULL)"""
     )
+    columns = {
+        row["name"] for row in connection.execute("PRAGMA table_info(causal_device_approvals)")
+    }
+    additions = {
+        "status": "TEXT NOT NULL DEFAULT 'approved'",
+        "created_at": "TEXT",
+        "last_seen_at": "TEXT",
+        "capabilities": "BLOB",
+        "slot_id_hex": "TEXT",
+    }
+    for name, declaration in additions.items():
+        if name not in columns:
+            connection.execute(
+                f"ALTER TABLE causal_device_approvals ADD COLUMN {name} {declaration}"
+            )
+    connection.execute(
+        "UPDATE causal_device_approvals SET created_at = approved_at "
+        "WHERE created_at IS NULL"
+    )
+    connection.execute(
+        "UPDATE causal_device_approvals SET status = 'revoked' WHERE revoked_at IS NOT NULL"
+    )
+    connection.execute(
+        """CREATE TABLE IF NOT EXISTS causal_authorization_tombstones (
+            owner_id TEXT NOT NULL, device_id TEXT NOT NULL, device_epoch TEXT NOT NULL,
+            status TEXT NOT NULL CHECK(status IN ('REVOKED')),
+            event_id TEXT NOT NULL, revoked_at TEXT NOT NULL,
+            PRIMARY KEY(owner_id, device_id, device_epoch))"""
+    )
 
 
 def is_approved(connection: Any, owner_id: str, event: dict[str, Any]) -> bool:
     """Check current approval only; historical authorization is a separate policy."""
     row = connection.execute(
-        "SELECT revoked_at FROM causal_device_approvals "
+        "SELECT revoked_at, status FROM causal_device_approvals "
         "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
         (owner_id, event["device_id"], event["device_epoch"]),
     ).fetchone()
-    return row is not None and row[0] is None
+    return row is not None and row[0] is None and row[1] == "approved"
