@@ -95,6 +95,277 @@ weitergereicht.
      Fingerabdruckanzeige auf beiden Geräten.
    - Foto oder Aufnahme des QR allein ist keine Freigabe.
 
+## Umsetzungsvorschlag je Punkt: Sicherheit und Bedienbarkeit
+
+Die folgende Ausführung trennt bewusst, welche Aktion automatisch und welche
+nur nach sichtbarer Benutzerbestätigung erfolgen soll. Dadurch kann die
+Oberfläche einfach bleiben, ohne empfindliche Berechtigungen als vermeintlich
+technisches Detail zu verstecken.
+
+### 1. Schlüsseldaten bei der Kopplung
+
+**Vorschlag:** Kein manueller Export eines gemeinsamen `nsec` mehr im normalen
+Kopplungsablauf. Stattdessen erzeugt das neue Gerät lokal einen eigenen
+Ed25519-Schlüssel und einen kurzlebigen Pairing-Key. Beide Geräte erstellen
+über einen PAKE-/Diffie-Hellman-artigen Handshake ein verschlüsseltes
+Pairing-Transkript. Die bestehende Emoji-/Fingerabdruckanzeige bindet dieses
+Transkript sichtbar an beide Geräte. Anschließend erhält das neue Gerät eine
+vom autorisierenden Gerät signierte, auf `device_id`, `device_epoch`,
+Protokoll und Scope begrenzte Delegation.
+
+**Usability:** Der Benutzer sieht nur „Neues Gerät koppeln“, QR-Code oder Code
+scannen, Geräteinformationen vergleichen und „Sicher bestätigen“. Schlüssel,
+Tokens und Passphrasen müssen nicht kopiert oder dauerhaft gespeichert werden.
+
+**Sicherheit:** Der gemeinsame `nsec` bleibt außerhalb des regulären Pairings
+als Recovery-Geheimnis. Delegationen sind pro Gerät einzeln widerrufbar. Das
+Pairing-Transkript enthält einen Einmalcode, Ablaufzeit und einen Hash der
+beabsichtigten Freigaben, damit es nicht auf einen anderen Sync-Zweck umgebogen
+werden kann.
+
+### 2. Entkoppeln und Weitergabe an verbleibende Geräte
+
+**Vorschlag:** Entkopplung als atomarer lokaler Workflow:
+
+1. Zielgerät per Fingerabdruck auswählen und MFA bestätigen.
+2. Ein signiertes `device.revoked.v1` mit Grund und Zeitpunkt erzeugen.
+3. Marmot-Mitgliedschaft, Causal-Approval und Dokumentfreigabe in einer
+   Transaktion auf `revoked` setzen.
+4. Widerruf über den Eventbus an alle weiterhin freigegebenen Geräte senden.
+5. Empfangene Events desselben `device_id`/`device_epoch` ab dem Widerruf
+   ablehnen.
+
+**Usability:** In der Geräteliste steht „Entkoppeln“ mit einer verständlichen
+Vorwarnung: Das Gerät verliert zukünftige Synchronisation, lokale alte Kopien
+auf diesem Gerät können technisch nicht sicher gelöscht werden, wenn es
+offline ist. Ein Fortschrittsstatus zeigt, welche aktuell erreichbaren Geräte
+den Widerruf bestätigt haben.
+
+**Sicherheit:** Ein Netz-Gerät muss den Widerruf nicht interpretieren können,
+damit es den Datensatz löscht. Sicherheit entsteht aus der Weitergabe des
+Widerrufs an die verbleibenden Geräte und dem Ausschluss des betroffenen
+Schlüssels. Das abgetrennte Gerät kann alte lokale Daten behalten, aber keine
+neuen freigegebenen Daten erhalten und keine neuen Daten in akzeptierte
+Graphen einspeisen.
+
+### 3. Initialer Vollstand und Daten vor der Kopplung
+
+**Vorschlag:** Nach Pairing zunächst nur ein Snapshot-Manifest übertragen:
+Datenarten, Anzahl, Gesamtgröße, Dokumentanzahl, Root-Hashes und
+Quell-`device_epoch`. Das empfangende Gerät zeigt daraus eine Vorschau und
+benötigt für „Daten vor Kopplung übertragen“ eine eigene MFA-Bestätigung.
+Anschließend werden Snapshot-Objekte in nummerierten, idempotenten Blöcken
+gesendet; erst nach erfolgreicher Prüfsumme startet der normale Delta-Sync.
+
+**Usability:** Zwei klare Auswahlmöglichkeiten:
+
+- „Nur neue Änderungen ab jetzt“
+- „Bestehenden Stand vollständig übernehmen“
+
+Die zweite Wahl zeigt Anzahl und Größe, nicht einzelne Geheimnisse. Bei einer
+Unterbrechung kann der Import fortgesetzt werden, ohne bereits empfangene
+Objekte erneut anzuwenden.
+
+**Sicherheit:** Der Snapshot ist kein impliziter Bestandteil der
+Marmot-Historie. Ein kompromittiertes oder irrtümlich ausgewähltes Gerät kann
+nicht allein durch Kopplung zum Vollzugriff kommen. Struktur- und Objekt-Hashes
+verhindern, dass ein Zwischenstand als vollständig markiert wird.
+
+### 4. Dokumenttransport standardmäßig aktiv, pro Gerät abwählbar
+
+**Vorschlag:** Für **neu erstellte synthetische Dokumente** ist der Transport
+standardmäßig aktiviert, sobald der Sync freigegeben wurde. Historische
+Dokumente bleiben davon zunächst unberührt und benötigen dieselbe
+Snapshot-Bestätigung wie Punkt 3. Jedes Gerät besitzt eine explizite
+Dokumentpolicy: `documents_to: enabled/disabled`, optional ein MiB-Limit und
+optional ein Ablaufdatum.
+
+**Usability:** Nach Aktivieren des Syncs ist kein weiterer Schalter für normale
+neue Dokumente nötig. In der Geräteliste kann „Dokumente an dieses Gerät“
+abgewählt werden. Ein übergroßes oder abgewähltes Dokument bleibt lokal und
+erscheint mit verständlicher Ursache als ausstehend beziehungsweise nicht
+freigegeben.
+
+**Sicherheit:** Der per-Device-Schalter wird als signierte, replizierte
+Freigabe behandelt. Er wird beim Versand und Empfang geprüft. Dokumentkeys
+bleiben pro Objekt frisch; vorhandene Dokumente werden nicht nachträglich an
+ein neu gekoppeltes Gerät gestreut.
+
+### 5. `session_expired` ohne Neustart
+
+**Vorschlag:** Das Frontend erhält einen zentralen Authentifizierungszustand
+mit Ablaufdatum und eine einzige 401-/`session_expired`-Behandlung. Bei Ablauf:
+
+1. Sync-Poller und aktive Dokumentvorgänge stoppen.
+2. Token, Secrets, Blobs, Dokumentvorschauen und unsicher sichtbar gebliebene
+   sensitive Daten werden aus React-State und URLs gelöscht.
+3. Die App wechselt in einen Re-Anmelde-Dialog, bewahrt aber nur nicht
+   sensible UI-Einstellungen.
+4. Nach erfolgreicher lokaler Anmeldung wird der Poller mit unveränderter
+   Pairing-/Freigabekonfiguration neu gestartet.
+
+**Usability:** Kein App-Neustart. Optional kann fünf Minuten vor Ablauf ein
+dezent unaufdringlicher Hinweis erscheinen; automatische Verlängerung ohne
+Benutzerinteraktion ist nicht vorgesehen.
+
+**Sicherheit:** Keine langlebigen Refresh-Tokens im Dateisystem oder im
+Browser-Speicher. Die Freigabe zum Weiterarbeiten erfolgt erneut durch
+Mindestrichtlinie für Anmeldung/MFA. Hintergrund-Sync läuft nie mit einem
+bereits abgelaufenen Client-Token.
+
+### 6. Testnachrichten an alle oder ausgewählte Geräte
+
+**Vorschlag:** Testnachrichten enthalten eine signierte Empfängerhülle:
+`all_approved_devices` oder eine eindeutige Liste von `device_id`-Werten. Die
+GUI zeigt vor Versand die tatsächlichen Gerätelabel und Fingerabdruck-Endungen.
+Empfänger, die nicht in der Liste stehen, verwerfen das Event; sie leiten es
+nicht weiter.
+
+**Usability:** Zwei Auswahlmodi:
+
+- „Alle freigegebenen Geräte“
+- „Geräte auswählen“
+
+Die letzte Auswahl kann als lokale, nicht geheime Voreinstellung gespeichert
+werden. Versand und Empfang zeigen klar „Testnachricht an Laptop A, Desktop B“.
+
+**Sicherheit:** Die Empfängerliste wird bei jeder Zustellung gegen die aktuelle
+Freigabekette geprüft. Nicht adressierte Geräte dürfen die Nachricht weder
+persistieren noch an andere weiterleiten. Testnachrichten bleiben von
+Gesundheitsdaten und Dokumentevents getrennt.
+
+### 7. Kompatibilitätsprüfung der App-Version
+
+**Vorschlag:** Ein signiertes `device.capabilities.v1`-Manifest enthält:
+App-Version, Protokollversion, Mindest-/Maximalversion, unterstützte
+Eventtypen, Kryptosuite und Build-Kanal. Die Kompatibilitätsmatrix wird
+versioniert im Code gehalten und getestet. Regeln:
+
+- gleicher Protokollbereich: kompatibel
+- App-Build unterschiedlich, Protokoll kompatibel: gelber Hinweis
+- Protokoll außerhalb des zulässigen Bereichs oder Crypto-Mismatch: rot und
+  Sync blockiert
+
+**Usability:** Nutzer sehen „Aktualisierung empfohlen“ statt einen technischen
+Fehler bei kompatiblen Abweichungen. Bei inkompatiblen Ständen erscheint
+„Update erforderlich“, mit direkter Öffnung der Download-/Update-Seite.
+Lokales Öffnen vorhandener Daten bleibt möglich.
+
+**Sicherheit:** Die Version wird nicht als reiner Anzeigename vertraut, sondern
+mit dem Geräteschlüssel signiert. Unbekannte Regeln werden nicht optimistisch
+als kompatibel behandelt. Ein Downgrade auf schwächere Verschlüsselung ist
+verboten.
+
+### 8. Übertragung und Anzeige der Version bei Freigabe
+
+**Vorschlag:** Das Capabilities-Manifest wird erstmals im Pairing-Transkript
+mitbestätigt und danach bei jeder App-Änderung sowie auf Anfrage über den
+verschlüsselten Eventbus aktualisiert. Die Geräteliste zeigt Version,
+Kompatibilitätsstatus, letzten beobachteten Zeitpunkt und Fingerabdruck.
+
+**Usability:** Bei der Freigabe stehen Gerätebezeichnung, Fingerabdruck und
+Version auf derselben Karte. Gelb bedeutet „funktioniert, Update empfohlen“;
+rot bedeutet „Sync gesperrt, aktualisieren“. Eine Schaltfläche „Erneut prüfen“
+fordert das Manifest an, ohne Daten neu zu übertragen.
+
+**Sicherheit:** Eine Versionsangabe ohne gültige Signatur und aktive
+Gerätefreigabe wird als unbekannt behandelt. Veraltete Manifeste erzeugen
+keine stillen Downgrades. Die Version selbst enthält keine Installationstokens
+oder eindeutigen Geräteseriennummern.
+
+### 9. Entkoppelte Geräte und Zeitverlauf
+
+**Vorschlag:** Eine lokale, verschlüsselte Gerätetabelle enthält `created_at`,
+`approved_at`, `revoked_at`, `last_seen_at`, Status und den signierten
+Fingerprint-Verlauf. Auf diese Tabelle verweist die replizierte
+Enroll-/Revoke-Kette. Die Ansicht trennt „Verbunden“, „Zur Freigabe“ und
+„Entkoppelt/Archiviert“.
+
+**Usability:** Entkoppelte Geräte werden nicht gelöscht, sondern ausgegraut
+unter „Entkoppelte Geräte“ angezeigt. Uhrzeiten werden lokal formatiert; ein
+UTC-Zeitstempel bleibt im verschlüsselten Audit. Eine Wiederkopplung desselben
+Rechners erzeugt sichtbar eine neue Epoch, nicht eine Wiederbelebung des
+alten Schlüssels.
+
+**Sicherheit:** Historische Einträge sind nicht gleichzeitig aktiv. Das UI
+darf die früher gültige Freigabe nicht als heutigen Trust darstellen.
+Widerrufszeiten sind Beobachtungen; die kryptografische Wirksamkeit entsteht
+aus dem signierten Widerruf und der aktuellen Keyliste.
+
+### 10. Neue Kopplung und Entkopplung an alle Geräte replizieren
+
+**Vorschlag:** Enrollment und Revocation werden als separate, signierte
+Management-Events an die vorhandenen Mitglieder verteilt. Beim Empfang prüft
+jeder Client die Signatur eines bereits freigegebenen Autorisators, wendet das
+Management-Event idempotent an und bestätigt den Hash des neuen
+Geräteverzeichnisses. Ein einzelnes Management-Event erzeugt niemals
+automatisch App-Berechtigungen für Daten.
+
+**Usability:** Ein neu freigegebenes Gerät erscheint mit „Prüfung ausstehend“
+auf den anderen Clients und wird bei erfolgreicher Verifikation automatisch in
+die Geräteliste übernommen. Zwischen den Clients muss dieselbe Freigabe nicht
+manuell erneut eingegeben werden. Sichtbar bleibt ein Zeitstempel sowie
+„vom Gerät X freigegeben“.
+
+**Sicherheit:** Vorherige Geräte erhalten keine Vertrauensmacht zur spontanen
+Selbstfreigabe. Nur eine signierte Delegationskette mit zulässigem
+`device_admin`-Scope darf weitere Geräte anmelden. Der Administrator kann
+festlegen, ob genau ein Root-Gerät oder mehrere autorisierte Geräte
+Enrollment-Rechte besitzen.
+
+### 11. QR-Kopplung und Kamera
+
+**Vorschlag:** QR-Code und Kamera verwenden denselben kurzlebigen
+Pairing-Handshake wie ein manuell eingegebener Code. Der QR enthält:
+Protokollversion, zufällige Session-ID, Hash eines ephemeren öffentlichen
+Schlüssels, Relay-Hints, Ablaufzeit und einen Zweck-Scope. Er enthält keine
+Kontoidentität, keinen `nsec` und keine zukünftige Datenfreigabe.
+
+**Usability:** Auf einem Gerät „Neues Gerät per QR verbinden“, auf dem anderen
+Kamera öffnen. Danach zeigt der scannende Client Name, Fingerabdruck und
+Version des anbietenden Geräts. Beide bestätigen den gleichen sechs- bis
+zwölfstelligen Sicherheitscode. Bei Kamera-Problemen bleibt die manuelle
+Eingabe des kurzlebigen Codes möglich.
+
+**Sicherheit:** Ablauf nach 2–5 Minuten, einmalige Verwendung, automatische
+Rücknahme nach Bestätigung oder Abbruch und keine Speicherung des QR im
+Clipboard/Verlauf. Kamera- und QR-Bibliotheken erhalten nur die Berechtigung,
+keine API-Schlüssel oder globalen Sessiondaten zu speichern. Ein im QR-Bild
+enthaltener Pairing-Code ist ohne den ephemeren Geheimschlüssel und die
+Bestätigung auf beiden Geräten wertlos.
+
+## Empfohlene sichere UX-Abfolge
+
+Für die normale Kopplung ergibt sich daraus ein kurzer, nachvollziehbarer
+Ablauf:
+
+1. „Neues Gerät koppeln“
+2. QR oder kurzlebigen Code am zweiten Gerät verwenden
+3. Gerätefingerabdruck, Version und Kompatibilitätsstatus vergleichen
+4. „Freigeben“ mit aktueller MFA-Bestätigung
+5. Datenumfang wählen:
+   - nur neue Daten
+   - bestehender Stand vollständig
+6. Dokumenttransport bleibt für neue Dokumente aktiv; Zielgeräte können
+   einzeln abgewählt werden
+7. Beide Geräte zeigen den abgeschlossenen Kopplungsstatus und den nächsten
+   Sync-Bereitschaftscheck
+
+Diese Oberfläche enthält keine sichtbaren Langzeit-Token. Komplexität wird
+über Protokollzustände, klare Statusanzeigen und gezielte Bestätigungsschritte
+unter dem sichtbaren Ablauf verborgen, nicht durch unsichtbare Dauerfreigaben.
+
+## Vorschlag für gestufte Umsetzung
+
+| Stufe | Inhalt | Sicherheits-/Usability-Ziel |
+|---|---|---|
+| A | `session_expired`-Cleanup, gruppen-ID-basierte Auswahl, Initialexport mit MFA | Sofortige Schäden und Unterbrechungen beheben |
+| B | Pairing-Transkript, gerätespezifische Delegationen, atomarer Widerruf | Geteilten `nsec` aus der normalen Kopplung entfernen |
+| C | Full-State-Manifest, per-Device-Dokumentpolicy, Zielgeräte für Nachrichten | Datenumfang bewusst steuern |
+| D | Capabilities, Versionsstatus, replizierte Gerätehistorie | Inkompatibilitäten früh erkennen |
+| E | Propagierte Enrollment-/Revocation-Kette | Geräteverwaltung konsistent halten |
+| F | QR-/Kamera-Onboarding | Beste Bedienbarkeit nach dem Sicherheitsfundament |
+
 ## Vor der Umsetzung zu entscheiden
 
 1. Soll die Nostr-Identität künftig ausschließlich Root-/Recovery-Identität
