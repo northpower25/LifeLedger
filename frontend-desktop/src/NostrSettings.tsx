@@ -1,5 +1,6 @@
 import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { CausalDevices } from "./CausalDevices";
 import type { Locale } from "./i18n";
 
 type Relay = { url: string; builtin: boolean; status: string | null; latency_ms: number | null; error: string | null; last_checked: string | null };
@@ -401,6 +402,7 @@ export function NostrSettings({ locale, token, securityProof, reauthFields, onSy
               </li>
             ))}</ul>
           ) : <p>{t.noDevices}</p>)}
+          <CausalDevices locale={locale} token={token} securityProof={securityProof} />
           {leftoverChats > 0 && <p className="warning">{t.leftoverChats}: {leftoverChats}</p>}
           <button type="button" onClick={() => setPairingDialog(true)}>
             {t.pairingDialog}{link?.prompts.length ? ` (${link.prompts.length})` : ""}

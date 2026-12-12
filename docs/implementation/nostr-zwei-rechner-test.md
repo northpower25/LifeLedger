@@ -64,6 +64,17 @@ verzögert stattfinden; die App zeigt dies an. Ein Gerät, das den gemeinsamen
 nsec kennt, besitzt weiterhin die Kontoidentität: Bei Kompromittierung genügt
 der Widerruf nicht und eine Schlüsselrotation ist erforderlich.
 
+**Separate kausale Gerätefreigabe (experimentell):** Unter *Gekoppelte Geräte*
+kann jedes Gerät nach erneuter Authentifizierung einen lokalen, Windows-DPAPI-
+geschützten Signaturschlüssel erzeugen. Öffentlichen Schlüssel, Epoch und
+Fingerabdruck auf jedem Rechner über einen unabhängigen vertrauenswürdigen
+Kanal vergleichen und die Daten des jeweils anderen Geräts ausdrücklich
+freigeben. Die Freigabe und ihr Widerruf gelten nur auf dem Rechner, auf dem
+sie vorgenommen werden; eine widerrufene Epoch kann nicht erneut freigegeben
+werden. Sie sind unabhängig von der Marmot-Kopplung. Diese Oberfläche ist eine
+Vorbereitung: Der bisherige Patienten-Sync wertet die Freigabe noch nicht aus
+und verwendet weiterhin den nicht kausalen v1-Vertrag.
+
 **Synchronisation:** Die App ruft während der entsperrten Sitzung alle 15 s
 nach Abschluss des vorigen Laufs automatisch ab; *Jetzt
 synchronisieren* löst sofort aus. Lege auf A einen synthetischen Patienten an,

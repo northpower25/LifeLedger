@@ -20,6 +20,7 @@ function setup(configured: boolean, syncEnabled = false, onSyncApplied = () => {
       ...status(configured), sync: { ...status(configured).sync, enabled: syncEnabled },
     };
     if (path === "/nostr/relays") return current;
+    if (path === "/nostr/causal/devices") return { local: null, devices: [] };
     if (path === "/nostr/devices/link") return { new_device: null, prompts: [] };
     if (path === "/nostr/devices") return { devices: [
       { slot_id_hex: "123456789012", label: "Laptop", platform: "Windows", is_this_device: true, removal_pending: false },
@@ -76,6 +77,24 @@ test("shows linked devices independently of an active pairing request", async ()
   expect(await screen.findByText(/Laptop.*Dieses Gerät/)).toBeTruthy();
   expect(screen.getByText(/Zweiter Rechner/)).toBeTruthy();
   expect(screen.getAllByRole("button", { name: "Kopplung widerrufen" })).toHaveLength(1);
+});
+
+test("separates causal fingerprint approval from Marmot pairing", async () => {
+  const proof = setup(true);
+  expect(await screen.findByText(/Diese Freigabe ist unabhängig von der Marmot-Kopplung/)).toBeTruthy();
+  fireEvent.change(await screen.findByLabelText("Gerätename"), { target: { value: "Laptop" } });
+  fireEvent.change(screen.getByLabelText("Öffentlicher Geräteschlüssel"), { target: { value: "a".repeat(64) } });
+  fireEvent.change(screen.getByLabelText("Epoch"), { target: { value: "00000000-0000-4000-8000-000000000001" } });
+  fireEvent.change(screen.getByLabelText("Unabhängig bestätigter Fingerabdruck"), { target: { value: "b".repeat(64) } });
+  fireEvent.click(screen.getByRole("button", { name: "Gerät freigeben" }));
+  await waitFor(() => {
+    const request = mocks.api.mock.calls.find((call) => call[0] === "/nostr/causal/devices/approve");
+    expect(JSON.parse(request![1].body)).toEqual({
+      password: "pw", code: "123456", label: "Laptop", device_id: "a".repeat(64),
+      device_epoch: "00000000-0000-4000-8000-000000000001", fingerprint: "b".repeat(64),
+    });
+  });
+  expect(proof).toHaveBeenCalledOnce();
 });
 
 test("queues a custom test message and starts synchronization", async () => {

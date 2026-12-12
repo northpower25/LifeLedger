@@ -7,7 +7,10 @@ from types import SimpleNamespace
 import pyotp
 import pytest
 from fastapi.testclient import TestClient
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+import lifeledger.causal_device_identity as causal_identity
+from lifeledger.causal_device_approval import fingerprint, is_approved
 import lifeledger.identity_store as identity_module
 import lifeledger.nostr_sync as nostr_sync
 from lifeledger.app import create_app
@@ -98,6 +101,46 @@ def test_identity_actions_require_reauthentication_and_hide_secrets(tmp_path):
     assert revealed.headers["cache-control"] == "no-store"
     assert revealed.json()["nsec"].startswith("nsec1")
     assert client.post("/api/v1/nostr/identity/create", json=GOOD).status_code == 409
+
+
+def test_causal_fingerprint_approval_requires_reauth_and_cannot_reapprove_revoked_epoch(tmp_path, monkeypatch):
+    wrapper_key = AESGCM.generate_key(bit_length=256)
+
+    def transform(value, entropy, *, protect):
+        if protect:
+            nonce = os.urandom(12)
+            return nonce + AESGCM(wrapper_key).encrypt(nonce, value, entropy)
+        return AESGCM(wrapper_key).decrypt(value[:12], value[12:], entropy)
+
+    monkeypatch.setattr(causal_identity, "_transform", transform)
+    a = make_device(tmp_path, "a")
+    b = make_device(tmp_path, "b")
+    assert a.get("/api/v1/nostr/causal/devices").json()["local"] is None
+    assert a.post("/api/v1/nostr/causal/identity", json={"password": PASSWORD, "code": "000000"}).status_code == 401
+    local = a.post("/api/v1/nostr/causal/identity", json=GOOD)
+    remote = b.post("/api/v1/nostr/causal/identity", json=GOOD)
+    assert local.status_code == remote.status_code == 200
+    remote_identity = remote.json()
+    assert remote_identity["fingerprint"] == fingerprint(remote_identity["device_id"], remote_identity["device_epoch"])
+    assert a.post("/api/v1/nostr/causal/identity", json=GOOD).status_code == 409
+    request = {**GOOD, **remote_identity, "label": "Laptop"}
+    assert a.post("/api/v1/nostr/causal/devices/approve", json={**request, "code": "000000"}).status_code == 401
+    assert a.post("/api/v1/nostr/causal/devices/approve", json={**request, "fingerprint": "0" * 64}).status_code == 409
+    assert len(a.get("/api/v1/nostr/causal/devices").json()["devices"]) == 1
+    assert a.post("/api/v1/nostr/causal/devices/approve", json=request).status_code == 200
+    assert a.post("/api/v1/nostr/causal/devices/approve", json=request).status_code == 409
+    with transaction(a.app.state.database_path, a.app.state.sessions.active_key()) as connection:
+        owner_id = connection.execute("SELECT owner_id FROM causal_local_device").fetchone()[0]
+        assert is_approved(connection, owner_id, remote_identity)
+        assert not is_approved(connection, owner_id, {**remote_identity, "device_epoch": local.json()["device_epoch"]})
+    revoke = {**GOOD, "device_id": remote_identity["device_id"], "device_epoch": remote_identity["device_epoch"]}
+    assert a.post("/api/v1/nostr/causal/devices/revoke", json=revoke).status_code == 200
+    with transaction(a.app.state.database_path, a.app.state.sessions.active_key()) as connection:
+        assert not is_approved(connection, owner_id, remote_identity)
+    devices = a.get("/api/v1/nostr/causal/devices")
+    assert devices.headers["cache-control"] == "no-store"
+    assert next(item for item in devices.json()["devices"] if item["device_id"] == remote_identity["device_id"])["revoked_at"]
+    assert a.post("/api/v1/nostr/causal/devices/approve", json=request).status_code == 409
 
 
 def test_relay_list_is_extensible_reducible_and_checked(tmp_path):
