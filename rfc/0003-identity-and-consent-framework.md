@@ -23,6 +23,33 @@ Es legt fest:
 - Notfallzugriffe
 - Auditierbarkeit
 
+## Phase-1-Abgrenzung: Device Trust ist kein Consent
+
+Gerätekopplung erzeugt keinen Consent. Sie stellt ausschließlich fest, ob
+ein Gerät dem bestehenden Owner gehört und für den Multi-Device-Betrieb
+vertraut werden darf.
+
+```text
+Eigene Geräte:
+Owner -> Device Trust
+
+Spätere Freigaben an Dritte:
+Owner -> Consent -> Dritte
+```
+
+`Device Trust` beinhaltet keine Familienrolle, Guardian-, Betreuer-, Arzt-
+oder Notfallberechtigung. Rollen, Delegationen und Capabilities werden nicht
+als Teil des Pairings konfiguriert. Ein freigegebenes eigenes Gerät arbeitet
+im Owner-Kontext und ist deshalb innerhalb der Phase-1-Sync-Freigabe dem
+Owner-Datenstand gleichberechtigt.
+
+Consent wird erforderlich, wenn Daten an eine andere Person, einen anderen
+Owner, eine Organisation oder einen externen Prozess freigegeben werden.
+Dieses spätere Sharing-Modell wird in
+[RFC-0020](0020-health-data-sharing-and-delegation.md) behandelt. Die
+Technologie des Device Sync darf die Begriffe und Zustände von Device Trust
+nicht als Consent wiederverwenden.
+
 Alle Datenzugriffe innerhalb von LifeLedger, VitaFabric, LifeWeaver und Plugins müssen dieses Modell verwenden. Gesundheitsdaten dürfen niemals außerhalb dieses Modells freigegeben werden. Die Notwendigkeit eines gemeinsamen Identity-&-Consent-Layers ergibt sich direkt aus der Plattformvision, den Roadmaps und den gemeinsamen Plattformfähigkeiten.
 
 Für zeitabhängige Einwilligungen, Delegationen und Notfallzugriffe sind
@@ -79,6 +106,11 @@ Jeder Gesundheitsdatensatz besitzt genau einen Owner.
 ### Consent First
 
 Kein Zugriff ohne gültige Einwilligung.
+
+Für Phase-1-Geräte desselben Owners ist die Voraussetzung stattdessen der
+gültige Owner-Kontext plus Device Trust; dies ist keine Consent-Erzeugung.
+Für jeden Zugriff auf Daten außerhalb des Owner-Geräteverbunds gilt die
+unveränderte Consent-First-Regel.
 
 ---
 

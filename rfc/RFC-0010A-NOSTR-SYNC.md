@@ -13,13 +13,29 @@ Das unmittelbare Ziel ist Marmot/MLS-Kommunikation zwischen zwei
 Windows-Desktop-Installationen, die ausschließlich synthetische
 Patientendatensätze überträgt und auf beiden Geräten anzeigt. Dies ist keine
 Freigabe für echte Gesundheitsdaten, weitere FHIR-Ressourcen oder
-Produktionsbetrieb. Beschreibungen weiterer Clients,
-Family Sharing und fachlicher Replikation in diesem RFC sind Zielbilder.
+Produktionsbetrieb. Weitere eigene Clients desselben Besitzers sind das
+Zielbild der Phase 1. Family Sharing und externe Freigaben sind kein
+Geltungsbereich dieses RFC.
 RFC-0005 und der lokale Event-Bus-Vertrag bleiben unabhängig von NOSTR; ein
 Sync-Adapter ersetzt sie nicht. Lokale Events enthalten keine Gesundheitsdaten
 oder Secrets. Für fachliche Sync-Objekte ist ein eigener versionierter
-VitaFabric-Vertrag mit Identity, Consent, Capability, Provenienz und Audit
-notwendig.
+VitaFabric-Vertrag mit Owner-Bindung, Provenienz und Audit notwendig.
+Consent und personenspezifische Capabilities werden erst im späteren
+Sharing-Modell [RFC-0020](0020-health-data-sharing-and-delegation.md)
+ergänzend angewendet.
+
+## Phase-1-Abgrenzung
+
+Dieses RFC beschreibt ausschließlich Device Pairing, Device Revocation,
+Device Recovery, Device Sync und Device History für Geräte desselben
+Besitzers. Family Sharing, Guardians, Proxies, Caregiver-, Arzt-,
+Pflege-, Betreuer-, Notfall- und sonstige Drittzugriffe sind ausdrücklich
+nicht Bestandteil dieses RFC.
+
+Die Gerätekopplung erzeugt weder Consent noch Rollen, Delegationen,
+Capabilities oder ressourcenspezifische Datenbereiche. Sie stellt nur
+`Device Trust` für den identischen Owner her. Externes `Sharing` ist ein
+separates Sicherheitsproblem und erhält ein eigenes RFC.
 
 Die Fortsetzung der fachlichen Sync-Implementierung setzt die einschlägigen
 Grundlagen aus [S-025](../docs/roadmap/sprints/Sprint-S025-KAUSALE-VERSIONIERUNG-ZEITNACHWEISE.md)
@@ -40,20 +56,20 @@ Synthetik-Marker allein beweist nicht, dass die eingegebenen Daten tatsächlich
 synthetisch sind. Die Anforderungen aus RFC-0010 und der bestehende
 AES-256-GCM-Vertrag für Gesundheitsdatenobjekte bleiben bestehen.
 
-Beide Windows-Rechner verwenden dieselbe NOSTR-Kontoidentität (`nsec`/`npub`),
-aber getrennten lokalen MLS-Gerätezustand und eigene KeyPackages.
-Die Identität wird über einen passwortgeschützten NIP-49-Export auf den
-zweiten Rechner übertragen und dort importiert. Das Exportpasswort wird
-getrennt vom verschlüsselten Export behandelt und nicht dauerhaft gespeichert;
-der Import erfordert wie andere Änderungen eine frische Reauthentifizierung.
-Der Export überträgt keinen MLS-Gruppenzustand und ersetzt nicht das
-authentifizierte Marmot-Geräte-Pairing.
-Die Windows-App soll `nsec`, das aus dem lokalen privaten Schlüssel
-abgeleitete `npub` und Relay-Einstellungen verwalten. Die Werte sind zunächst
-ausgeblendet. Erzeugung, Anzeige und Änderung erfordern jeweils frische
-Owner-Authentifizierung und die für das Profil konfigurierte zweite bzw.
-dritte Faktorprüfung; eine bestehende Sitzung allein genügt nicht.
-`nsec` und privater MLS-Zustand dürfen nicht in Logs, Telemetrie, URLs,
+Die Zielarchitektur verwendet keinen gemeinsamen NOSTR-`nsec` und keine
+dauerhafte Hintergrundkopie eines Pairing-Secrets. Jedes Gerät erzeugt einen
+eigenen Pairing-, Signier- und Transportschlüssel; gerätegebundene
+Delegationen und Epochen sind einzeln widerrufbar. Das frühere
+Zwei-Windows-Testverfahren mit NIP-49-Import ist ausschließlich bestehendes
+Prototypverhalten und kein Zielmodell für Produktion oder künftige
+Gerätekopplung.
+
+Die Windows-App verwaltet eine lokale Nostr-/Recovery-Identität und
+Relay-Einstellungen, zeigt Geheimwerte grundsätzlich nicht an und verlangt
+für sicherheitskritische Änderungen frische Owner-Authentifizierung mit
+allen konfigurierten Faktoren. Eine bestehende Sitzung allein genügt nicht.
+Recovery-Secret, `nsec` und privater MLS-Zustand dürfen nicht in Logs,
+Telemetrie, URLs,
 Klartextdateien, Relay-Events, Event-Bus-Payloads oder unverschlüsselte
 Backups gelangen. Ablage, Speicherlebensdauer, Backup/Restore, Gerätebindung,
 Rotation und Fail-Closed-Verhalten müssen vor Freigabe spezifiziert und
@@ -73,13 +89,13 @@ Depends On:
 - RFC-0003 Identity & Consent
 - RFC-0004 Capability Model
 - RFC-0005 Event Bus
-- RFC-0008 Family & Delegation
 
 Blocks:
 - Multi Device Synchronization
-- Secure Family Sharing
-- Secure Doctor Access
 - Zero Knowledge Sync Deployment Mode
+
+Future dependency for external sharing:
+- RFC-0020 Health Data Sharing & Delegation
 
 ---
 
@@ -99,7 +115,6 @@ NOSTR wird verwendet als:
 - Device Pairing
 - Secure Message Transport
 - Synchronisationsschicht
-- Consent Propagation Layer
 
 Die Gesundheitsdaten verbleiben vollständig in VitaFabric.
 
@@ -114,8 +129,6 @@ Die Gesundheitsdaten verbleiben vollständig in VitaFabric.
 - Multi Device Support
 - Plattformunabhängigkeit
 - End-to-End Encryption
-- Family Sharing
-- Delegation
 - Device Pairing
 - Realtime Updates
 
@@ -126,6 +139,8 @@ Die Gesundheitsdaten verbleiben vollständig in VitaFabric.
 - NOSTR als FHIR-Datenbank
 - Cloud-Pflicht
 - Relay Vertrauen
+- Familienrollen oder Drittzugriffe
+- Personenspezifische Delegationen oder Consent
 
 ---
 
@@ -386,83 +401,68 @@ Geräte werden separat autorisiert.
 
 # 14. Pairing
 
-Für den Zwei-Windows-Prototyp wird nach dem NIP-49-Import die
-Marmot-Gerätekopplung separat durchgeführt. Die Identität allein autorisiert
-noch kein Gerät; die Geräte vergleichen die im gewählten SDK angebotenen
-Pairing-Merkmale und bestätigen die Aufnahme explizit. Ein QR-Code ist für
-diesen Prototyp nicht vorausgesetzt.
+Pairing baut ausschließlich Vertrauen zwischen eigenen Geräten desselben
+Owners auf. Das Ziel der Bedienoberfläche ist:
+
+```text
+1. Neues Gerät koppeln
+2. QR-Code scannen
+3. Gerätefingerabdruck bestätigen
+4. MFA bestätigen
+5. Datenübernahme wählen
+6. Synchronisierung aktivieren
+
+Sync aktiv
+```
+
+Beim Schritt Datenübernahme stehen genau zwei Optionen zur Verfügung:
+
+- vollständigen Bestand übernehmen
+- nur neue Daten ab jetzt
+
+Neue Dokumente werden nach aktiviertem Device Trust automatisch
+synchronisiert. Historische Dokumente folgen ausschließlich dem vollständigen
+Bestand. Keine Rollen, Delegationen, Capabilities oder Ressourcentrennung
+werden während dieses Pairings konfiguriert.
+
+Pairing-Secrets sind kurzlebig; der geteilte `nsec`-Export ist kein Zielmodell.
+Jedes Gerät erhält eigene Schlüssel und eine widerrufbare Geräte-Epoche.
 
 ---
 
-# 15. Family Sharing
+# 15. Externe Freigaben
 
-Unterstützt:
-
-Owner
-
-Guardian
-
-Proxy
-
-Caregiver
-
-Emergency Contact
-
-gemäß RFC-0003 und RFC-0008.
+Dieses Kapitel wird nicht innerhalb von RFC-0010A spezifiziert. Familien-,
+Guardian-, Proxy-, Caregiver-, Doctor- und Emergency-Contact-Zugriffe bauen
+auf [RFC-0020](0020-health-data-sharing-and-delegation.md) auf. Device Pairing
+erzeugt keinen Consent und synchronisiert keine personenbezogene Delegation.
 
 ---
 
 # 16. Granulare Freigaben
 
-Freigaben sind möglich auf:
-
-Profil
-
-Patient
-
-FHIR Resource
-
-Dokument
-
-Observation
-
-Medication
-
-Timeline Eintrag
-
-Beliebige Ressourcengruppe
+Ressourcen-, Personen- oder Dokumentgranularität ist in Phase 1 nicht Teil
+der Geräte-Sync-Berechtigung. Ein eigenes, freigegebenes Gerät erhält den
+Owner-Datenstand gemäß der gewählten Initialimportoption. Granulare
+Freigaben werden ausschließlich für spätere Zugriffe anderer Personen
+entworfen.
 
 ---
 
 # 17. Zeitbegrenzte Freigaben
 
-Beispiel
-
-Dr. Müller
-
-READ_DOCUMENT
-
-Gültig:
-
-2027-01-01
-
-bis
-
-2027-02-01
+Zeitbegrenzte, ressourcenspezifische oder personenbezogene Freigaben sind
+nicht Teil des Phase-1-Gerätesyncs. Sie werden künftig ausschließlich in
+[RFC-0020](0020-health-data-sharing-and-delegation.md) definiert.
 
 ---
 
 # 18. Delegationsereignisse
 
-CONSENT_GRANTED
-
-CONSENT_REVOKED
-
-ROLE_GRANTED
-
-ROLE_REVOKED
-
-werden ebenfalls synchronisiert.
+`CONSENT_GRANTED`, `CONSENT_REVOKED`, `ROLE_GRANTED` und `ROLE_REVOKED`
+bezeichnen externe Sharing-Ereignisse und werden von RFC-0010A weder erzeugt
+noch als Device-Trust-Ereignisse behandelt. Eine spätere Transportbindung
+wird im Sharing-RFC separat geprüft.
 
 ---
 
