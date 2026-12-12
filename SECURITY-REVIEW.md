@@ -355,6 +355,280 @@ Diese Oberfläche enthält keine sichtbaren Langzeit-Token. Komplexität wird
 über Protokollzustände, klare Statusanzeigen und gezielte Bestätigungsschritte
 unter dem sichtbaren Ablauf verborgen, nicht durch unsichtbare Dauerfreigaben.
 
+## Login-Gate, erneuter Sync und mögliche Datenlöschung bei Widerruf
+
+### Bewertung des vorgeschlagenen Ablaufs
+
+Ein Berechtigungsabgleich **vor Anzeige bereits lokal vorhandener Daten** ist
+sinnvoll und technisch möglich. Er darf aber nicht als gewöhnlicher vollständiger
+Patienten- oder Dokumentensync ausgeführt werden. Benötigt wird ein schmaler,
+früher Management-Check, der nur Realm, Geräte-ID, Schlüssel-Epoche,
+Protokollstand und signierte Berechtigungs-/Widerrufsnachweise verarbeitet.
+Patienten, Dokumente, Vorschaudaten und Suchindizes bleiben dabei noch gesperrt.
+
+Der sicherste Ablauf ist daher:
+
+1. Lokale Anmeldung und Datenbankentschlüsselung öffnen nur eine
+   **vorläufige Session** für Trust- und Recovery-Prüfung.
+2. Der Client fragt mehrere unabhängige Relays beziehungsweise einen
+   gepinnten Management-Endpunkt nach dem neuesten signierten
+   Management-Checkpoint seiner Geräte-Epoche.
+3. Nur ein gültiger positiver Nachweis macht die Datenansicht und den normalen
+   Sync verfügbar.
+4. Ein gültiger, quorum-bestätigter Widerruf sperrt sofort den Zugriff und
+   startet den unten beschriebenen Wipe-Workflow.
+5. Offline, Timeout, fehlendes Quorum, ungültige Kette oder widersprüchliche
+   Antworten bedeuten **„Status unbekannt“**. Die Daten bleiben gesperrt,
+   aber sie werden nicht gelöscht. Angezeigt wird nur „Verbindung erneut
+   prüfen“, Diagnose und Recovery.
+
+`sync fehlgeschlagen → Daten löschen` wäre dagegen falsch: Ein ISP-Ausfall,
+abgeschaltetes Relay, unzureichendes Quorum oder ein kurzzeitiger
+DNS-/TLS-Fehler würden ansonsten gesunde lokale Daten zerstören.
+
+### Entscheidungstabelle am Login
+
+| Prüfungsergebnis | Zugriff | Sync | Lokale Daten | Empfehlung in der UI |
+|---|---|---|---|---|
+| Gültiger, frischer positiver Berechtigungsnachweis | Erlaubt | Erlaubt | Anzeigen | Normal weiterarbeiten |
+| Gültiger, quorum-bestätigter Widerruf | Gesperrt | Gesperrt | Verschlüsselte Löschphase starten | „Gerät entkoppelt; lokale Daten werden entfernt“ |
+| Keine Verbindung oder Timeout | Gesperrt | Gesperrt | Behalten, aber nicht anzeigen | „Erneut verbinden / Retry“ |
+| Kein ausreichendes Quorum | Gesperrt | Gesperrt | Behalten, aber nicht anzeigen | „Berechtigung kann nicht bestätigt werden“ |
+| Gültige, widersprüchliche Management-Ketten | Gesperrt | Gesperrt | Behalten | Recovery/Quorum-Prüfung |
+| Korruptes lokales Trust-Manifest | Gesperrt | Gesperrt | Behalten | Recovery, keine automatische Löschung |
+| Widerruf nur von unberechtigtem Schlüssel | Keine Statusänderung | Beweissicher behandeln | Behalten | „Ungültiger Widerruf wurde protokolliert“ |
+
+Für die in der Anfrage gewünschte maximale Schutzwirkung sollte dies der
+Standardmodus sein. Falls Fachanwender künftig ausdrücklich Offlinebetrieb
+benötigen, darf das nur eine separate, sichtbare Profilentscheidung mit
+begrenzter Dauer und aufgezeichnetem letzten positiven Checkpoint sein.
+Beispiel: „Offline bis höchstens 24 Stunden“. Diese Ausnahme darf niemals
+automatisch aktiv sein und darf keinen Widerruf umgehen, der lokal bereits
+bekannt ist.
+
+### Wie ein entkoppeltes Gerät den Widerruf überhaupt erhält
+
+Ein Widerruf darf nicht allein in der normalen Marmot-Sync-Gruppe liegen:
+Nach dem Entfernen gehört das Zielgerät dieser Gruppe möglicherweise nicht
+mehr an und erhält dann genau den Widerruf nicht. Erforderlich ist eine
+separate, inhaltsarme Management-Ebene, die das entkoppelte Gerät weiterhin
+abfragen kann, ohne Zugriff auf Gesundheitsdaten zu erhalten.
+
+Sicheres Verfahren:
+
+1. Das Gerät hat eine stabile, pseudonyme Geräte-Epoch-ID und eine
+   lokale Management-Query-Fähigkeit.
+2. Der berechtigte Autorisator erzeugt vor dem Gruppenentzug ein signiertes
+   `device.revoked.v1` mit `realm_id`, `device_id`, `device_epoch`,
+   Management-Sequenz, Vorgängerhash, Quorum und Ausgabestand.
+3. Der Widerruf wird mehrfach an Relays beziehungsweise ein explizites
+   Management-Ledger veröffentlicht. Er enthält keine Patientendaten oder
+   Dokumentinhalte.
+4. Das Zielgerät darf diesen Management-Datensatz abfragen, aber nicht als
+   normales Mitglied Daten senden oder empfangen.
+5. Die Durchführung des Entkoppelns meldet nur „Widerruf an veröffentlichende
+   Relays bestätigt“. Ein positives Acknowledgement des Zielgeräts ist
+   optional; sein Fehlen ist keine Sicherheitseigenschaft.
+
+Der empfohlene Management-Vertrag muss mindestens enthalten:
+
+```text
+realm_id
+event_type: enroll | revoke | checkpoint
+target_device_id
+target_device_epoch
+management_sequence
+previous_checkpoint_hash
+policy_scope
+quorum_threshold
+reason_code
+nonce/event_id
+canonical_signature(s)
+```
+
+Zeitstempel dienen der Anzeige. Reihenfolge und Vorrang werden durch
+Sequenz, Vorgängerhash und Signaturen bestimmt, nicht durch Relay-Reihenfolge
+oder die lokale Uhr.
+
+### Grenzen der „Remote-Löschung“
+
+Eine echte Fernlöschung ist nur eine **kooperative Best-Effort-Anfrage**. Das
+Gerät muss einschalten, die App beziehungsweise einen privilegierten
+Hintergrunddienst starten, die Management-Ebene erreichen und den Widerruf
+gültig annehmen. Ein dauerhaft ausgeschaltetes, zurückgesetztes, isoliertes,
+manipuliertes oder neu installiertes Gerät kann nicht zu seiner eigenen
+Löschung gezwungen werden.
+
+Bei einem verlorenen Gerät ist deshalb die realistische Schutzkette:
+
+1. sofortige Sperre der Geräte-Epoche für alle anderen Geräte;
+2. keine neuen Patientendaten oder Dokumente an diese Epoche;
+3. lokaler sofortiger Lock beim nächsten Start des verlorenen Geräts;
+4. kryptografische Löschung des lokalen Datenbestands, wenn der Widerruf
+   erreichbar und geprüft wird;
+5. fehlerfreies, aber nicht manipulationssicheres Löschen der unbrauchbaren
+   Dateireste als Nachlaufaktion.
+
+Es darf nicht behauptet werden, dass ein verlorenes Gerät sicher „ferngelöscht“
+wurde, solange kein vertrauenswürdiger Abschluss vorliegt. Selbst ein
+Acknowledgement kann auf einem kompromittierten Gerät gefälscht oder
+zurückgehalten werden.
+
+### Sicherer lokaler Löschablauf nach authentifiziertem Widerruf
+
+Empfohlen wird ein schreibgeschützter beziehungsweise append-only lokaler
+Revocation-Tombstone außerhalb der portablen Datenbank. Er enthält nur
+`realm_id`, Geräte-Epoche, Widerrufs-Hash, Wipe-Policy und Phasenstatus.
+Dann wird gelöscht:
+
+```text
+access_active
+revocation_verified
+access_blocked
+wipe_pending
+database_handles_closed
+ui_state_cleared
+key_destroyed
+file_cleanup_complete
+reset_offered
+```
+
+Konkreter Ablauf:
+
+1. Token, Poller, ausgehende Synchronisation und normale Session sperren.
+2. Patientendaten, Dokumentlisten, Blob-URLs, Vorschauen, Suchcache und
+   Formulare aus dem Frontend entfernen.
+3. Sidecar, SQLCipher-Verbindungen, Marmot-Prozess und offene Blob-Dateien
+   kontrolliert schließen.
+4. Den lokal geschützten Revocation-Tombstone atomar und dauerhaft speichern.
+5. Den Datenbank-/Dokument-Generationsschlüssel aus dem OS-Key-Store vernichten.
+6. Datenbank, Blobs, temporäre Exporte und Caches als kryptografisch
+   unbrauchbar kennzeichnen und bestmöglich entfernen.
+7. Einen nicht sensitiven Abschluss-/Fehlerstatus speichern.
+8. Danach ausschließlich „Neue leere Datenbank anlegen“ oder „Recovery
+   starten“ anbieten. Letzteres muss eine neue Geräte-Epoche und eine neue
+   Freigabe erzeugen.
+
+Der Tombstone muss vor der Schlüsselvernichtung dauerhaft bestätigt worden
+sein. Schlägt sein Schreiben fehl, darf der Generationsschlüssel nicht
+zerstört werden. Der Ablauf muss nach einem Absturz von der letzten Phase aus
+idempotent fortgesetzt werden.
+
+Primärschutz ist die **kryptografische Löschung**, nicht das Überschreiben oder
+Entfernen einzelner Dateien. Bei SSDs, Journaling, Snapshots, Betriebssystemkopien
+und verschlüsselten Backups ist physisches Löschen nicht zuverlässig
+nachweisbar.
+
+### Schutz vor unbeabsichtigtem Datenverlust
+
+| Risiko | Sichere Gegenmaßnahme |
+|---|---|
+| Vorübergehende Netzwerkstörung | Nicht löschen; `UNKNOWN_OFFLINE` und Zugriffssperre |
+| Relay-Timeout oder einzelnes Relay fehlt | Quorum über mehrere Quellen, kein Löschentscheid aus einem Fehler |
+| Widerrufs-Event wird absichtlich zurückgehalten | Positiver frischer Berechtigungsnachweis ist Pflicht; andernfalls bleibt Zugriff gesperrt |
+| Veraltete Freigabe wird wiederholt | Monotone Management-Sequenz und permanente Revocation-Überordnung |
+| Kompromittierter normaler Geräteschlüssel fälscht Widerruf | Nur Root-/Admin-Delegationen und Quorum dürfen Management-Events signieren |
+| Versehentliches Entkoppeln | Fingerabdruck/Zielgerät anzeigen, zweite Bestätigung oder Quorum, kurze Grace Period |
+| Sofortige Reue nach Fehler | `revoke_pending` mit Zugriffssperre, aber Schlüsselvernichtung erst nach Ablauf; Abbruch muss getrennt signiert werden |
+| Split Brain oder widersprüchliche Ketten | Für Zugriff sperren, keine automatische Löschung, Recovery-Entscheid |
+| Unstimmige lokale Uhr | Zeitstempel nur anzeigen; Kettenhöhe entscheidet |
+| Hard Crash während Wipe | Persistierter Phasenstatus und idempotente Fortsetzung |
+| Tombstone kann nicht gespeichert werden | Wipe abbrechen, Zugriff gesperrt halten, Recovery-Fehler anzeigen |
+| Unvollständiges Dateilöschen | Generationsschlüsselvernichtung ist maßgeblich; Dateilöschung nur ergänzend |
+| Offene Dokumentvorschau oder Blob-URL | UI/Handles/URLs vor Schlüsselvernichtung schließen und nullsetzen |
+| Wipe konkurriert mit Sync oder Backup | Gemeinsamer Lifecycle-Lock für Frontend, Sidecar, Marmot, DB, Blobs, Temp und Backup |
+| Falsches oder zu spätes Zielgerät | Widerrufs-Event bindet Fingerprint, Geräte-Epoche und Realm; Anzeige im Klartext bestätigt |
+
+Die Grace Period betrifft nur die endgültige Schlüsselvernichtung, nicht den
+Zugriff. Bei gültigem Widerruf wird der Datenzugriff sofort gesperrt. Standard
+ist zum Beispiel 24 Stunden: ein dokumentierter Widerrufsfehler kann in dieser
+Zeit durch einen autorisierten, getrennt signierten Cancel aufgehoben werden.
+Danach ist ausschließlich kryptografische Löschung vorgesehen. Bei akutem
+Geräteverlust kann ein Root-Gerät mit zusätzlicher MFA „sofort löschen“ wählen.
+
+### Backup- und Recovery-Regeln
+
+Backups dürfen eine Gerätefreigabe weder enthalten noch wiederherstellen.
+Ein Backup beweist Besitz verschlüsselter Daten, aber keinen aktuellen
+Zugriffsstatus. Deshalb:
+
+1. Backup-Datei erhält Realm-ID, Generations-ID, Trust-Checkpoint-Hash und
+   Formatversion als authentisierte, verschlüsselte Metadaten.
+2. Restore wird als `RESTORED_UNTRUSTED` behandelt. Bis zur neuen
+   Gerätefreigabe und einem frischen Management-Checkpoint bleibt die normale
+   Datenansicht gesperrt.
+3. Eine Restore-Datei darf den geschützten lokalen Tombstone oder eine
+   größere, bekannte Revocation-Sequenz niemals überschreiben.
+4. Backup- und Live-Datenbank verwenden getrennte Schlüssel. Die Wiederherstellung
+   erzeugt eine neue Datenbank-/Gerätegeneration.
+5. Vor Restore wird angezeigt: Quelle, Erstellungsdatum, Trust-Checkpoint,
+   betroffene Ressourcentypen und dass keine Gerätefreigabe wiederhergestellt
+   wird.
+6. Backups, die durch Automatisierung nach einem Wipe wieder erscheinen,
+   erhalten keinen lokalen DEK und bleiben unbrauchbar, solange ihr eigener
+   Backup-Schlüssel nicht entsperrt wird.
+
+Wichtig: Ein außerhalb der App liegendes oder vom Nutzer entnommenes Backup
+mit bekanntem Backup-Passwort kann nicht zuverlässig durch ein späteres
+Nostr-Ereignis gelöscht oder kryptografisch widerrufen werden. App-integrierte
+Backups können eine server-/gerätgebundene Recovery-Komponente verwenden, die
+vor Entschlüsselung einen frischen Berechtigungsnachweis verlangt. Das erhöht
+jedoch die Online-Abhängigkeit. Vollständig offline portable Backups haben
+deshalb eine unumgehbare Gegenposition: Sind Passphrase und Ciphertext
+vorhanden, entscheidet nur deren sichere Verwahrung, nicht der spätere
+Gerätewiderruf.
+
+Empfohlene UI-Eingrenzung:
+
+- mindestens ein ausdrücklich bestätigter Backup-Ordner;
+- Anzeige letzter Verifikation und Aufbewahrungszeit;
+- Warnung vor USB-, Cloud- und manuell kopierten Sicherungen;
+- Recovery nur mit MFA plus neuer Gerätefreigabe;
+- kein automatisches Löschen aller externen Backups, weil Vollständigkeit nicht
+  beweisbar ist.
+
+### Was Lock-before-Display und Verschlüsselung tatsächlich leisten
+
+Lock-before-Display und die vorläufige Session verhindern, dass Patientendaten
+im Frontend erscheinen, bevor die lokale Authentifizierung und der
+Management-Check abgeschlossen sind. Verschlüsselung im Ruhezustand schützt
+gegen Lesen der Datenbankdatei ohne den aktuellen Generationsschlüssel.
+
+Sie schützen jedoch nicht vor:
+
+- einem Angreifer, der den DEK oder entschlüsselte Daten bereits kopiert hat;
+- Root-/Kernel-Zugriff, Debugging, Process-Dumps oder Malware im aktiven
+  System;
+- dauerhaft offline gebliebenen oder manipulierbaren verlorenen Geräten;
+- externen Backups, wenn ihr Schlüssel und Passwort ebenfalls verfügbar sind;
+- physischer Umgehung durch Entnahme eines SSD-Chips und späteren Angriff auf
+  einen zuvor kopierten Schlüssel.
+
+Die vorgesehene Architektur erhöht deshalb den Schutz für normale
+Geräteverluste und saubere Betriebssystemumgebungen deutlich. Sie kann bei
+einem aktiven kompromittierten Endgerät keine absolute Vernichtungsgarantie
+geben.
+
+### Praktische Empfehlung
+
+Für den nächsten Implementierungsschritt sollte nicht zuerst eine automatische
+Dateilöschung gebaut werden. Vorrangig sind:
+
+1. separater signierter Management-/Revocation-Check, der auch nach Entkopplung
+   noch vom Zielgerät abgefragt werden kann;
+2. vorläufige Login-Session und Lock-before-Display;
+3. sofortige Zugriffssperre bei gültigem Widerruf;
+4. keine Löschung bei Netzwerkfehler;
+5. geschützter Tombstone plus kryptografische Generationsschlüssellöschung;
+6. Backup-/Restore-Trust-State und neue Geräte-Epoche;
+7. zuletzt optionale Bestätigungs-/Wipe-Antwort und Monitoring.
+
+Damit erfüllt das Vorgehen das gewünschte Ziel: Ein verlorenes oder
+entkoppeltes Gerät erhält bei erreichbarer Infrastruktur keine neuen Daten und
+kann seinen lokalen Datenbestand zuverlässig aus Sicht der Anwendung
+unbrauchbar machen. Eine unvermeidbare Offline-/Offline-Backup-Grenze bleibt
+klar und wird nicht durch eine scheinbare Löschgarantie verdeckt.
+
 ## Vorschlag für gestufte Umsetzung
 
 | Stufe | Inhalt | Sicherheits-/Usability-Ziel |
