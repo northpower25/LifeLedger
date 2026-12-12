@@ -357,14 +357,30 @@ separaten Testvertrag, **noch nicht den LifeLedger-Sync-Pfad**:
   nicht automatisch ersetzt. Dies ist **keine Gerätefreigabe**: Bindung an
   Marmot-Kopplung, Consent und Capability sowie Widerruf, Klon- und
   Restore-Erkennung sind nicht implementiert.
+- Die Prüfung des gepinnten Marmot Development Kit
+  (`64d29df981a28d20c9280ecf49edb779ec225d73`) zeigt: `AppMessageRecord`
+  liefert den Kontoabsender, aber keine authentifizierte Geräte-Slot-ID;
+  `host_group_event` entfernt den Sender-Leaf-Index. Die Kontoidentität
+  allein kann daher keinen Ed25519-Geräteschlüssel einem freigegebenen
+  Marmot-Slot zuordnen. Eine mögliche Alternative ist eine unabhängige
+  Freigabe des vollständigen Geräteschlüssels und seiner Epoch nach
+  Fingerabdruckvergleich über einen vertrauenswürdigen zweiten Kanal.
+  Eingehende Signaturen müssten gegen diese lokal auditierte Freigabe und
+  die jeweils gültigen Berechtigungen geprüft werden. Dies wäre eine
+  eigenständige Gerätefreigabe, **kein** Nachweis einer Slot-Bindung.
+  Widerruf, historische Prüfung und neue Freigabe nach Restore oder Klon
+  bleiben dabei erforderlich; die Alternative ist noch nicht implementiert
+  oder sicherheitstechnisch abgenommen.
 - `document_blobs.py` unterstützt experimentell die blockweise
   Umverschlüsselung lokaler Dokumente in ein transportables AES-GCM-Objekt
   mit zufälligem objektspezifischem Schlüssel und dessen authentifizierten
   Import unter einem anderen lokalen Schlüssel. Schlüssel und Inhalts-Hash
   müssen vertraulich und authentifiziert übertragen werden; die Tests prüfen
   Manipulation und die maximale Dokumentgröße. Das ist noch kein
-  Dokumenttransport: HTTPS-Dienst, Schlüsselverteilung, Sync-Event,
-  Autorisierung und Anbindung an die Anwendung fehlen.
+  Dokumenttransport: Der nun angeforderte verschlüsselte Nostr-Transport
+  einschließlich Größenlimit, Schlüsselverteilung, Sync-Events,
+  Autorisierung und Anbindung an die Anwendung fehlt. Ein HTTPS-Dienst ist
+  für diesen Testtransport nicht mehr vorgesehen.
 
 Vor Anschluss an die Anwendung fehlen insbesondere FHIR-Anbindung und
 Validierung der bestehenden Anwendung, Konflikt-UI, auditierte
