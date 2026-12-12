@@ -29,6 +29,23 @@ und Englisch sind gemäß Produktdokumenten erste Zielsprachen. Architektur- und
 Plugin-Vorschläge benötigen RFC, ADR und Review vor Umsetzung. Einzelheiten
 und ungelöste Zielkonflikte werden nicht durch diese Roadmap entschieden.
 
+## Verbindliche Phase-1-Priorität: eigene Geräte eines Owners
+
+Vor Familienmodell, Delegationen, Betreuer-, Pflege-, Arzt-, Notfall- oder
+sonstigen externen Freigaben muss ein stabiler Multi-Device-Sync zwischen den
+eigenen Geräten eines einzelnen Besitzers nachgewiesen werden.
+
+Die erste Zielsetzung umfasst Device Pairing, Device Revocation, Device
+Recovery, Device Sync und Device History. `Device Trust` bezeichnet ein
+verifiziertes eigenes Gerät desselben Owners; `Sharing` bezeichnet eine
+Datenfreigabe an andere Personen. Diese Konzepte werden weder technisch noch
+in der Bedienoberfläche vermischt.
+
+Der Nachweis umfasst mindestens zwei eigene Geräte, gerätespezifische
+Schlüssel, Widerruf, vollständigen Initialimport oder nur neue Daten,
+automatischen Dokumenttransport, Konfliktverhalten, Wiederanlauf und Recovery.
+Er ist ein Gate für spätere Familien- und Sharing-RFCs.
+
 ## Plattformperspektive und Deployment
 
 Die Gesundheitsakte ist als erste Referenzanwendung einer erweiterbaren
@@ -80,6 +97,7 @@ laut RFC-0002 nur verschlüsselte Daten, niemals Klartext oder Schlüssel.
 | 1 – Entwicklungsgrundlage | Reproduzierbare lokale Entwicklungsumgebung und CI; synthetische Fixtures; Verträge und kleine, testbare Einheiten für VitaFabric, LifeLedger und die spezifizierten Identitäts-/Consent-Grenzen. Den vorgesehenen Tauri-Desktopclient nach Stufe 0 konkretisieren. | Build, Lint, Unit- und negative Vertragstests laufen lokal und in CI. Fehlende Consent-Freigabe, widerrufene Rechte und ungültige Daten werden abgewiesen; keine echten Gesundheitsdaten. |
 | 2 – Erster vertikaler Durchstich | Offline im gewählten Client einen begrenzten synthetischen Gesundheitsdatensatz über VitaFabric erfassen, validieren, geschützt speichern und in der Referenzanwendung anzeigen. Identität, Rollen, Consent, Verschlüsselung, Zugriffskontrolle, Audit und Herkunft gemäß freigegebenen Spezifikationen; AI nicht erforderlich. | Ende-zu-Ende-Test ohne Netzwerk; FHIR-Validierung, Berechtigungs-, Notfallzugriffs- und Einwilligungs-Negativfälle, Widerruf, falscher Schlüssel, Neustart sowie Locale/Zeitzone. Gate erst nach Security- und Architekturreview der implementierten Datenpfade. |
 | 3 – Belastbarer lokaler Kern | Lebenszyklus, Änderung und Löschung, verschlüsselte lokale Sicherung/Wiederherstellung, Interoperabilität und zugängliche Bedienung ausbauen. Weitere Clients erst auf gemeinsamen Verträgen aufsetzen; optionale Deployment-Szenarien getrennt prüfen. | Integrations-, Migrations-, Wiederherstellungs-, Fehler- und Zugänglichkeitstests; interoperabler FHIR-Test gegen dokumentierte Profile. Wiederherstellung darf keine unverschlüsselten Backups voraussetzen. |
+| 3A – Eigene Geräte und Sync | Stabilen Own-Device-Multi-Device-Sync nachweisen: einfaches Pairing, gerätespezifische Schlüssel, Widerruf, Initialimport vollständig oder nur ab jetzt, Dokumenttransport, Kausalität, Session-Wiederherstellung und Recovery. Familien- und Drittzugriffe bleiben außerhalb dieser Stufe. | Zwei- oder Mehrgeräte-E2E-Nachweis, negative Pairing-/Widerrufstests, Wiederanlauf, Konflikt- und Dokumenttests sowie Security Review. Externer Personen-Consent ist kein Bestandteil des Tests. |
 | 4 – Erweiterbarkeit und Integrationen | Freigegebene Plugin-Verträge und lokale Entwicklungswerkzeuge; synthetischer Referenz-Connector, anschließend Nextcloud als erste optionale Integration nach Review und vor Home Assistant. Abhängig von Stufen 0–3 und [Plugin-Roadmap](plugins.md). | Unabhängig entwickeltes Plugin gegen versioniertes SDK und Konformitätssuite; Consent-/Isolations-, Fehler-, Upgrade- und Offline-Tests. Gesundheitsdaten weiterhin ausschließlich über VitaFabric. |
 | 5 – Optionale Intelligenz | LifeWeaver lokal und providerneutral; MCP und ggf. externe Provider nur über explizit freigegebene Grenzen. Abhängig von Daten-, Sicherheits- und Einwilligungsverträgen. | Tests für verweigerten/widerrufenen Zugriff, Datenminimierung, Providerwechsel, lokale Nutzung und MCP-Kompatibilität; Sicherheits- und Zweckbestimmungsreview vor Nutzerfreigabe. |
 | 6 – Freigabe und nachhaltiger Ausbau | Erst nach vollständigem Scope- und Risikoreview: unterstützte Plattformen, Dokumentation, Support, sichere Updates und Betriebsmodell veröffentlichen. Danach weitere Produktbereiche und Integrationen inkrementell. | Dokumentierte Bedrohungs- und Datenschutzprüfung, externe Sicherheitsprüfung nach vereinbartem Umfang, behobene Freigabeblocker, Recovery-Übung, Barrierefreiheits- und Lokalisierungsprüfung, dokumentierte Restrisiken und explizite Freigabe. Kein Einsatz echter Daten vor diesem Gate. |
@@ -109,8 +127,10 @@ Die folgenden Entscheidungen gelten als Arbeitsgrundlage für die Architektur-, 
 
 ### Zielgruppe und erster Anwendungsfall
 
-Die erste Zielgruppe sind Privatpersonen, Familien und Health Power User mit
-Interesse an einer langfristigen, lokalen Gesundheitsdatenverwaltung.
+Die erste Zielgruppe sind einzelne Privatpersonen und Health Power User mit
+Interesse an einer langfristigen, lokalen Gesundheitsdatenverwaltung über
+mehrere eigene Geräte. Familien- und Betreuungsfälle werden erst nach dem
+stabilen Multi-Device-Nachweis erweitert.
 
 Der erste wertvolle Durchstich besteht aus:
 

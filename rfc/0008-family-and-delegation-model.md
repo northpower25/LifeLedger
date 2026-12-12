@@ -21,6 +21,23 @@ Blocks:
 
 Dieses RFC definiert das Familien-, Vertretungs- und Delegationsmodell der LifeLedger Plattform.
 
+## Vorrangige Abgrenzung
+
+Dieses RFC baut auf einem bereits vorhandenen Multi-Device-System auf.
+Gerätesynchronisierung ist keine Familienfunktion und Device Trust ist kein
+Consent, keine Rolle und keine Delegation.
+
+In Phase 1 synchronisiert der Owner ausschließlich zwischen seinen eigenen
+Geräten. Erst nach dem Nachweis eines stabilen Pairing-, Recovery- und
+Sync-Modells werden Familien-, Betreuer-, Pflege-, Arzt-, Notfall- und
+Delegationsfälle aus diesem RFC umgesetzt.
+
+Die Definition von Device Pairing, Device Revocation, Device Recovery,
+Device Sync und Device History liegt in RFC-0010 und RFC-0010A. Dieses RFC
+darf diese Verträge nicht neu definieren. Die spätere, über diese ältere
+Familienbeschreibung hinausgehende Freigabe an andere Personen wird in
+[RFC-0020](0020-health-data-sharing-and-delegation.md) vereinheitlicht.
+
 Ziel ist die sichere Verwaltung von:
 
 ```text
@@ -521,7 +538,10 @@ EMERGENCY_ACCESS_USED
 
 ## 19. Application Integration
 
-Alle Anwendungen müssen Family-Awareness unterstützen.
+Anwendungen, die externe Familien- oder Delegationsfunktionen implementieren,
+müssen diese Zustände gemäß RFC-0008 unterstützen. Reine Owner- und
+Own-Device-Anwendungen benötigen dafür keine Family-Awareness; sie verwenden
+Device Trust gemäß RFC-0010/RFC-0010A.
 
 Beispiele:
 
