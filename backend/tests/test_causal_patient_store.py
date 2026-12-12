@@ -5,6 +5,7 @@ import uuid
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from lifeledger.causal_device_approval import ensure_schema as ensure_approval_schema, is_approved
 from lifeledger.causal_patient_event import sign_event
 from lifeledger.causal_patient_store import create_local, ensure_schema, receive, retry_pending
 from lifeledger.database import connect, initialize, transaction
@@ -298,3 +299,35 @@ def test_rejects_unauthorized_event_and_requires_transaction(stores):
             receive(db, key, event, authorize=always_authorize, project=project)
     finally:
         db.close()
+
+
+def test_approval_is_rechecked_before_a_pending_event_is_projected(stores):
+    (source, recipient), key = stores
+    parent_device, child_device = Ed25519PrivateKey.generate(), Ed25519PrivateKey.generate()
+    parent_epoch, child_epoch, resource = new_id(), new_id(), new_id()
+    with transaction(source, key) as db:
+        parent = create_baseline(db, key, parent_device, parent_epoch, resource)
+        child = create_local(
+            db, key, child_device, child_epoch, resource, [parent["event"]["event_id"]], "update",
+            {"gender": "female"}, authorize=always_authorize, project=project,
+        )
+    with transaction(recipient, key) as db:
+        ensure_approval_schema(db)
+        for event in (parent["event"], child["event"]):
+            db.execute(
+                "INSERT INTO causal_device_approvals"
+                "(owner_id, device_id, device_epoch, label, approved_at) VALUES (?, ?, ?, ?, ?)",
+                ("owner", event["device_id"], event["device_epoch"], "test", "now"),
+            )
+        policy = lambda event: is_approved(db, "owner", event)
+        assert receive(db, key, child, authorize=policy, project=project) == "pending"
+        db.execute(
+            "UPDATE causal_device_approvals SET revoked_at = ? WHERE device_id = ? AND device_epoch = ?",
+            ("now", child["event"]["device_id"], child_epoch),
+        )
+        assert receive(db, key, parent, authorize=policy, project=project) == "accepted"
+        assert [row[0] for row in db.execute("SELECT event_id FROM projected")] == [
+            parent["event"]["event_id"]
+        ]
+        assert db.execute("SELECT state FROM causal_patient_events WHERE event_id = ?",
+                          (child["event"]["event_id"],)).fetchone()[0] == "pending"

@@ -141,6 +141,12 @@ def test_causal_fingerprint_approval_requires_reauth_and_cannot_reapprove_revoke
     assert devices.headers["cache-control"] == "no-store"
     assert next(item for item in devices.json()["devices"] if item["device_id"] == remote_identity["device_id"])["revoked_at"]
     assert a.post("/api/v1/nostr/causal/devices/approve", json=request).status_code == 409
+    identity_file = Path(f"{a.app.state.database_path}.causal-device")
+    identity_file.unlink()
+    unavailable = a.get("/api/v1/nostr/causal/devices")
+    assert unavailable.status_code == 409
+    assert unavailable.json()["detail"] == "causal_identity_unavailable"
+    assert a.post("/api/v1/nostr/causal/identity", json=GOOD).status_code == 409
 
 
 def test_relay_list_is_extensible_reducible_and_checked(tmp_path):

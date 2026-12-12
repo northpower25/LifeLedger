@@ -22,8 +22,9 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from .crypto import decrypt_json, encrypt_json
 from . import causal_device_approval
-from .causal_device_identity import CausalDeviceIdentityStore
+from .causal_device_identity import CausalDeviceIdentityError, CausalDeviceIdentityStore
 from .marmot_bridge import MarmotBridge, MarmotHostError
+from .windows_key_wrapper import WindowsKeyWrapperError
 
 DDL = """
 CREATE TABLE IF NOT EXISTS nostr_relays (
@@ -404,6 +405,15 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 "SELECT device_id, device_epoch FROM causal_local_device WHERE owner_id = ?",
                 (session.owner_id,),
             ).fetchone()
+            if local:
+                try:
+                    protected = causal_identity_store(session).load()
+                except (OSError, ValueError, CausalDeviceIdentityError, WindowsKeyWrapperError) as exc:
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT, "causal_identity_unavailable"
+                    ) from exc
+                if protected.device_id != local["device_id"] or protected.device_epoch != local["device_epoch"]:
+                    raise HTTPException(status.HTTP_409_CONFLICT, "causal_identity_mismatch")
             rows = connection.execute(
                 "SELECT device_id, device_epoch, label, approved_at, revoked_at "
                 "FROM causal_device_approvals WHERE owner_id = ? ORDER BY approved_at, device_id",
