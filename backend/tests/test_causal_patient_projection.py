@@ -104,6 +104,24 @@ def test_convergence_manual_resolution_and_rebuild(devices):
         assert read_patient_projection(db, b[1], resource) == after
 
 
+def test_parallel_identical_values_converge_without_conflict(devices):
+    a, b = devices
+    resource = new_id()
+    with transaction(a[0], a[1]) as db:
+        base = baseline(db, a, resource)
+    with transaction(b[0], b[1]) as db:
+        incoming(db, b, base)
+        left = local(db, b, resource, [base["event"]["event_id"]], "update", {"gender": "female"})
+    with transaction(a[0], a[1]) as db:
+        right = local(db, a, resource, [base["event"]["event_id"]], "update", {"gender": "female"})
+        incoming(db, a, left)
+    with transaction(b[0], b[1]) as db:
+        incoming(db, b, right)
+        projection = read_patient_projection(db, b[1], resource)
+        assert projection["values"]["gender"] == "female"
+        assert projection["conflicts"] == {}
+
+
 def test_concurrent_tombstone_hides_resource_on_both_devices_and_rebuild(devices):
     a, b = devices
     resource = new_id()

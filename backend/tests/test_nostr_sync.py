@@ -1,6 +1,8 @@
 import json
 import os
 import sys
+import uuid
+import base64
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -8,9 +10,11 @@ import pyotp
 import pytest
 from fastapi.testclient import TestClient
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 import lifeledger.causal_device_identity as causal_identity
 from lifeledger.causal_device_approval import fingerprint, is_approved
+from lifeledger.causal_patient_event import public_device_id
 import lifeledger.identity_store as identity_module
 import lifeledger.nostr_sync as nostr_sync
 from lifeledger.app import create_app
@@ -30,26 +34,44 @@ def test_local_patient_change_is_rolled_back_if_sync_outbox_fails(tmp_path, monk
         nostr_sync.ensure_tables(connection)
         nostr_sync._state_set(connection, "sync_enabled", "1")
         connection.execute("CREATE TABLE patient_change_probe(value TEXT NOT NULL)")
+        connection.execute(
+            "INSERT INTO causal_local_device(owner_id, device_id, device_epoch) VALUES (?, ?, ?)",
+            (str(uuid.uuid4()), "a" * 64, str(uuid.uuid4())),
+        )
 
-    def fail_encryption(*args):
-        raise ValueError("simulated outbox encryption failure")
+    def fail_projection(session):
+        def fail(connection, event):
+            raise ValueError("simulated outbox encryption failure")
+        return fail
 
-    monkeypatch.setattr(nostr_sync, "encrypt_json", fail_encryption)
+    monkeypatch.setattr(nostr_sync, "_project_patient", fail_projection)
+    owner_id = str(uuid.uuid4())
+    signing_key = Ed25519PrivateKey.generate()
+    identity = SimpleNamespace(
+        private_key=signing_key, device_id=public_device_id(signing_key),
+        device_epoch=str(uuid.uuid4()),
+    )
+    monkeypatch.setattr(nostr_sync, "_local_causal_identity", lambda *args: identity)
+    monkeypatch.setattr(nostr_sync.causal_device_approval, "is_approved", lambda *args: True)
     with pytest.raises(ValueError, match="simulated outbox"):
         with transaction(database, key) as connection:
             connection.execute("INSERT INTO patient_change_probe VALUES ('patient')")
             nostr_sync.record_local_change(
                 connection,
-                SimpleNamespace(owner_id="owner", key=key),
-                "patient",
+                SimpleNamespace(owner_id=owner_id, key=key),
+                str(uuid.uuid4()),
                 "upsert",
-                {"synthetic": True},
+                {
+                    "name": [{"use": "official", "text": "Synthetic"}],
+                    "birthDate": "2000-01-01", "gender": "unknown",
+                    "telecom": [], "address": [],
+                },
             )
 
     with transaction(database, key) as connection:
         assert connection.execute("SELECT COUNT(*) FROM patient_change_probe").fetchone()[0] == 0
-        assert connection.execute("SELECT COUNT(*) FROM patient_sync").fetchone()[0] == 0
-        assert connection.execute("SELECT COUNT(*) FROM nostr_sync_outbox").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM causal_patient_events").fetchone()[0] == 0
+        assert connection.execute("SELECT COUNT(*) FROM causal_patient_outbox").fetchone()[0] == 0
         assert nostr_sync._state_get(connection, "device_id") is None
 
 
@@ -65,6 +87,15 @@ def fake_host(monkeypatch, tmp_path):
         return code == "123456" or original(self, code, *args, **kwargs)
 
     monkeypatch.setattr(identity_module.IdentityStore, "verify_and_consume_totp", accept_test_code)
+    wrapper_key = AESGCM.generate_key(bit_length=256)
+
+    def transform(value, entropy, *, protect):
+        if protect:
+            nonce = os.urandom(12)
+            return nonce + AESGCM(wrapper_key).encrypt(nonce, value, entropy)
+        return AESGCM(wrapper_key).decrypt(value[:12], value[12:], entropy)
+
+    monkeypatch.setattr(causal_identity, "_transform", transform)
 
 
 def make_device(tmp_path, name):
@@ -80,6 +111,24 @@ def make_device(tmp_path, name):
     assert confirmation.status_code == 200
     client.headers["Authorization"] = f"Bearer {confirmation.json()['access_token']}"
     return client
+
+
+def enable_causal_devices(*clients):
+    identities = []
+    for client in clients:
+        identity = client.post("/api/v1/nostr/causal/identity", json=GOOD)
+        assert identity.status_code == 200, identity.text
+        identities.append(identity.json())
+    for receiver in clients:
+        for remote in identities:
+            local = receiver.get("/api/v1/nostr/causal/devices").json()["local"]
+            if local["device_id"] == remote["device_id"]:
+                continue
+            approved = receiver.post("/api/v1/nostr/causal/devices/approve", json={
+                **GOOD, **remote, "label": remote["device_id"][:8],
+            })
+            assert approved.status_code == 200, approved.text
+    return identities
 
 
 def test_identity_actions_require_reauthentication_and_hide_secrets(tmp_path):
@@ -185,6 +234,7 @@ def test_patient_changes_sync_between_two_devices(tmp_path):
         **GOOD, "ncryptsec": exported.json()["ncryptsec"], "export_passphrase": "correct horse battery"})
     assert imported.status_code == 200
     assert imported.json()["npub_hint"] == a.get("/api/v1/nostr/status").json()["npub_hint"]
+    enable_causal_devices(a, b)
 
     existing = a.post("/api/v1/patients", json=patient_request("Existing")).json()["id"]
     assert a.post("/api/v1/nostr/sync/enable", json={"mode": "create"}).status_code == 200
@@ -214,6 +264,8 @@ def test_patient_changes_sync_between_two_devices(tmp_path):
     a.post("/api/v1/nostr/sync/run")
     assert a.get("/api/v1/nostr/sync/conflicts").json() == []
     assert b.get("/api/v1/nostr/sync/conflicts").json() == []
+    assert a.get("/api/v1/nostr/status").json()["sync"]["conflicts"] == 0
+    assert b.get("/api/v1/nostr/status").json()["sync"]["conflicts"] == 0
 
     # Concurrent edits are kept as conflict variants, never silently overwritten.
     a.put(f"/api/v1/patients/{created}", json=patient_request("From A"))
@@ -226,9 +278,8 @@ def test_patient_changes_sync_between_two_devices(tmp_path):
     assert response.headers["cache-control"] == "no-store"
     conflicts = response.json()
     assert len(conflicts) == 1
-    names = next(diff for diff in conflicts[0]["differences"] if diff["field"] == "name")
-    assert names["local"][0]["text"] == "From B"
-    assert names["incoming"][0]["text"] == "From A"
+    names = next(diff for diff in conflicts[0]["differences"] if diff["field"] == "current_name")
+    assert {item["value"] for item in names["incoming"]} == {"From A", "From B"}
     assert b.get("/api/v1/nostr/status").json()["sync"]["conflicts"] == 1
 
     assert a.delete(f"/api/v1/patients/{existing}").status_code == 204
@@ -240,6 +291,7 @@ def test_patient_changes_sync_between_two_devices(tmp_path):
 def test_oversized_outbox_event_is_visible_and_remains_pending(tmp_path, monkeypatch):
     a = make_device(tmp_path, "a")
     assert a.post("/api/v1/nostr/identity/create", json=GOOD).status_code == 200
+    enable_causal_devices(a)
     assert a.post("/api/v1/nostr/sync/enable", json={"mode": "create"}).status_code == 200
     assert a.post("/api/v1/patients", json=patient_request("Synthetic")).status_code == 201
 
@@ -264,6 +316,7 @@ def test_unpublished_patient_event_is_reported_and_retried(tmp_path, monkeypatch
     monkeypatch.setenv("FAKE_MARMOT_FAIL_SEND", "1")
     a = make_device(tmp_path, "a")
     assert a.post("/api/v1/nostr/identity/create", json=GOOD).status_code == 200
+    enable_causal_devices(a)
     assert a.post("/api/v1/nostr/sync/enable", json={"mode": "create"}).status_code == 200
     assert a.post("/api/v1/patients", json=patient_request("Synthetic")).status_code == 201
     response = a.post("/api/v1/nostr/sync/run")
@@ -281,6 +334,7 @@ def test_unpublished_patient_event_is_reported_and_retried(tmp_path, monkeypatch
 def test_revocation_between_publications_stops_the_remaining_outbox(tmp_path, monkeypatch):
     a = make_device(tmp_path, "a")
     assert a.post("/api/v1/nostr/identity/create", json=GOOD).status_code == 200
+    enable_causal_devices(a)
     assert a.post("/api/v1/nostr/sync/enable", json={"mode": "create"}).status_code == 200
     assert a.post("/api/v1/patients", json=patient_request("First")).status_code == 201
     assert a.post("/api/v1/patients", json=patient_request("Second")).status_code == 201
@@ -305,6 +359,7 @@ def test_revocation_between_publications_stops_the_remaining_outbox(tmp_path, mo
 def test_revoked_patient_consent_stops_outgoing_sync_and_keeps_outbox(tmp_path):
     a = make_device(tmp_path, "a")
     assert a.post("/api/v1/nostr/identity/create", json=GOOD).status_code == 200
+    enable_causal_devices(a)
     assert a.post("/api/v1/nostr/sync/enable", json={"mode": "create"}).status_code == 200
     assert a.post("/api/v1/patients", json=patient_request("Synthetic")).status_code == 201
     assert a.post("/api/v1/consent/revoke").status_code == 204
@@ -320,6 +375,7 @@ def test_revoked_patient_consent_stops_outgoing_sync_and_keeps_outbox(tmp_path):
 def test_sync_cannot_be_enabled_when_patient_consent_is_revoked(tmp_path):
     a = make_device(tmp_path, "a")
     assert a.post("/api/v1/nostr/identity/create", json=GOOD).status_code == 200
+    enable_causal_devices(a)
     assert a.post("/api/v1/patients", json=patient_request("Synthetic")).status_code == 201
     assert a.post("/api/v1/consent/revoke").status_code == 204
     assert a.post("/api/v1/nostr/sync/enable", json={"mode": "create"}).status_code == 403
@@ -332,6 +388,7 @@ def test_sync_cannot_be_enabled_when_patient_consent_is_revoked(tmp_path):
 def test_revoked_patient_capability_stops_outgoing_sync(tmp_path):
     a = make_device(tmp_path, "a")
     assert a.post("/api/v1/nostr/identity/create", json=GOOD).status_code == 200
+    enable_causal_devices(a)
     assert a.post("/api/v1/nostr/sync/enable", json={"mode": "create"}).status_code == 200
     assert a.post("/api/v1/patients", json=patient_request("Synthetic")).status_code == 201
     with transaction(a.app.state.database_path, a.app.state.sessions.active_key()) as connection:
@@ -345,6 +402,7 @@ def test_revoked_patient_capability_stops_outgoing_sync(tmp_path):
 def test_revoked_patient_consent_does_not_consume_incoming_event(tmp_path):
     a, b = make_device(tmp_path, "a"), make_device(tmp_path, "b")
     assert a.post("/api/v1/nostr/identity/create", json=GOOD).status_code == 200
+    enable_causal_devices(a, b)
     assert a.post("/api/v1/nostr/sync/enable", json={"mode": "create"}).status_code == 200
     assert b.post("/api/v1/nostr/sync/enable", json={"mode": "join"}).status_code == 200
     assert a.post("/api/v1/patients", json=patient_request("Synthetic")).status_code == 201
@@ -368,6 +426,7 @@ def test_invalid_or_non_synthetic_events_are_rejected(tmp_path):
     a = make_device(tmp_path, "a")
     b = make_device(tmp_path, "b")
     a.post("/api/v1/nostr/identity/create", json=GOOD)
+    enable_causal_devices(a, b)
     a.post("/api/v1/nostr/sync/enable", json={"mode": "create"})
     b.post("/api/v1/nostr/sync/enable", json={"mode": "join"})
     bus = Path(__import__("os").environ["FAKE_MARMOT_BUS"])
@@ -407,6 +466,7 @@ def test_synthetic_chat_is_queued_and_received_once(tmp_path):
     b = make_device(tmp_path, "b")
     assert a.post("/api/v1/nostr/chat/messages", json={"text": "test"}).status_code == 409
     a.post("/api/v1/nostr/identity/create", json=GOOD)
+    enable_causal_devices(a, b)
     a.post("/api/v1/nostr/sync/enable", json={"mode": "create"})
     b.post("/api/v1/nostr/sync/enable", json={"mode": "join"})
     assert a.post("/api/v1/nostr/chat/messages", json={"text": "  "}).status_code in {400, 422}
@@ -424,6 +484,82 @@ def test_synthetic_chat_is_queued_and_received_once(tmp_path):
     assert b.post("/api/v1/nostr/sync/run").status_code == 200
     assert len(b.get("/api/v1/nostr/chat/messages").json()) == 1
     assert a.get("/api/v1/nostr/chat/messages").json()[0]["sent_at"] is not None
+
+
+def test_encrypted_document_syncs_between_approved_causal_devices(tmp_path):
+    a, b = make_device(tmp_path, "a"), make_device(tmp_path, "b")
+    assert a.post("/api/v1/nostr/identity/create", json=GOOD).status_code == 200
+    exported = a.post("/api/v1/nostr/identity/export", json={
+        **GOOD, "export_passphrase": "correct horse battery",
+    }).json()["ncryptsec"]
+    assert b.post("/api/v1/nostr/identity/import", json={
+        **GOOD, "ncryptsec": exported, "export_passphrase": "correct horse battery",
+    }).status_code == 200
+    enable_causal_devices(a, b)
+    assert a.post("/api/v1/nostr/sync/enable", json={"mode": "create"}).status_code == 200
+    assert b.post("/api/v1/nostr/sync/enable", json={"mode": "join"}).status_code == 200
+    for client in (a, b):
+        settings = client.post("/api/v1/nostr/documents/settings", json={
+            **GOOD, "enabled": True, "max_mib": 4,
+        })
+        assert settings.status_code == 200, settings.text
+    patient_id = a.post("/api/v1/patients", json=patient_request("Document Patient")).json()["id"]
+    content = b"synthetic encrypted document marker\n" * 2000
+    document = a.post(f"/api/v1/patients/{patient_id}/documents", json={
+        "patient_id": patient_id, "title": "Synthetic attachment",
+        "content_type": "text/plain",
+        "content_base64": base64.b64encode(content).decode(), "synthetic": True,
+    })
+    assert document.status_code == 201, document.text
+    sent = a.post("/api/v1/nostr/sync/run")
+    assert sent.status_code == 200 and sent.json()["sent"] == 2, sent.text
+    received = b.post("/api/v1/nostr/sync/run")
+    assert received.status_code == 200 and received.json()["applied"] == 2, received.text
+    remote = b.get(f"/api/v1/documents/{document.json()['id']}")
+    assert remote.status_code == 200
+    assert base64.b64decode(remote.json()["content"][0]["attachment"]["data"]) == content
+    assert b.get("/api/v1/nostr/status").json()["documents"] == {
+        "enabled": True, "max_mib": 4, "pending": 0, "last_error": None,
+    }
+
+
+def test_document_over_configured_limit_stays_local_and_is_reported(tmp_path):
+    client = make_device(tmp_path, "a")
+    assert client.post("/api/v1/nostr/identity/create", json=GOOD).status_code == 200
+    enable_causal_devices(client)
+    assert client.post("/api/v1/nostr/sync/enable", json={"mode": "create"}).status_code == 200
+    assert client.post("/api/v1/nostr/documents/settings", json={
+        **GOOD, "enabled": True, "max_mib": 1,
+    }).status_code == 200
+    patient_id = client.post("/api/v1/patients", json=patient_request("Large Document")).json()["id"]
+    content = b"x" * (1024 * 1024 + 1)
+    created = client.post(f"/api/v1/patients/{patient_id}/documents", json={
+        "patient_id": patient_id, "title": "Too large for Nostr",
+        "content_type": "text/plain",
+        "content_base64": base64.b64encode(content).decode(), "synthetic": True,
+    })
+    assert created.status_code == 201
+    status = client.get("/api/v1/nostr/status").json()["documents"]
+    assert status["pending"] == 0
+    assert status["last_error"] == "document_exceeds_configured_limit"
+
+
+def test_revoked_causal_device_cannot_apply_patient_event(tmp_path):
+    a, b = make_device(tmp_path, "a"), make_device(tmp_path, "b")
+    assert a.post("/api/v1/nostr/identity/create", json=GOOD).status_code == 200
+    identities = enable_causal_devices(a, b)
+    assert a.post("/api/v1/nostr/sync/enable", json={"mode": "create"}).status_code == 200
+    assert b.post("/api/v1/nostr/sync/enable", json={"mode": "join"}).status_code == 200
+    remote = identities[0]
+    assert b.post("/api/v1/nostr/causal/devices/revoke", json={
+        **GOOD, "device_id": remote["device_id"], "device_epoch": remote["device_epoch"],
+    }).status_code == 200
+    assert a.post("/api/v1/patients", json=patient_request("Unapproved")).status_code == 201
+    assert a.post("/api/v1/nostr/sync/run").json()["sent"] == 1
+    received = b.post("/api/v1/nostr/sync/run")
+    assert received.status_code == 200
+    assert received.json()["applied"] == 0 and received.json()["rejected"] == 1
+    assert b.get("/api/v1/patients").json() == []
 
 
 def test_removing_device_requires_fresh_mfa(tmp_path):

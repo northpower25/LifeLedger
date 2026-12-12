@@ -9,6 +9,7 @@ type Status = {
   identity_configured: boolean;
   npub_hint: string | null;
   sync: { enabled: boolean; mode: string | null; group_ready: boolean; pending_outbound: number; conflicts: number; rejected: number; last_run: string | null; last_error: string | null };
+  documents?: { enabled: boolean; max_mib: number; pending: number; last_error: string | null };
 };
 type Emoji = { emoji: string; description: string };
 type Prompt = { prompt_id: string; state: string; code?: Emoji[] };
@@ -28,7 +29,12 @@ const strings = {
     title: "NOSTR / Marmot (Testclient, nur synthetische Daten)",
     warning: "Halte deinen nsec geheim. Wer ihn besitzt, kann deine NOSTR-Identität verwenden. Ein gemeinsamer Schlüssel, der auf einem Gerät kompromittiert wird, betrifft alle Geräte; das Entfernen eines Geräts ersetzt keine Schlüsselrotation. Verwende ausschließlich synthetische Daten.",
     hostMissing: "Die Marmot-Laufzeit wurde nicht gefunden. Gerätefreigabe und Synchronisation sind in dieser Installation nicht verfügbar. Dokumentdateien werden nicht übertragen.",
-    experimental: "Experimentell: Die Gerätefreigabe ist nicht vollständig abgesichert, der Patienten-Sync ist nicht kausal und Dokumentdateien werden nicht übertragen. Nur synthetische Daten verwenden.",
+    experimental: "Experimentell: Gerätetests verwenden eine getrennte Fingerabdruckfreigabe. Der Patienten-Sync nutzt den Kausalgraphen; Dokumentdateien können innerhalb des eingestellten Limits über NOSTR übertragen werden. Nur synthetische Daten verwenden.",
+    documents: "Verschlüsselte Dokumentübertragung über NOSTR",
+    documentsHint: "Dokumente werden zusätzlich AES-256-GCM-verschlüsselt und über Marmot übertragen. Relays können größere Nachrichten ablehnen. Der hier eingestellte Wert begrenzt die Originaldatei; 4 MiB ist der Standard, maximal sind 16 MiB.",
+    enableDocuments: "Dokumenttransport aktivieren",
+    documentLimit: "Maximale Originalgröße (MiB)",
+    saveDocumentSettings: "Dokumenteinstellungen speichern",
     reauth: "Erzeugen, Anzeigen, Export, Import und Relay-Änderungen erfordern frische Authentifizierung inkl. aller aktivierten MFA-Faktoren (siehe Felder oben).",
     identity: "Identität",
     none: "Noch keine Identität eingerichtet.",
@@ -92,7 +98,12 @@ const strings = {
     title: "NOSTR / Marmot (test client, synthetic data only)",
     warning: "Keep your nsec private. Anyone who has it can act as your NOSTR identity. A shared key compromised on one device affects every device; removing one device does not replace the key. Use synthetic data only.",
     hostMissing: "The Marmot runtime was not found. Device approval and synchronization are unavailable in this installation. Document files are not transferred.",
-    experimental: "Experimental: Device approval is not fully secured, patient sync is not causal, and document files are not transferred. Use synthetic data only.",
+    experimental: "Experimental: Device tests use a separate fingerprint approval. Patient sync uses the causal graph; document files can be transferred through NOSTR within the configured limit. Use synthetic data only.",
+    documents: "Encrypted document transfer through NOSTR",
+    documentsHint: "Documents receive an additional AES-256-GCM layer and are sent through Marmot. Relays can reject larger messages. This setting limits the source file; the default is 4 MiB and the maximum is 16 MiB.",
+    enableDocuments: "Enable document transfer",
+    documentLimit: "Maximum source size (MiB)",
+    saveDocumentSettings: "Save document settings",
     reauth: "Creating, revealing, exporting, importing and relay changes require fresh authentication including all enabled MFA factors (see the fields above).",
     identity: "Identity",
     none: "No identity configured yet.",
@@ -203,12 +214,18 @@ export function NostrSettings({ locale, token, securityProof, reauthFields, onSy
   const [newRelay, setNewRelay] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [documentEnabled, setDocumentEnabled] = useState(false);
+  const [documentMaxMib, setDocumentMaxMib] = useState(4);
 
   const refresh = useCallback(async () => {
     try {
       const current = await api<Status>("/nostr/status", {}, token);
       const list = await api<Relay[]>("/nostr/relays", {}, token);
       setStatus(current ?? null);
+      if (current?.documents) {
+        setDocumentEnabled(current.documents.enabled);
+        setDocumentMaxMib(current.documents.max_mib);
+      }
       setRelays(Array.isArray(list) ? list : []);
     } catch (cause) {
       setMessage(String((cause as Error).message));
@@ -278,8 +295,8 @@ export function NostrSettings({ locale, token, securityProof, reauthFields, onSy
     <p className="emoji-code" aria-label="emoji-code" style={{ fontSize: "2rem" }}>{code.map((item) => item.emoji).join(" ")}</p>
   );
   const fieldLabels: Record<string, string> = locale === "de"
-    ? { active: "Aktiv", name: "Name", birthDate: "Geburtsdatum", gender: "Geschlecht", telecom: "Kontaktdaten", address: "Adresse" }
-    : { active: "Active", name: "Name", birthDate: "Date of birth", gender: "Gender", telecom: "Contact details", address: "Address" };
+    ? { current_name: "Name", previous_names: "Frühere Namen", birth_date: "Geburtsdatum", gender: "Geschlecht", telecom: "Kontaktdaten", addresses: "Adresse" }
+    : { current_name: "Name", previous_names: "Previous names", birth_date: "Date of birth", gender: "Gender", telecom: "Contact details", addresses: "Address" };
 
   if (!status) {
     return <>
@@ -403,6 +420,17 @@ export function NostrSettings({ locale, token, securityProof, reauthFields, onSy
             ))}</ul>
           ) : <p>{t.noDevices}</p>)}
           <CausalDevices locale={locale} token={token} securityProof={securityProof} />
+          <section>
+            <h4>{t.documents}</h4>
+            <p className="warning" role="note">{t.documentsHint}</p>
+            {status.documents?.last_error && <p className="error" role="alert">{t.error}: {status.documents.last_error}</p>}
+            <label><input type="checkbox" checked={documentEnabled} onChange={(event) => setDocumentEnabled(event.target.checked)} />{t.enableDocuments}</label>
+            <label>{t.documentLimit}<input type="number" min={1} max={16} value={documentMaxMib} onChange={(event) => setDocumentMaxMib(Number(event.target.value))} /></label>
+            <p>{status.documents?.pending ?? 0} {t.pending.toLowerCase()}</p>
+            <button type="button" disabled={busy} onClick={() => void run(async () => {
+              await post("/documents/settings", await withProof({ enabled: documentEnabled, max_mib: documentMaxMib }));
+            })}>{t.saveDocumentSettings}</button>
+          </section>
           {leftoverChats > 0 && <p className="warning">{t.leftoverChats}: {leftoverChats}</p>}
           <button type="button" onClick={() => setPairingDialog(true)}>
             {t.pairingDialog}{link?.prompts.length ? ` (${link.prompts.length})` : ""}

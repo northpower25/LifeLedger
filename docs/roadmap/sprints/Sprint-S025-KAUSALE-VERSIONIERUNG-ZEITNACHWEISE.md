@@ -369,25 +369,31 @@ separaten Testvertrag, **noch nicht den LifeLedger-Sync-Pfad**:
   die jeweils gültigen Berechtigungen geprüft werden. Dies wäre eine
   eigenständige Gerätefreigabe, **kein** Nachweis einer Slot-Bindung.
   Widerruf, historische Prüfung und neue Freigabe nach Restore oder Klon
-  bleiben dabei erforderlich; die Alternative ist noch nicht implementiert
-  oder sicherheitstechnisch abgenommen.
+  bleiben dabei erforderlich. Der Testclient implementiert diese getrennte,
+  lokal auditierte Freigabe über Schlüssel, Epoch und Fingerabdruck; sie ist
+  ausdrücklich keine Marmot-Slot-Bindung und noch nicht produktionsabgenommen.
 - `document_blobs.py` unterstützt experimentell die blockweise
   Umverschlüsselung lokaler Dokumente in ein transportables AES-GCM-Objekt
   mit zufälligem objektspezifischem Schlüssel und dessen authentifizierten
   Import unter einem anderen lokalen Schlüssel. Schlüssel und Inhalts-Hash
   müssen vertraulich und authentifiziert übertragen werden; die Tests prüfen
-  Manipulation und die maximale Dokumentgröße. Das ist noch kein
-  Dokumenttransport: Der nun angeforderte verschlüsselte Nostr-Transport
-  einschließlich Größenlimit, Schlüsselverteilung, Sync-Events,
-  Autorisierung und Anbindung an die Anwendung fehlt. Ein HTTPS-Dienst ist
-  für diesen Testtransport nicht mehr vorgesehen.
+  Manipulation und die maximale Dokumentgröße. Der Testclient überträgt
+  dieses Transportobjekt, den frischen Schlüssel, die Metadaten und eine
+  Gerätesignatur innerhalb einer Marmot-verschlüsselten NOSTR-Nachricht.
+  Die GUI konfiguriert 1 bis 16 MiB Originalgröße; 4 MiB ist der Standard.
+  Ein HTTPS-Dienst ist dafür nicht mehr vorgesehen.
 
-Vor Anschluss an die Anwendung fehlen insbesondere FHIR-Anbindung und
-Validierung der bestehenden Anwendung, Konflikt-UI, auditierte
-Nutzerauflösung und Restore, Geräte-Enrollment, Recovery,
-Missbrauchsbegrenzung und Anti-Entropie. Der Store
+Die Anwendung ist nun an den signierten kausalen Patienten-Store und die
+Feldprojektion angeschlossen. Eine getrennte, bestätigte Gerätefreigabe wird
+vor Annahme und erneut vor Versand geprüft. Unabhängige Feldänderungen
+konvergieren, parallele verschiedene Werte bleiben Konflikte. Der Testclient
+überträgt lokale Dokumente in der beschriebenen Form. Vor Produktionsfreigabe
+fehlen insbesondere die auditierte Nutzerauflösung, Restore, historische
+Policy-Wiederherstellung, Recovery, externe Dokumentablagen,
+Missbrauchsbegrenzung, Anti-Entropie und ein manueller Zwei-Windows-Test. Der Store
 vertraut den übergebenen Autorisierungs- und Projektor-Callbacks; er beweist
 keine Berechtigung und erzwingt deren Seiteneffektfreiheit nicht selbst.
-Dokumenttransport, weitere Ressourcen, Benutzeroberfläche und vollständiger
-Zwei-Windows-Test fehlen ebenfalls. Der bestehende `lifeledger.patient.v1`-
-Prototyp ist unverändert und implementiert diesen Vertrag nicht.
+Coverage, MedicationStatement und weitere Ressourcen sind noch nicht kausal
+angebunden. Der bestehende `lifeledger.patient.v1`-Empfangspfad bleibt nur
+für die Ablehnung beziehungsweise Altbestandsdiagnose erhalten; neue
+Patientenänderungen verwenden den Kausalgraphen.

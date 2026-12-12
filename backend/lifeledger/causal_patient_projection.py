@@ -97,8 +97,14 @@ def read_patient_projection(connection: Any, key: bytes, resource_id: str) -> di
         variants[field].append({"event_id": event_id, "value": value})
     return {
         "deleted": False,
-        "values": {field: items[0]["value"] for field, items in variants.items() if len(items) == 1},
-        "conflicts": {field: items for field, items in variants.items() if len(items) > 1},
+        "values": {
+            field: items[0]["value"] for field, items in variants.items()
+            if all(item["value"] == items[0]["value"] for item in items)
+        },
+        "conflicts": {
+            field: items for field, items in variants.items()
+            if any(item["value"] != items[0]["value"] for item in items)
+        },
         "pending": pending,
         "missing_parents": missing,
     }

@@ -9,6 +9,8 @@ Sync objects are versioned, idempotent and carry synthetic patients only.
 
 import json
 import hmac
+import base64
+import os
 import re
 import threading
 import uuid
@@ -18,11 +20,25 @@ from types import SimpleNamespace
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Response, status
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .crypto import decrypt_json, encrypt_json
 from . import causal_device_approval
 from .causal_device_identity import CausalDeviceIdentityError, CausalDeviceIdentityStore
+from .causal_patient_event import FIELDS
+from .causal_patient_projection import (
+    apply_patient_event, ensure_projection_schema, read_patient_projection,
+)
+from .causal_patient_store import (
+    create_local, ensure_schema as ensure_causal_schema, event_envelope,
+    receive as receive_causal, resource_heads,
+)
+from .document_blobs import (
+    TransferBlob, blob_path, export_transfer_blob, import_transfer_blob,
+)
+from .document_transfer_event import KIND as DOCUMENT_KIND
+from .document_transfer_event import sign as sign_document_event
+from .document_transfer_event import verify as verify_document_event
 from .marmot_bridge import MarmotBridge, MarmotHostError
 from .windows_key_wrapper import WindowsKeyWrapperError
 
@@ -51,6 +67,16 @@ CREATE TABLE IF NOT EXISTS nostr_sync_rejections (
 CREATE TABLE IF NOT EXISTS nostr_chat_messages (
     event_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, direction TEXT NOT NULL,
     created_at TEXT NOT NULL, sent_at TEXT, payload BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS causal_patient_sent (
+    event_id TEXT PRIMARY KEY, sent_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS nostr_document_outbox (
+    event_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, document_id TEXT NOT NULL,
+    created_at TEXT NOT NULL, sent_at TEXT, payload BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS nostr_document_inbox (
+    event_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, document_id TEXT NOT NULL,
+    received_at TEXT NOT NULL, payload BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS nostr_document_seen (
+    event_id TEXT PRIMARY KEY);
 """
 
 DEFAULT_RELAYS = (
@@ -63,11 +89,92 @@ RELAY_PATTERN = re.compile(r"^wss://[A-Za-z0-9.-]+(:\d{1,5})?(/[A-Za-z0-9._~/-]*
 LOOPBACK_PATTERN = re.compile(r"^ws://(127\.0\.0\.1|localhost)(:\d{1,5})?$")
 ID_PATTERN = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 SYNC_KIND = "lifeledger.patient.v1"
+CAUSAL_KIND = "lifeledger.causal.patient.v1"
 CHAT_KIND = "lifeledger.test-chat.v1"
 MAX_SYNC_BYTES = 60_000
 MAX_CHAT_BYTES = 4_096
+DEFAULT_DOCUMENT_MAX_MIB = 4
+MAX_DOCUMENT_MAX_MIB = 16
 
 _deps: SimpleNamespace | None = None
+
+
+def _local_causal_identity(session: Any, database_path: Path | None = None):
+    assert _deps is not None
+    selected = database_path or _deps.db_path
+    store = CausalDeviceIdentityStore(Path(f"{selected}.causal-device"), session.owner_id)
+    try:
+        return store.load()
+    except (OSError, ValueError, CausalDeviceIdentityError, WindowsKeyWrapperError) as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, "causal_identity_required") from exc
+
+
+def _patient_changes(resource: dict[str, Any]) -> dict[str, Any]:
+    names = resource.get("name") if isinstance(resource.get("name"), list) else []
+    official = next(
+        (item.get("text") for item in names
+         if isinstance(item, dict) and item.get("use") == "official"),
+        None,
+    )
+    result = {
+        "current_name": official,
+        "previous_names": [
+            item.get("text") for item in names
+            if isinstance(item, dict) and item.get("use") == "old"
+        ],
+        "birth_date": resource.get("birthDate"),
+        "gender": resource.get("gender"),
+        "telecom": resource.get("telecom") or [],
+        "addresses": resource.get("address") or [],
+    }
+    return {field: result[field] for field in FIELDS}
+
+
+def _project_patient(session: Any):
+    assert _deps is not None
+
+    def project(connection: Any, event: dict[str, Any]) -> None:
+        apply_patient_event(connection, session.key, event)
+        projection = read_patient_projection(connection, session.key, event["resource_id"])
+        if projection["deleted"]:
+            existing = connection.execute(
+                "SELECT payload FROM patients WHERE owner_id = ? AND resource_id = ?",
+                (session.owner_id, event["resource_id"]),
+            ).fetchone()
+            if existing:
+                resource = _deps.open_resource(
+                    session.key, "patients", event["resource_id"], existing["payload"]
+                )
+                resource["active"] = False
+                connection.execute(
+                    "UPDATE patients SET payload = ? WHERE owner_id = ? AND resource_id = ?",
+                    (_deps.seal_resource(
+                        session.key, "patients", event["resource_id"], resource
+                    ), session.owner_id, event["resource_id"]),
+                )
+            return
+        if projection["conflicts"]:
+            return
+        values = projection["values"]
+        if set(values) != FIELDS:
+            return
+        request = _deps.PatientCreate(
+            current_name=values["current_name"], previous_names=values["previous_names"],
+            birth_date=values["birth_date"], gender=values["gender"],
+            telecom=values["telecom"], addresses=values["addresses"], synthetic=True,
+        )
+        resource = _deps.build_patient_resource(request, event["resource_id"])
+        sealed = _deps.seal_resource(session.key, "patients", event["resource_id"], resource)
+        cursor = connection.execute(
+            "UPDATE patients SET payload = ? WHERE owner_id = ? AND resource_id = ?",
+            (sealed, session.owner_id, event["resource_id"]),
+        )
+        if cursor.rowcount == 0:
+            connection.execute(
+                "INSERT INTO patients(resource_id, owner_id, created_at, payload) VALUES (?, ?, ?, ?)",
+                (event["resource_id"], session.owner_id, _now(), sealed),
+            )
+    return project
 
 
 def _now() -> str:
@@ -78,6 +185,9 @@ def ensure_tables(connection: Any) -> None:
     for statement in DDL.split(";"):
         if statement.strip():
             connection.execute(statement)
+    causal_device_approval.ensure_schema(connection)
+    ensure_causal_schema(connection)
+    ensure_projection_schema(connection)
 
 
 def _state_get(connection: Any, key: str) -> str | None:
@@ -102,48 +212,97 @@ def _device_id(connection: Any) -> str:
 
 
 def record_local_change(
-    connection: Any, session: Any, patient_id: str, op: str, resource: dict[str, Any] | None
+    connection: Any, session: Any, patient_id: str, op: str,
+    resource: dict[str, Any] | None, *, database_path: Path | None = None,
 ) -> None:
-    """Queue a local patient change for encrypted transmission (when sync is on)."""
+    """Create a signed causal event and outbox item in the current transaction."""
     ensure_tables(connection)
     if _state_get(connection, "sync_enabled") != "1":
         return
-    row = connection.execute(
-        "SELECT rev FROM patient_sync WHERE owner_id = ? AND patient_id = ?",
-        (session.owner_id, patient_id),
-    ).fetchone()
-    base_rev = row["rev"] if row else 0
-    rev = base_rev + 1
-    connection.execute(
-        "INSERT INTO patient_sync(owner_id, patient_id, rev) VALUES (?, ?, ?) "
-        "ON CONFLICT(owner_id, patient_id) DO UPDATE SET rev = excluded.rev",
-        (session.owner_id, patient_id, rev),
-    )
-    event_id = str(uuid.uuid4())
-    payload = {
-        "v": 1,
-        "kind": SYNC_KIND,
-        "event_id": event_id,
-        "origin": _device_id(connection),
-        "patient_id": patient_id,
-        "op": op,
-        "rev": rev,
-        "base_rev": base_rev,
-        "resource": resource if op == "upsert" else None,
-        "synthetic": True,
-        "created_at": _now(),
-    }
-    connection.execute(
-        "INSERT INTO nostr_sync_outbox(event_id, owner_id, patient_id, created_at, payload) "
-        "VALUES (?, ?, ?, ?, ?)",
-        (
-            event_id,
-            session.owner_id,
-            patient_id,
-            payload["created_at"],
-            encrypt_json(session.key, payload, f"nostr_outbox:{event_id}".encode()),
+    identity = _local_causal_identity(session, database_path)
+    if not causal_device_approval.is_approved(connection, session.owner_id, {
+        "device_id": identity.device_id, "device_epoch": identity.device_epoch,
+    }):
+        raise HTTPException(status.HTTP_409_CONFLICT, "local_causal_device_not_approved")
+    projection = read_patient_projection(connection, session.key, patient_id)
+    before = projection["values"]
+    parents = resource_heads(connection, patient_id)
+    if op == "tombstone":
+        operation, changes = "tombstone", {}
+    elif not parents:
+        operation = "create"
+        changes = _patient_changes(resource or {})
+    else:
+        operation = "update"
+        current = _patient_changes(resource or {})
+        changes = {field: value for field, value in current.items() if before.get(field) != value}
+    if operation == "update" and not changes:
+        return
+    create_local(
+        connection, session.key, identity.private_key, identity.device_epoch,
+        patient_id, parents, operation, changes,
+        authorize=lambda event: causal_device_approval.is_approved(
+            connection, session.owner_id, event
         ),
+        project=_project_patient(session),
     )
+
+
+def record_document_change(
+    connection: Any, session: Any, resource: dict[str, Any], patient_id: str,
+    blobs_dir: Path, *, database_path: Path | None = None,
+) -> None:
+    """Re-encrypt and queue one local document within the configured transport limit."""
+    ensure_tables(connection)
+    if (
+        _state_get(connection, "sync_enabled") != "1"
+        or _state_get(connection, "document_sync_enabled") != "1"
+    ):
+        return
+    max_bytes = int(_state_get(connection, "document_sync_max_mib") or DEFAULT_DOCUMENT_MAX_MIB) * 1024 * 1024
+    attachment = resource["content"][0]["attachment"]
+    url = attachment.get("url")
+    if not isinstance(url, str) or not url.startswith("urn:lifeledger:blob:"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "document_blob_reference_required")
+    identity = _local_causal_identity(session, database_path)
+    if not causal_device_approval.is_approved(connection, session.owner_id, {
+        "device_id": identity.device_id, "device_epoch": identity.device_epoch,
+    }):
+        raise HTTPException(status.HTTP_409_CONFLICT, "local_causal_device_not_approved")
+    if attachment["size"] > max_bytes:
+        _state_set(connection, "document_sync_last_error", "document_exceeds_configured_limit")
+        return
+    transfer_directory = Path(f"{blobs_dir}.transfer")
+    transfer = export_transfer_blob(
+        blobs_dir, session.key, url.removeprefix("urn:lifeledger:blob:"),
+        transfer_directory,
+    )
+    transfer_path = blob_path(transfer_directory, transfer.object_id)
+    try:
+        ciphertext = transfer_path.read_bytes()
+    finally:
+        transfer_path.unlink(missing_ok=True)
+    metadata = json.loads(json.dumps(resource))
+    metadata_attachment = metadata["content"][0]["attachment"]
+    metadata_attachment.pop("url", None)
+    metadata_attachment.pop("data", None)
+    event = {
+        "version": 1, "kind": DOCUMENT_KIND, "event_id": str(uuid.uuid4()),
+        "device_id": identity.device_id, "device_epoch": identity.device_epoch,
+        "document_id": resource["id"], "patient_id": patient_id, "resource": metadata,
+        "object_id": transfer.object_id, "size": transfer.size, "sha256": transfer.sha256,
+        "transfer_key": base64.b64encode(transfer.key).decode("ascii"),
+        "ciphertext": base64.b64encode(ciphertext).decode("ascii"), "synthetic": True,
+    }
+    envelope = sign_document_event(event, identity.private_key)
+    event_id = event["event_id"]
+    connection.execute(
+        "INSERT INTO nostr_document_outbox(event_id, owner_id, document_id, created_at, payload) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (event_id, session.owner_id, resource["id"], _now(),
+         encrypt_json(session.key, envelope, f"nostr_document_outbox:{event_id}".encode())),
+    )
+    _state_set(connection, "document_sync_last_error", "")
 
 
 def _validate_event(event: Any) -> dict[str, Any]:
@@ -343,6 +502,10 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         model_config = ConfigDict(extra="forbid")
         mode: Annotated[str, StringConstraints(pattern=r"^(create|join)$")]
 
+    class DocumentSyncSettings(ReauthBase):
+        enabled: bool
+        max_mib: Annotated[int, Field(ge=1, le=MAX_DOCUMENT_MAX_MIB)]
+
     class ChatMessage(BaseModel):
         model_config = ConfigDict(extra="forbid")
         text: Annotated[str, StringConstraints(min_length=1, max_length=MAX_CHAT_BYTES)]
@@ -532,15 +695,31 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             mode = _state_get(connection, "sync_mode")
             group = _state_get(connection, "sync_group")
             pending = connection.execute(
-                "SELECT COUNT(*) AS n FROM nostr_sync_outbox WHERE sent_at IS NULL"
-            ).fetchone()["n"]
-            conflicts = connection.execute("SELECT COUNT(*) AS n FROM nostr_sync_conflicts").fetchone()["n"]
+                "SELECT COUNT(*) FROM causal_patient_outbox o LEFT JOIN causal_patient_sent s "
+                "ON s.event_id = o.event_id WHERE s.event_id IS NULL"
+            ).fetchone()[0]
+            conflicts = sum(
+                1 for row in connection.execute(
+                    "SELECT DISTINCT resource_id FROM causal_patient_events "
+                    "WHERE state = 'accepted'"
+                )
+                if read_patient_projection(connection, session.key, row[0])["conflicts"]
+            )
             rejected = connection.execute(
                 "SELECT COUNT(*) AS n FROM nostr_sync_rejections WHERE owner_id = ?",
                 (session.owner_id,),
             ).fetchone()["n"]
             last_error = _state_get(connection, "sync_last_error")
             last_run = _state_get(connection, "sync_last_run")
+            document_enabled = _state_get(connection, "document_sync_enabled") == "1"
+            document_max_mib = int(
+                _state_get(connection, "document_sync_max_mib") or DEFAULT_DOCUMENT_MAX_MIB
+            )
+            document_pending = connection.execute(
+                "SELECT COUNT(*) FROM nostr_document_outbox WHERE sent_at IS NULL "
+                "AND owner_id = ?", (session.owner_id,)
+            ).fetchone()[0]
+            document_last_error = _state_get(connection, "document_sync_last_error")
         return {
             "host_available": bridge.available(),
             "identity_configured": npub is not None,
@@ -555,7 +734,26 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 "last_run": last_run,
                 "last_error": last_error,
             },
+            "documents": {
+                "enabled": document_enabled,
+                "max_mib": document_max_mib,
+                "pending": document_pending,
+                "last_error": document_last_error,
+            },
         }
+
+    @app.post("/api/v1/nostr/documents/settings", tags=["NOSTR"])
+    def document_settings(request: DocumentSyncSettings, session: SessionDependency) -> dict[str, Any]:
+        reauth(session, request)
+        with transaction(db_path) as connection:
+            deps.check_session(connection, session)
+            ensure_tables(connection)
+            _state_set(connection, "document_sync_enabled", "1" if request.enabled else "0")
+            _state_set(connection, "document_sync_max_mib", str(request.max_mib))
+            deps.audit(connection, session.owner_id, session.key, "NOSTR_DOCUMENT_SETTINGS", {
+                "enabled": request.enabled, "max_mib": request.max_mib,
+            })
+        return {"enabled": request.enabled, "max_mib": request.max_mib}
 
     @app.post("/api/v1/nostr/identity/create", tags=["NOSTR"])
     def identity_create(request: IdentityCreate, session: SessionDependency, response: Response) -> dict[str, Any]:
@@ -747,8 +945,29 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
     @app.post("/api/v1/nostr/sync/enable", tags=["NOSTR"])
     def sync_enable(request: SyncEnable, session: SessionDependency) -> dict[str, Any]:
         authorize(session)
+        try:
+            identity = causal_identity_store(session).load()
+        except (OSError, ValueError, CausalDeviceIdentityError, WindowsKeyWrapperError) as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, "causal_identity_required") from exc
         with transaction(db_path) as connection:
             deps.authorize_resource(connection, session, "Patient", "read")
+            ensure_tables(connection)
+            local = connection.execute(
+                "SELECT device_id, device_epoch FROM causal_local_device WHERE owner_id = ?",
+                (session.owner_id,),
+            ).fetchone()
+            if local is None:
+                connection.execute(
+                    "INSERT INTO causal_local_device(owner_id, device_id, device_epoch) VALUES (?, ?, ?)",
+                    (session.owner_id, identity.device_id, identity.device_epoch),
+                )
+                connection.execute(
+                    "INSERT OR IGNORE INTO causal_device_approvals"
+                    "(owner_id, device_id, device_epoch, label, approved_at) VALUES (?, ?, ?, ?, ?)",
+                    (session.owner_id, identity.device_id, identity.device_epoch, "Local device", _now()),
+                )
+            elif local["device_id"] != identity.device_id or local["device_epoch"] != identity.device_epoch:
+                raise HTTPException(status.HTTP_409_CONFLICT, "causal_identity_mismatch")
         if request.mode == "create":
             group = host("sync.ensure_group")["group_id_hex"]
         else:
@@ -762,12 +981,15 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             if group:
                 _state_set(connection, "sync_group", group)
             for row in connection.execute(
-                "SELECT resource_id, payload FROM patients WHERE owner_id = ? AND resource_id NOT IN "
-                "(SELECT patient_id FROM patient_sync WHERE owner_id = ?)",
-                (session.owner_id, session.owner_id),
+                "SELECT resource_id, payload FROM patients WHERE owner_id = ?",
+                (session.owner_id,),
             ).fetchall():
                 resource = deps.open_resource(session.key, "patients", row["resource_id"], row["payload"])
-                record_local_change(connection, session, row["resource_id"], "upsert", resource)
+                if not resource_heads(connection, row["resource_id"]):
+                    record_local_change(
+                        connection, session, row["resource_id"], "upsert", resource,
+                        database_path=db_path,
+                    )
             deps.audit(connection, session.owner_id, session.key, "NOSTR_SYNC_ENABLED", {"mode": request.mode})
         return {"enabled": True, "mode": request.mode, "group_ready": group is not None}
 
@@ -789,6 +1011,84 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 (session.owner_id, group, message_order, _now()),
             )
 
+    def apply_pending_documents(session: Any) -> int:
+        applied = 0
+        transfer_directory = Path(f"{deps.blobs_dir}.received")
+        transfer_directory.mkdir(parents=True, exist_ok=True)
+        with transaction(db_path) as connection:
+            ensure_tables(connection)
+            rows = connection.execute(
+                "SELECT event_id, payload FROM nostr_document_inbox WHERE owner_id = ? "
+                "ORDER BY received_at, rowid", (session.owner_id,)
+            ).fetchall()
+            for row in rows:
+                envelope = decrypt_json(
+                    session.key, row["payload"],
+                    f"nostr_document_inbox:{row['event_id']}".encode(),
+                )
+                event = verify_document_event(envelope)
+                deps.authorize_resource(connection, session, "DocumentReference", "write")
+                if not causal_device_approval.is_approved(
+                    connection, session.owner_id, event
+                ):
+                    connection.execute(
+                        "DELETE FROM nostr_document_inbox WHERE event_id = ?",
+                        (row["event_id"],),
+                    )
+                    continue
+                patient = connection.execute(
+                    "SELECT 1 FROM patients WHERE owner_id = ? AND resource_id = ?",
+                    (session.owner_id, event["patient_id"]),
+                ).fetchone()
+                if patient is None:
+                    continue
+                existing = connection.execute(
+                    "SELECT 1 FROM document_references WHERE owner_id = ? AND resource_id = ?",
+                    (session.owner_id, event["document_id"]),
+                ).fetchone()
+                if existing:
+                    connection.execute(
+                        "DELETE FROM nostr_document_inbox WHERE event_id = ?", (row["event_id"],)
+                    )
+                    continue
+                ciphertext = base64.b64decode(event["ciphertext"], validate=True)
+                transfer = TransferBlob(
+                    event["object_id"], event["size"], event["sha256"],
+                    base64.b64decode(event["transfer_key"], validate=True),
+                )
+                transfer_path = blob_path(transfer_directory, transfer.object_id)
+                transfer_path.write_bytes(ciphertext)
+                local_id: str | None = None
+                try:
+                    local_id, digest = import_transfer_blob(
+                        transfer_path, transfer, deps.blobs_dir, session.key
+                    )
+                    if digest != event["sha256"]:
+                        raise ValueError("document_digest_mismatch")
+                    resource = json.loads(json.dumps(event["resource"]))
+                    resource["content"][0]["attachment"]["url"] = (
+                        "urn:lifeledger:blob:" + local_id
+                    )
+                    deps.record_resource(
+                        connection, session, "DocumentReference", event["document_id"],
+                        event["patient_id"], resource,
+                    )
+                    connection.execute(
+                        "DELETE FROM nostr_document_inbox WHERE event_id = ?",
+                        (row["event_id"],),
+                    )
+                    deps.audit(connection, session.owner_id, session.key, "NOSTR_DOCUMENT_APPLIED", {
+                        "resource_id": event["document_id"], "event_id": event["event_id"],
+                    })
+                    applied += 1
+                except BaseException:
+                    if local_id:
+                        blob_path(deps.blobs_dir, local_id).unlink(missing_ok=True)
+                    raise
+                finally:
+                    transfer_path.unlink(missing_ok=True)
+        return applied
+
     def _sync_once(session: Any) -> dict[str, Any]:
         with transaction(db_path) as connection:
             ensure_tables(connection)
@@ -806,14 +1106,27 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     _state_set(connection, "sync_group", group)
             with transaction(db_path) as connection:
                 pending = connection.execute(
-                    "SELECT event_id, payload FROM nostr_sync_outbox WHERE sent_at IS NULL "
-                    "AND owner_id = ? ORDER BY created_at, rowid", (session.owner_id,)
+                    "SELECT o.event_id FROM causal_patient_outbox o "
+                    "LEFT JOIN causal_patient_sent s ON s.event_id = o.event_id "
+                    "WHERE s.event_id IS NULL ORDER BY o.rowid"
                 ).fetchall()
                 if pending:
                     deps.authorize_resource(connection, session, "Patient", "read")
             for row in pending:
-                event = decrypt_json(session.key, row["payload"], f"nostr_outbox:{row['event_id']}".encode())
-                text = json.dumps(event, separators=(",", ":"), sort_keys=True)
+                with transaction(db_path) as connection:
+                    event = event_envelope(connection, session.key, row["event_id"])
+                device_event = event["event"]
+                with transaction(db_path) as connection:
+                    if not causal_device_approval.is_approved(
+                        connection, session.owner_id, device_event
+                    ):
+                        raise HTTPException(
+                            status.HTTP_409_CONFLICT, "local_causal_device_not_approved"
+                        )
+                text = json.dumps(
+                    {"kind": CAUSAL_KIND, "event": event["event"], "signature": event["signature"]},
+                    separators=(",", ":"), sort_keys=True,
+                )
                 if len(text.encode()) > MAX_SYNC_BYTES:
                     raise HTTPException(status.HTTP_409_CONFLICT, "sync_event_too_large")
                 with transaction(db_path) as connection:
@@ -823,7 +1136,43 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "sync_publish_failed")
                 with transaction(db_path) as connection:
                     connection.execute(
-                        "UPDATE nostr_sync_outbox SET sent_at = ? WHERE event_id = ?",
+                        "INSERT OR IGNORE INTO causal_patient_sent(event_id, sent_at) VALUES (?, ?)",
+                        (row["event_id"], _now()),
+                    )
+                summary["sent"] += 1
+            with transaction(db_path) as connection:
+                pending_documents = connection.execute(
+                    "SELECT event_id, payload FROM nostr_document_outbox WHERE sent_at IS NULL "
+                    "AND owner_id = ? ORDER BY created_at, rowid", (session.owner_id,)
+                ).fetchall()
+                document_max_bytes = (
+                    int(_state_get(connection, "document_sync_max_mib") or DEFAULT_DOCUMENT_MAX_MIB)
+                    * 1024 * 1024
+                )
+                document_enabled = _state_get(connection, "document_sync_enabled") == "1"
+            if pending_documents and not document_enabled:
+                raise HTTPException(status.HTTP_409_CONFLICT, "document_sync_not_enabled")
+            for row in pending_documents:
+                with transaction(db_path) as connection:
+                    deps.authorize_resource(connection, session, "DocumentReference", "read")
+                envelope = decrypt_json(
+                    session.key, row["payload"],
+                    f"nostr_document_outbox:{row['event_id']}".encode(),
+                )
+                event = verify_document_event(envelope)
+                if event["size"] > document_max_bytes:
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT, "document_exceeds_configured_limit"
+                    )
+                message = json.dumps(envelope, separators=(",", ":"), sort_keys=True)
+                sent = host("sync.send", {"group_id_hex": group, "payload": message})
+                if not sent.get("published"):
+                    raise HTTPException(
+                        status.HTTP_503_SERVICE_UNAVAILABLE, "sync_publish_failed"
+                    )
+                with transaction(db_path) as connection:
+                    connection.execute(
+                        "UPDATE nostr_document_outbox SET sent_at = ? WHERE event_id = ?",
                         (_now(), row["event_id"]),
                     )
                 summary["sent"] += 1
@@ -853,9 +1202,79 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     continue
                 try:
                     text = message["plaintext"]
+                    event = json.loads(text)
+                    if isinstance(event, dict) and event.get("event", {}).get("kind") == DOCUMENT_KIND:
+                        with transaction(db_path) as connection:
+                            max_bytes = int(
+                                _state_get(connection, "document_sync_max_mib")
+                                or DEFAULT_DOCUMENT_MAX_MIB
+                            ) * 1024 * 1024
+                            enabled = _state_get(connection, "document_sync_enabled") == "1"
+                        if not enabled:
+                            raise ValueError("document_sync_not_enabled")
+                        if len(text.encode()) > (max_bytes * 4 // 3) + 32_768:
+                            raise ValueError("too_large")
+                        document_event = verify_document_event(event)
+                        if document_event["size"] > max_bytes:
+                            raise ValueError("document_exceeds_configured_limit")
+                        with transaction(db_path) as connection:
+                            deps.authorize_resource(connection, session, "DocumentReference", "write")
+                            if not causal_device_approval.is_approved(
+                                connection, session.owner_id, document_event
+                            ):
+                                raise PermissionError("document_device_not_approved")
+                            seen = connection.execute(
+                                "SELECT 1 FROM nostr_document_seen WHERE event_id = ?",
+                                (document_event["event_id"],),
+                            ).fetchone()
+                            if seen:
+                                continue
+                            connection.execute(
+                                "INSERT INTO nostr_document_seen(event_id) VALUES (?)",
+                                (document_event["event_id"],),
+                            )
+                            connection.execute(
+                                "INSERT INTO nostr_document_inbox"
+                                "(event_id, owner_id, document_id, received_at, payload) "
+                                "VALUES (?, ?, ?, ?, ?)",
+                                (document_event["event_id"], session.owner_id,
+                                 document_event["document_id"], _now(),
+                                 encrypt_json(
+                                     session.key, event,
+                                     f"nostr_document_inbox:{document_event['event_id']}".encode(),
+                                 )),
+                            )
+                        summary["applied"] += apply_pending_documents(session)
+                        continue
+                    if isinstance(event, dict) and event.get("kind") == CAUSAL_KIND:
+                        if len(text.encode()) > MAX_SYNC_BYTES:
+                            raise ValueError("too_large")
+                        envelope = {"event": event["event"], "signature": event["signature"]}
+                        with transaction(db_path) as connection:
+                            deps.authorize_resource(connection, session, "Patient", "write")
+                            outcome = receive_causal(
+                                connection, session.key, envelope,
+                                authorize=lambda item: causal_device_approval.is_approved(
+                                    connection, session.owner_id, item
+                                ),
+                                project=_project_patient(session),
+                            )
+                            if outcome == "accepted":
+                                deps.audit(
+                                    connection, session.owner_id, session.key,
+                                    "CAUSAL_SYNC_APPLIED", {
+                                        "resource_type": "Patient",
+                                        "resource_id": envelope["event"]["resource_id"],
+                                        "event_id": envelope["event"]["event_id"],
+                                    },
+                                )
+                        if outcome == "accepted":
+                            summary["applied"] += 1
+                        else:
+                            summary["ignored"] += 1
+                        continue
                     if len(text.encode()) > MAX_SYNC_BYTES:
                         raise ValueError("too_large")
-                    event = json.loads(text)
                     if isinstance(event, dict) and event.get("kind") == CHAT_KIND:
                         if (
                             event.get("v") != 1 or event.get("synthetic") is not True
@@ -890,7 +1309,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     record_rejection(session, group, message_order)
                     summary["rejected"] += 1
                     continue
-                except (ValueError, KeyError, TypeError):
+                except (ValueError, KeyError, TypeError, PermissionError):
                     record_rejection(session, group, message_order)
                     summary["rejected"] += 1
                     continue
@@ -900,6 +1319,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     summary["conflicts"] += 1
                 else:
                     summary["ignored"] += 1
+            summary["applied"] += apply_pending_documents(session)
             with transaction(db_path) as connection:
                 _state_set(connection, "sync_cursor", str(newest))
                 _state_set(connection, "sync_last_run", _now())
@@ -920,32 +1340,27 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         no_store(response)
         with transaction(db_path) as connection:
             ensure_tables(connection)
-            rows = connection.execute(
-                "SELECT conflict_id, patient_id, created_at, payload FROM nostr_sync_conflicts "
-                "WHERE owner_id = ? ORDER BY created_at", (session.owner_id,)
-            ).fetchall()
             result = []
-            for row in rows:
-                event = decrypt_json(session.key, row["payload"], f"nostr_conflict:{row['conflict_id']}".encode())
-                patient = connection.execute(
-                    "SELECT payload FROM patients WHERE owner_id = ? AND resource_id = ?",
-                    (session.owner_id, row["patient_id"]),
-                ).fetchone()
-                local = (
-                    deps.open_resource(session.key, "patients", row["patient_id"], patient["payload"])
-                    if patient else {}
+            resource_ids = [
+                row[0] for row in connection.execute(
+                    "SELECT DISTINCT resource_id FROM causal_patient_events WHERE state = 'accepted'"
                 )
-                incoming = event["resource"] if event["op"] == "upsert" else {"active": False}
-                fields = ("active",) if event["op"] == "tombstone" else (
-                    "active", "name", "birthDate", "gender", "telecom", "address",
-                )
+            ]
+            for resource_id in resource_ids:
+                projection = read_patient_projection(connection, session.key, resource_id)
+                if not projection["conflicts"]:
+                    continue
                 differences = [
-                    {"field": field, "local": local.get(field), "incoming": incoming.get(field)}
-                    for field in fields if local.get(field) != incoming.get(field)
+                    {
+                        "field": field,
+                        "local": projection["values"].get(field),
+                        "incoming": variants,
+                    }
+                    for field, variants in projection["conflicts"].items()
                 ]
                 result.append({
-                    "conflict_id": row["conflict_id"], "patient_id": row["patient_id"],
-                    "created_at": row["created_at"], "op": event["op"], "rev": event["rev"],
-                    "base_rev": event["base_rev"], "differences": differences,
+                    "conflict_id": resource_id, "patient_id": resource_id,
+                    "created_at": _now(), "op": "update", "rev": 0, "base_rev": 0,
+                    "differences": differences,
                 })
             return result

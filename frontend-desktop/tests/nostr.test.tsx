@@ -112,6 +112,21 @@ test("queues a custom test message and starts synchronization", async () => {
   });
 });
 
+test("configures encrypted Nostr document size after fresh authentication", async () => {
+  const proof = setup(true);
+  const checkbox = await screen.findByLabelText("Dokumenttransport aktivieren");
+  fireEvent.click(checkbox);
+  fireEvent.change(screen.getByLabelText("Maximale Originalgröße (MiB)"), { target: { value: "8" } });
+  fireEvent.click(screen.getByRole("button", { name: "Dokumenteinstellungen speichern" }));
+  await waitFor(() => {
+    const request = mocks.api.mock.calls.find((call) => call[0] === "/nostr/documents/settings");
+    expect(JSON.parse(request![1].body)).toEqual({
+      password: "pw", code: "123456", enabled: true, max_mib: 8,
+    });
+  });
+  expect(proof).toHaveBeenCalledOnce();
+});
+
 test("revoking another device asks for confirmation and fresh proof", async () => {
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
   const proof = setup(true);

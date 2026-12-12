@@ -1,10 +1,13 @@
 import hashlib
 import io
+import json
 import os
 import uuid
 from dataclasses import replace
+import base64
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from lifeledger.document_blobs import (
     MAX_DOCUMENT_BYTES,
@@ -16,6 +19,7 @@ from lifeledger.document_blobs import (
     verify_blob,
     write_blob,
 )
+from lifeledger.document_transfer_event import KIND, canonical_event, public_id, sign, verify
 
 
 def test_blob_round_trip_encrypts_content_and_uses_opaque_name(tmp_path):
@@ -110,6 +114,37 @@ def test_transfer_blob_round_trip_between_distinct_local_keys(tmp_path):
     assert read_blob(destination, destination_key, local_id) == content
     with pytest.raises(BlobIntegrityError):
         read_blob(destination, source_key, local_id)
+
+
+def test_document_transport_envelope_rejects_tampering():
+    identity = Ed25519PrivateKey.generate()
+    content = b"synthetic"
+    document_id, patient_id = str(uuid.uuid4()), str(uuid.uuid4())
+    digest = hashlib.sha256(content).digest()
+    envelope = sign({
+        "version": 1, "kind": KIND, "event_id": str(uuid.uuid4()),
+        "device_id": public_id(identity), "device_epoch": str(uuid.uuid4()),
+        "document_id": document_id, "patient_id": patient_id,
+        "resource": {
+            "resourceType": "DocumentReference", "id": document_id, "status": "current",
+            "subject": {"reference": f"Patient/{patient_id}"}, "content": [{"attachment": {
+                "contentType": "text/plain", "size": len(content),
+                "hash": base64.b64encode(digest).decode(),
+            }}], "extension": [
+                {"url": "urn:lifeledger:synthetic-data", "valueBoolean": True},
+            ],
+        },
+        "object_id": str(uuid.uuid4()), "size": len(content), "sha256": hashlib.sha256(content).hexdigest(),
+        "transfer_key": base64.b64encode(os.urandom(32)).decode(),
+        "ciphertext": base64.b64encode(os.urandom(len(content) + 61)).decode(),
+        "synthetic": True,
+    }, identity)
+    event = envelope["event"]
+    assert canonical_event(event) == canonical_event(verify(envelope))
+    altered = json.loads(json.dumps(envelope))
+    altered["event"]["resource"]["content"][0]["attachment"]["title"] = "tampered"
+    with pytest.raises(ValueError, match="signature"):
+        verify(altered)
 
 
 @pytest.mark.parametrize("failure", ["key", "ciphertext", "tag", "truncated", "object_id", "digest"])

@@ -4114,7 +4114,10 @@ def create_app(
         with transaction(db_path) as connection:
             _authorize(connection, session, "Patient", "write")
             _record_resource(connection, session, "Patient", patient_id, None, resource)
-            nostr_sync.record_local_change(connection, session, patient_id, "upsert", resource)
+            nostr_sync.record_local_change(
+                connection, session, patient_id, "upsert", resource,
+                database_path=db_path,
+            )
         return _patient_dto(resource)
 
     @app.get(
@@ -4200,7 +4203,10 @@ def create_app(
             })
             _outbox(connection, session.owner_id, session.key, "fhir.updated.v1", patient_id)
             if resource != existing:
-                nostr_sync.record_local_change(connection, session, patient_id, "upsert", resource)
+                nostr_sync.record_local_change(
+                    connection, session, patient_id, "upsert", resource,
+                    database_path=db_path,
+                )
         return _patient_dto(resource)
 
     @app.delete(
@@ -4233,7 +4239,10 @@ def create_app(
                     "resource_id": patient_id,
                 })
                 _outbox(connection, session.owner_id, session.key, "fhir.deleted.v1", patient_id)
-                nostr_sync.record_local_change(connection, session, patient_id, "tombstone", None)
+                nostr_sync.record_local_change(
+                    connection, session, patient_id, "tombstone", None,
+                    database_path=db_path,
+                )
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.post(
@@ -4495,6 +4504,10 @@ def create_app(
             stored = store_document_blob(resource, session.key)
             _record_resource(
                 connection, session, "DocumentReference", document_id, patient_id, stored
+            )
+            nostr_sync.record_document_change(
+                connection, session, stored, patient_id, blobs_dir,
+                database_path=db_path,
             )
         return stored
 
@@ -6176,6 +6189,8 @@ def create_app(
         transaction=transaction,
         db_path=db_path,
         identity_path=identity_path,
+        blobs_dir=blobs_dir,
+        record_resource=_record_resource,
     ))
     return app
 

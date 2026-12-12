@@ -73,6 +73,37 @@ def _aad(event_id: str) -> bytes:
     return f"causal_patient_event:{event_id}".encode("ascii")
 
 
+def event_envelope(connection: Any, key: bytes, event_id: str) -> dict[str, Any]:
+    """Load and verify one stored accepted event without exposing decrypted storage."""
+    _transaction_required(connection)
+    row = connection.execute(
+        "SELECT payload FROM causal_patient_events WHERE event_id = ?", (event_id,)
+    ).fetchone()
+    if row is None:
+        raise KeyError(event_id)
+    envelope = decrypt_json(key, row[0], _aad(event_id))
+    verify_event(envelope)
+    return envelope
+
+
+def resource_heads(connection: Any, resource_id: str) -> list[str]:
+    """Return accepted leaf event IDs; unresolved parents remain outside the set."""
+    _transaction_required(connection)
+    return [
+        row[0] for row in connection.execute(
+            """SELECT e.event_id FROM causal_patient_events e
+               WHERE e.resource_id = ? AND e.state = 'accepted'
+                 AND NOT EXISTS (
+                   SELECT 1 FROM causal_patient_parents p
+                   JOIN causal_patient_events child ON child.event_id = p.event_id
+                   WHERE p.parent_id = e.event_id AND child.state = 'accepted'
+                 )
+               ORDER BY e.event_id""",
+            (resource_id,),
+        )
+    ]
+
+
 def _quarantine(connection: Any, event_id: str, canonical: bytes, reason: str) -> None:
     connection.execute(
         "INSERT OR IGNORE INTO causal_patient_quarantine(event_id, digest, reason) VALUES (?, ?, ?)",

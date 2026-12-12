@@ -43,8 +43,8 @@ export function CausalDevices({ locale, token, securityProof }: {
   return <section>
     <h4>{de ? "Separate Freigabe für kausale Geräte (experimentell)" : "Separate causal device approval (experimental)"}</h4>
     <p className="warning" role="note">{de
-      ? "Diese Freigabe ist unabhängig von der Marmot-Kopplung. Der kausale Sync ist noch nicht angeschlossen. Vergleiche Schlüssel, Epoch und Fingerabdruck über einen vertrauenswürdigen zweiten Kanal; gib nur selbst überprüfte Geräte frei."
-      : "This approval is independent of Marmot pairing. Causal sync is not connected yet. Compare the key, epoch and fingerprint over a trusted separate channel; approve only devices you have verified."}</p>
+      ? "Diese Freigabe ist unabhängig von der Marmot-Kopplung und schützt den kausalen Sync. Vergleiche Schlüssel, Epoch und Fingerabdruck über einen vertrauenswürdigen zweiten Kanal; gib nur selbst überprüfte Geräte frei."
+      : "This approval is independent of Marmot pairing and authorizes causal sync. Compare the key, epoch and fingerprint over a trusted separate channel; approve only devices you have verified."}</p>
     {error && <p className="error" role="alert">{error}</p>}
     {data && (data.local ? <div>
       <p>{de ? "Dieses Gerät" : "This device"}</p>
