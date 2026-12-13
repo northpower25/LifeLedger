@@ -343,7 +343,13 @@ export function NostrSettings({ locale, token, securityProof, reauthFields, onSy
     </details>
 
     {pairingOpen && <Modal title={de ? "Eigenes Gerät koppeln" : "Pair own device"} onClose={() => setPairingOpen(false)}>
-      <DevicePairing locale={locale} token={token} securityProof={securityProof} onPaired={refresh} />
+      <DevicePairing
+        locale={locale}
+        token={token}
+        securityProof={securityProof}
+        reauthFields={reauthFields}
+        onPaired={refresh}
+      />
     </Modal>}
   </div>;
 }

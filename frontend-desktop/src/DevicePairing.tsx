@@ -1,6 +1,6 @@
 import { QRCodeSVG } from "qrcode.react";
 import jsQR from "jsqr";
-import { useEffect, useRef, useState } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { Locale } from "./i18n";
 
@@ -14,10 +14,11 @@ type PendingInvite = {
   group_id_hex: string; welcomer_npub: string; welcomer_account_id_hex: string;
 };
 
-export function DevicePairing({ locale, token, securityProof, onPaired }: {
+export function DevicePairing({ locale, token, securityProof, reauthFields, onPaired }: {
   locale: Locale;
   token: string;
   securityProof: () => Promise<Record<string, unknown>>;
+  reauthFields: ReactNode;
   onPaired: () => Promise<void>;
 }) {
   const de = locale === "de";
@@ -253,6 +254,7 @@ export function DevicePairing({ locale, token, securityProof, onPaired }: {
       <button type="button" className={step === "incoming" ? "active" : ""} onClick={() => setStep("incoming")}>{de ? "3. Einladung" : "3. Invitation"}</button>
     </nav>
     {error && <p className="error" role="alert">{error}</p>}
+    <div className="pairing-auth">{reauthFields}</div>
     {step === "show" && <div className="pairing-step">
       <h3>{de ? "Dieses Gerät dem anderen Gerät zeigen" : "Show this device to the other device"}</h3>
       <p>{de ? "Auf dem bereits gekoppelten Gerät den QR scannen, Fingerabdruck vergleichen und mit MFA freigeben." : "Scan with the already paired device, compare the fingerprint and approve with MFA."}</p>

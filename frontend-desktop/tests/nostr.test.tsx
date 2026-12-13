@@ -106,12 +106,23 @@ test("relay status check updates the displayed relay state", async () => {
 });
 
 test("shows device status, version and lifecycle in one table", async () => {
-  setup(true);
+  const proof = setup(true);
   expect(await screen.findByText("Verbundene Geräte")).toBeTruthy();
   expect(await screen.findByText(/Laptop/)).toBeTruthy();
   expect(await screen.findByText(/Zweiter Rechner/)).toBeTruthy();
   expect((screen.getByRole("checkbox", { name: "Testnachricht an Zweiter Rechner" }) as HTMLInputElement).checked).toBe(true);
   expect(screen.getAllByRole("button", { name: "Gerät entkoppeln und Freigabe widerrufen" })).toHaveLength(1);
+  vi.spyOn(window, "prompt").mockReturnValue("Mein Laptop");
+  fireEvent.click(screen.getByRole("button", { name: "Gerät umbenennen Laptop" }));
+  await waitFor(() => {
+    const request = mocks.api.mock.calls.find(([path]) => path === "/nostr/causal/devices/rename");
+    expect(JSON.parse(request![1].body)).toEqual({
+      password: "pw", code: "123456", label: "Mein Laptop",
+      device_id: "a".repeat(64),
+      device_epoch: "00000000-0000-4000-8000-000000000001",
+    });
+  });
+  expect(proof).toHaveBeenCalledOnce();
 });
 
 test("separates causal fingerprint approval from Marmot pairing", async () => {

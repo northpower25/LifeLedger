@@ -637,6 +637,11 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         device_epoch: Annotated[str, StringConstraints(min_length=36, max_length=36)]
         slot_id_hex: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
 
+    class CausalDeviceRename(ReauthBase):
+        device_id: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+        device_epoch: Annotated[str, StringConstraints(min_length=36, max_length=36)]
+        label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+
     class SyncEnable(BaseModel):
         model_config = ConfigDict(extra="forbid")
         mode: Annotated[str, StringConstraints(pattern=r"^(create|join)$")]
@@ -678,7 +683,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         signature: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{128}$")]
 
     class PairingInvite(ReauthBase):
-        offer: PairingOffer
+        offer: dict[str, Any]
         fingerprint: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
         label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
         approval: Literal["approved"] = "approved"
@@ -762,9 +767,11 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 connection.execute(
                     "INSERT INTO causal_device_approvals"
                     "(owner_id, device_id, device_epoch, label, status, "
-                    "created_at, approved_at) VALUES (?, ?, ?, ?, 'approved', ?, ?)",
+                    "created_at, approved_at, capabilities) "
+                    "VALUES (?, ?, ?, ?, 'approved', ?, ?, ?)",
                     (session.owner_id, identity.device_id, identity.device_epoch,
-                     "Local device", _now(), _now()),
+                     "Local device", _now(), _now(),
+                     json.dumps({**local_manifest(), "observed_at": _now()})),
                 )
                 deps.audit(connection, session.owner_id, session.key, "CAUSAL_DEVICE_CREATED", {
                     "device_id": identity.device_id, "device_epoch": identity.device_epoch,
@@ -999,10 +1006,15 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
     def pairing_invite(request: PairingInvite, session: SessionDependency) -> dict[str, Any]:
         reauth(session, request)
         ensure_pairing_identities(session)
-        verify_pairing_offer(request.offer)
-        if not hmac.compare_digest(request.fingerprint, request.offer.fingerprint):
+        try:
+            offer = PairingOffer.model_validate(request.offer)
+        except ValueError as exc:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY, "invalid_pairing_offer"
+            ) from exc
+        verify_pairing_offer(offer)
+        if not hmac.compare_digest(request.fingerprint, offer.fingerprint):
             raise HTTPException(status.HTTP_409_CONFLICT, "pairing_fingerprint_mismatch")
-        offer = request.offer
         if offer.protocol_max < PROTOCOL_MIN or offer.protocol_min > PROTOCOL_MAX:
             raise HTTPException(status.HTTP_409_CONFLICT, "incompatible_pairing_protocol")
         group_id = offer.group_id_hex
@@ -1163,15 +1175,42 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 "SELECT device_id, device_epoch FROM causal_local_device WHERE owner_id = ?",
                 (session.owner_id,),
             ).fetchone()
-            if local:
-                try:
-                    protected = causal_identity_store(session).load()
-                except (OSError, ValueError, CausalDeviceIdentityError, WindowsKeyWrapperError) as exc:
+            protected = None
+            try:
+                protected = causal_identity_store(session).load()
+            except FileNotFoundError:
+                if local is not None:
                     raise HTTPException(
                         status.HTTP_409_CONFLICT, "causal_identity_unavailable"
-                    ) from exc
-                if protected.device_id != local["device_id"] or protected.device_epoch != local["device_epoch"]:
+                    )
+            except (OSError, ValueError, CausalDeviceIdentityError, WindowsKeyWrapperError) as exc:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "causal_identity_unavailable"
+                ) from exc
+            if protected:
+                if local and (
+                    protected.device_id != local["device_id"]
+                    or protected.device_epoch != local["device_epoch"]
+                ):
                     raise HTTPException(status.HTTP_409_CONFLICT, "causal_identity_mismatch")
+                if local is None:
+                    connection.execute(
+                        "INSERT INTO causal_local_device"
+                        "(owner_id, device_id, device_epoch) VALUES (?, ?, ?)",
+                        (session.owner_id, protected.device_id, protected.device_epoch),
+                    )
+                    connection.execute(
+                        "INSERT OR IGNORE INTO causal_device_approvals"
+                        "(owner_id, device_id, device_epoch, label, status, "
+                        "created_at, approved_at, capabilities) VALUES (?, ?, ?, ?, 'approved', ?, ?, ?)",
+                        (session.owner_id, protected.device_id, protected.device_epoch,
+                         "Local device", _now(), _now(),
+                         json.dumps({**local_manifest(), "observed_at": _now()})),
+                    )
+                    local = {
+                        "device_id": protected.device_id,
+                        "device_epoch": protected.device_epoch,
+                    }
             rows = connection.execute(
                 "SELECT device_id, device_epoch, label, status, created_at, approved_at, "
                 "revoked_at, last_seen_at, capabilities "
@@ -1197,29 +1236,44 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         return {"local": identity, "devices": devices}
 
     @app.post("/api/v1/nostr/causal/identity", tags=["NOSTR"])
-    def causal_identity_create(request: ReauthBase, session: SessionDependency) -> dict[str, str]:
+    def causal_identity_create(request: ReauthBase, session: SessionDependency) -> dict[str, Any]:
         reauth(session, request)
         with transaction(db_path) as connection:
             deps.check_session(connection, session)
             causal_device_approval.ensure_schema(connection)
-            if connection.execute(
+            existing = connection.execute(
                 "SELECT 1 FROM causal_local_device WHERE owner_id = ?", (session.owner_id,)
-            ).fetchone():
-                raise HTTPException(status.HTTP_409_CONFLICT, "causal_identity_already_exists")
+            ).fetchone()
+            if existing:
+                try:
+                    identity = causal_identity_store(session).load()
+                except (OSError, ValueError, CausalDeviceIdentityError, WindowsKeyWrapperError) as exc:
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT, "causal_identity_unavailable"
+                    ) from exc
+                return {
+                    "device_id": identity.device_id,
+                    "device_epoch": identity.device_epoch,
+                    "fingerprint": causal_device_approval.fingerprint(
+                        identity.device_id, identity.device_epoch
+                    ),
+                    "existing": True,
+                }
             try:
                 identity = causal_identity_store(session).create()
-            except FileExistsError as exc:
-                raise HTTPException(status.HTTP_409_CONFLICT, "causal_identity_file_exists") from exc
+            except FileExistsError:
+                identity = causal_identity_store(session).load()
             connection.execute(
                 "INSERT INTO causal_local_device(owner_id, device_id, device_epoch) VALUES (?, ?, ?)",
                 (session.owner_id, identity.device_id, identity.device_epoch),
             )
             connection.execute(
                 "INSERT INTO causal_device_approvals"
-                "(owner_id, device_id, device_epoch, label, status, created_at, approved_at) "
-                "VALUES (?, ?, ?, ?, 'approved', ?, ?)",
+                "(owner_id, device_id, device_epoch, label, status, created_at, "
+                "approved_at, capabilities) VALUES (?, ?, ?, ?, 'approved', ?, ?, ?)",
                 (session.owner_id, identity.device_id, identity.device_epoch, "Local device",
-                 _now(), _now()),
+                 _now(), _now(),
+                 json.dumps({**local_manifest(), "observed_at": _now()})),
             )
             deps.audit(connection, session.owner_id, session.key, "CAUSAL_DEVICE_CREATED", {
                 "device_id": identity.device_id, "device_epoch": identity.device_epoch,
@@ -1228,6 +1282,28 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             "device_id": identity.device_id, "device_epoch": identity.device_epoch,
             "fingerprint": causal_device_approval.fingerprint(identity.device_id, identity.device_epoch),
         }
+
+    @app.post("/api/v1/nostr/causal/devices/rename", tags=["NOSTR"])
+    def causal_device_rename(
+        request: CausalDeviceRename, session: SessionDependency
+    ) -> dict[str, str]:
+        reauth(session, request)
+        with transaction(db_path) as connection:
+            deps.check_session(connection, session)
+            causal_device_approval.ensure_schema(connection)
+            cursor = connection.execute(
+                "UPDATE causal_device_approvals SET label = ? "
+                "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
+                (request.label, session.owner_id, request.device_id, request.device_epoch),
+            )
+            if cursor.rowcount != 1:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "causal_device_not_found")
+            deps.audit(connection, session.owner_id, session.key, "CAUSAL_DEVICE_RENAMED", {
+                "device_id": request.device_id,
+                "device_epoch": request.device_epoch,
+                "label": request.label,
+            })
+        return {"status": "renamed", "label": request.label}
 
     @app.post("/api/v1/nostr/causal/devices/approve", tags=["NOSTR"])
     def causal_device_approve(request: CausalDeviceApproval, session: SessionDependency) -> dict[str, str]:

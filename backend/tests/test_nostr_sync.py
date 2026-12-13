@@ -189,17 +189,30 @@ def test_causal_fingerprint_approval_requires_reauth_and_cannot_reapprove_revoke
     assert a.get("/api/v1/nostr/causal/devices").json()["local"] is None
     assert a.post("/api/v1/nostr/causal/identity", json={"password": PASSWORD, "code": "000000"}).status_code == 401
     local = a.post("/api/v1/nostr/causal/identity", json=GOOD)
+    local_identity = local.json()
     remote = b.post("/api/v1/nostr/causal/identity", json=GOOD)
     assert local.status_code == remote.status_code == 200
     remote_identity = remote.json()
     assert remote_identity["fingerprint"] == fingerprint(remote_identity["device_id"], remote_identity["device_epoch"])
-    assert a.post("/api/v1/nostr/causal/identity", json=GOOD).status_code == 409
+    repeated = a.post("/api/v1/nostr/causal/identity", json=GOOD)
+    assert repeated.status_code == 200
+    assert repeated.json()["device_id"] == local_identity["device_id"]
     request = {**GOOD, **remote_identity, "label": "Laptop"}
     assert a.post("/api/v1/nostr/causal/devices/approve", json={**request, "code": "000000"}).status_code == 401
     assert a.post("/api/v1/nostr/causal/devices/approve", json={**request, "fingerprint": "0" * 64}).status_code == 409
     assert len(a.get("/api/v1/nostr/causal/devices").json()["devices"]) == 1
     assert a.post("/api/v1/nostr/causal/devices/approve", json=request).status_code == 200
     assert a.post("/api/v1/nostr/causal/devices/approve", json=request).status_code == 409
+
+    renamed = a.post("/api/v1/nostr/causal/devices/rename", json={
+        **GOOD, "device_id": local_identity["device_id"],
+        "device_epoch": local_identity["device_epoch"], "label": "Mein Laptop",
+    })
+    assert renamed.status_code == 200
+    assert next(
+        item for item in a.get("/api/v1/nostr/causal/devices").json()["devices"]
+        if item["device_id"] == local_identity["device_id"]
+    )["label"] == "Mein Laptop"
     with transaction(a.app.state.database_path, a.app.state.sessions.active_key()) as connection:
         owner_id = connection.execute("SELECT owner_id FROM causal_local_device").fetchone()[0]
         assert is_approved(connection, owner_id, remote_identity)
@@ -894,6 +907,21 @@ def test_pairing_offer_creates_both_local_identities_in_one_reauthentication(tmp
     assert devices["local"]["device_epoch"] == offered.json()["device_epoch"]
 
 
+def test_causal_device_listing_repairs_orphaned_identity_rows(tmp_path):
+    client = make_device(tmp_path, "repair")
+    identity = client.post("/api/v1/nostr/causal/identity", json=GOOD).json()
+    with transaction(client.app.state.database_path, client.app.state.sessions.active_key()) as connection:
+        connection.execute("DELETE FROM causal_device_approvals")
+        connection.execute("DELETE FROM causal_local_device")
+    repaired = client.get("/api/v1/nostr/causal/devices")
+    assert repaired.status_code == 200
+    assert repaired.json()["local"]["device_id"] == identity["device_id"]
+    assert next(
+        item for item in repaired.json()["devices"]
+        if item["device_id"] == identity["device_id"]
+    )["status"] == "approved"
+
+
 def test_bootstrap_first_device_without_existing_nostr_identity(tmp_path):
     client = make_device(tmp_path, "first")
     assert client.get("/api/v1/nostr/status").json()["identity_configured"] is False
@@ -950,6 +978,25 @@ def test_pairing_invite_rejects_tampered_or_stale_signed_offer(tmp_path):
     })
     assert replay.status_code == 409
     assert replay.json()["detail"] == "pairing_offer_already_used"
+    reported_payload = {
+        "version": 1, "nonce": "b47919130780455b939ab79bde424eea",
+        "npub": "npub1ku5jvdak5gucsytflqveu5vca6zfxammjwqham6s96qd7yl67ysqcjwya6",
+        "group_id_hex": None,
+        "device_id": "b59095513bd73aa7e6e11da3a8e4da95a11e2e23541ef4c778c16d8e391b6e3a",
+        "device_epoch": "fdf067f3-3c81-4221-9e54-565b00252f8b",
+        "fingerprint": "8e45703d2e7ec837e588c7321f480293a04c1f8d6272708e6ead94e8933b12b6",
+        "app_version": "0.1.2", "protocol_min": 1, "protocol_max": 1,
+        "created_at": "2026-12-13T12:32:43+00:00",
+        "expires_at": "2026-12-13T12:37:43+00:00",
+        "signature": "642e907ad60cd56c3bef45ec67159e764498aee6e6458cc7531510b2ce1b8645a237f813d7ab3965bb6752937320d0813249268b75662f585073622041c1c700",
+    }
+    parsed = a.post("/api/v1/nostr/pairing/invite", json={
+        **GOOD, "offer": reported_payload,
+        "fingerprint": reported_payload["fingerprint"],
+        "label": "Reported device", "approval": "approved",
+    })
+    assert parsed.status_code == 400
+    assert parsed.json()["detail"] == "invalid_pairing_offer"
 
 
 def test_pairing_directional_full_import_transfers_history_only_after_decision(tmp_path):

@@ -3430,11 +3430,59 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Causal Identity Create Api V1 Nostr Causal Identity Post"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/nostr/causal/devices/rename": {
+      "post": {
+        "tags": [
+          "NOSTR"
+        ],
+        "summary": "Causal Device Rename",
+        "operationId": "causal_device_rename_api_v1_nostr_causal_devices_rename_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CausalDeviceRename"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
                   "additionalProperties": {
                     "type": "string"
                   },
                   "type": "object",
-                  "title": "Response Causal Identity Create Api V1 Nostr Causal Identity Post"
+                  "title": "Response Causal Device Rename Api V1 Nostr Causal Devices Rename Post"
                 }
               }
             }
@@ -5741,6 +5789,133 @@
           "label"
         ],
         "title": "CausalDeviceApproval"
+      },
+      "CausalDeviceRename": {
+        "properties": {
+          "password": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 256,
+                "minLength": 14
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "windows_challenge": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512,
+                "minLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Windows Challenge"
+          },
+          "windows_signature": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1024,
+                "minLength": 256
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Windows Signature"
+          },
+          "passkey_credential_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passkey Credential Id"
+          },
+          "passkey_challenge": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 512,
+                "minLength": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passkey Challenge"
+          },
+          "passkey_response": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Passkey Response"
+          },
+          "totp_credential_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totp Credential Id"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{6}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "device_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Device Id"
+          },
+          "device_epoch": {
+            "type": "string",
+            "maxLength": 36,
+            "minLength": 36,
+            "title": "Device Epoch"
+          },
+          "label": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Label"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "device_id",
+          "device_epoch",
+          "label"
+        ],
+        "title": "CausalDeviceRename"
       },
       "CausalDeviceRevoke": {
         "properties": {
@@ -8434,7 +8609,9 @@
             "title": "Code"
           },
           "offer": {
-            "$ref": "#/components/schemas/PairingOffer"
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Offer"
           },
           "fingerprint": {
             "type": "string",
@@ -8462,100 +8639,6 @@
           "label"
         ],
         "title": "PairingInvite"
-      },
-      "PairingOffer": {
-        "properties": {
-          "version": {
-            "type": "integer",
-            "const": 1,
-            "title": "Version"
-          },
-          "nonce": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{32}$",
-            "title": "Nonce"
-          },
-          "npub": {
-            "type": "string",
-            "maxLength": 80,
-            "minLength": 59,
-            "title": "Npub"
-          },
-          "group_id_hex": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Group Id Hex"
-          },
-          "device_id": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{64}$",
-            "title": "Device Id"
-          },
-          "device_epoch": {
-            "type": "string",
-            "maxLength": 36,
-            "minLength": 36,
-            "title": "Device Epoch"
-          },
-          "fingerprint": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{64}$",
-            "title": "Fingerprint"
-          },
-          "app_version": {
-            "type": "string",
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "App Version"
-          },
-          "protocol_min": {
-            "type": "integer",
-            "title": "Protocol Min"
-          },
-          "protocol_max": {
-            "type": "integer",
-            "title": "Protocol Max"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At"
-          },
-          "expires_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Expires At"
-          },
-          "signature": {
-            "type": "string",
-            "pattern": "^[0-9a-f]{128}$",
-            "title": "Signature"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "version",
-          "nonce",
-          "npub",
-          "device_id",
-          "device_epoch",
-          "fingerprint",
-          "app_version",
-          "protocol_min",
-          "protocol_max",
-          "created_at",
-          "expires_at",
-          "signature"
-        ],
-        "title": "PairingOffer"
       },
       "PairingOfferRequest": {
         "properties": {

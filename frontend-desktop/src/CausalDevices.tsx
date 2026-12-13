@@ -131,6 +131,17 @@ export function CausalDevices({
             />}
           </td>}
           <td className="device-actions">
+        <button type="button" className="icon-button" title={de ? "Gerät umbenennen" : "Rename device"} aria-label={`${de ? "Gerät umbenennen" : "Rename device"} ${device.label}`} disabled={busy} onClick={() => {
+          const next = window.prompt(
+            de ? "Neuer Gerätename:" : "New device name:",
+            device.label,
+          )?.trim();
+          if (!next || next === device.label) return;
+          void perform("devices/rename", {
+            label: next, device_id: device.device_id,
+            device_epoch: device.device_epoch,
+          });
+        }}>✎</button>
           {!isLocal && device.status === "pending" &&
         <button type="button" className="icon-button" title={de ? "Fingerabdruck prüfen und freigeben" : "Verify fingerprint and approve"} aria-label={de ? "Fingerabdruck prüfen und freigeben" : "Verify fingerprint and approve"} disabled={busy} onClick={() => {
           const confirmed = window.prompt(de

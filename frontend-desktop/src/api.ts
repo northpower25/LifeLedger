@@ -10,7 +10,16 @@ const API = "http://127.0.0.1:8765/api/v1";
 const SESSION_EXPIRED_EVENT = "lifeledger:session-expired";
 
 function requestError(body: Record<string, unknown>, status: number): Error {
-  const detail = typeof body?.detail === "string" ? body.detail : `request_failed_${status}`;
+  const validation = Array.isArray(body?.validation_errors)
+    ? body.validation_errors
+      .filter((item): item is { field: string; reason: string } =>
+        typeof item === "object" && item !== null
+      )
+      .map((item) => `${item.field}: ${item.reason}`)
+      .join(", ")
+    : "";
+  const base = typeof body?.detail === "string" ? body.detail : `request_failed_${status}`;
+  const detail = validation ? `${base} (${validation})` : base;
   if (detail === "session_expired" || detail === "session_required") {
     window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
   }

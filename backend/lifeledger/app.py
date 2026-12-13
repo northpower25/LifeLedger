@@ -2328,12 +2328,20 @@ def create_app(
     async def api_validation_error(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
+        details = [
+            {
+                "field": ".".join(str(item) for item in error["loc"][1:]),
+                "reason": error["type"],
+            }
+            for error in exc.errors()
+        ] if request.url.path.startswith("/api/v1/nostr/pairing/") else None
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
             content={
                 "detail": "validation_error",
                 "message_key": "validation_error",
                 "correlation_id": uuid.uuid4().hex,
+                **({"validation_errors": details} if details else {}),
             },
         )
 
