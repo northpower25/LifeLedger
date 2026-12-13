@@ -687,6 +687,9 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         group_id_hex: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
         expected_welcomer: Annotated[str, StringConstraints(min_length=59, max_length=80)]
 
+    class PairingBootstrap(ReauthBase):
+        pass
+
     def no_store(response: Response) -> None:
         response.headers["Cache-Control"] = "no-store"
 
@@ -734,6 +737,47 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
 
     def causal_identity_store(session: Any) -> CausalDeviceIdentityStore:
         return CausalDeviceIdentityStore(Path(f"{db_path}.causal-device"), session.owner_id)
+
+    def ensure_pairing_identities(session: Any):
+        try:
+            identity = causal_identity_store(session).load()
+        except FileNotFoundError:
+            with transaction(db_path) as connection:
+                deps.check_session(connection, session)
+                causal_device_approval.ensure_schema(connection)
+                existing = connection.execute(
+                    "SELECT 1 FROM causal_local_device WHERE owner_id = ?",
+                    (session.owner_id,),
+                ).fetchone()
+                if existing:
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT, "causal_identity_unavailable"
+                    )
+                identity = causal_identity_store(session).create()
+                connection.execute(
+                    "INSERT INTO causal_local_device"
+                    "(owner_id, device_id, device_epoch) VALUES (?, ?, ?)",
+                    (session.owner_id, identity.device_id, identity.device_epoch),
+                )
+                connection.execute(
+                    "INSERT INTO causal_device_approvals"
+                    "(owner_id, device_id, device_epoch, label, status, "
+                    "created_at, approved_at) VALUES (?, ?, ?, ?, 'approved', ?, ?)",
+                    (session.owner_id, identity.device_id, identity.device_epoch,
+                     "Local device", _now(), _now()),
+                )
+                deps.audit(connection, session.owner_id, session.key, "CAUSAL_DEVICE_CREATED", {
+                    "device_id": identity.device_id, "device_epoch": identity.device_epoch,
+                })
+        except (OSError, ValueError, CausalDeviceIdentityError, WindowsKeyWrapperError) as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, "causal_identity_required") from exc
+        status_result = host("status")
+        npub = status_result.get("npub")
+        if not isinstance(npub, str) or not npub:
+            npub = host("identity.create", {"relays": active_relays()})["npub"]
+            cached_npub(session, npub)
+            audit(session, "NOSTR_IDENTITY_CREATED")
+        return identity, npub
 
     def queue_management(
         connection: Any, session: Any, kind: str, payload: dict[str, Any],
@@ -882,44 +926,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
     ) -> dict[str, Any]:
         no_store(response)
         reauth(session, request)
-        try:
-            identity = causal_identity_store(session).load()
-        except FileNotFoundError:
-            with transaction(db_path) as connection:
-                deps.check_session(connection, session)
-                causal_device_approval.ensure_schema(connection)
-                existing = connection.execute(
-                    "SELECT 1 FROM causal_local_device WHERE owner_id = ?",
-                    (session.owner_id,),
-                ).fetchone()
-                if existing:
-                    raise HTTPException(
-                        status.HTTP_409_CONFLICT, "causal_identity_unavailable"
-                    )
-                identity = causal_identity_store(session).create()
-                connection.execute(
-                    "INSERT INTO causal_local_device"
-                    "(owner_id, device_id, device_epoch) VALUES (?, ?, ?)",
-                    (session.owner_id, identity.device_id, identity.device_epoch),
-                )
-                connection.execute(
-                    "INSERT INTO causal_device_approvals"
-                    "(owner_id, device_id, device_epoch, label, status, "
-                    "created_at, approved_at) VALUES (?, ?, ?, ?, 'approved', ?, ?)",
-                    (session.owner_id, identity.device_id, identity.device_epoch,
-                     "Local device", _now(), _now()),
-                )
-                deps.audit(connection, session.owner_id, session.key, "CAUSAL_DEVICE_CREATED", {
-                    "device_id": identity.device_id, "device_epoch": identity.device_epoch,
-                })
-        except (OSError, ValueError, CausalDeviceIdentityError, WindowsKeyWrapperError) as exc:
-            raise HTTPException(status.HTTP_409_CONFLICT, "causal_identity_required") from exc
-        status_result = host("status")
-        npub = status_result.get("npub")
-        if not isinstance(npub, str) or not npub:
-            npub = host("identity.create", {"relays": active_relays()})["npub"]
-            cached_npub(session, npub)
-            audit(session, "NOSTR_IDENTITY_CREATED")
+        identity, npub = ensure_pairing_identities(session)
         group = None
         if request.creator:
             with transaction(db_path) as connection:
@@ -953,9 +960,45 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         ).hex()
         return payload
 
+    @app.post("/api/v1/nostr/pairing/bootstrap", tags=["NOSTR"])
+    def pairing_bootstrap(
+        request: PairingBootstrap, session: SessionDependency
+    ) -> dict[str, Any]:
+        reauth(session, request)
+        identity, npub = ensure_pairing_identities(session)
+        with transaction(db_path) as connection:
+            deps.check_session(connection, session)
+            ensure_tables(connection)
+            existing = _state_get(connection, "sync_group")
+        group = host(
+            "sync.ensure_group",
+            {"group_id_hex": existing} if existing else {},
+        )["group_id_hex"]
+        with transaction(db_path) as connection:
+            ensure_tables(connection)
+            _state_set(connection, "sync_group", group)
+            _state_set(connection, "sync_mode", "create")
+            _state_set(connection, "sync_enabled", "1")
+            _state_set(connection, "document_sync_enabled", "1")
+            if _state_get(connection, "sync_import_status") is None:
+                _state_set(connection, "sync_import_status", "completed")
+                _state_set(connection, "sync_import_mode", "NEW_ONLY")
+            deps.audit(connection, session.owner_id, session.key, "NOSTR_FIRST_DEVICE_READY", {
+                "group_id_hex": group,
+            })
+        return {
+            "npub": npub, "group_id_hex": group,
+            "device_id": identity.device_id, "device_epoch": identity.device_epoch,
+            "fingerprint": causal_device_approval.fingerprint(
+                identity.device_id, identity.device_epoch
+            ),
+            "sync_enabled": True,
+        }
+
     @app.post("/api/v1/nostr/pairing/invite", tags=["NOSTR"])
     def pairing_invite(request: PairingInvite, session: SessionDependency) -> dict[str, Any]:
         reauth(session, request)
+        ensure_pairing_identities(session)
         verify_pairing_offer(request.offer)
         if not hmac.compare_digest(request.fingerprint, request.offer.fingerprint):
             raise HTTPException(status.HTTP_409_CONFLICT, "pairing_fingerprint_mismatch")

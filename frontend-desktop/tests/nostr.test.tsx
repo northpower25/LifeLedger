@@ -108,8 +108,8 @@ test("relay status check updates the displayed relay state", async () => {
 test("shows device status, version and lifecycle in one table", async () => {
   setup(true);
   expect(await screen.findByText("Verbundene Geräte")).toBeTruthy();
-  expect(screen.getByText(/Laptop/)).toBeTruthy();
-  expect(screen.getByText(/Zweiter Rechner/)).toBeTruthy();
+  expect(await screen.findByText(/Laptop/)).toBeTruthy();
+  expect(await screen.findByText(/Zweiter Rechner/)).toBeTruthy();
   expect((screen.getByRole("checkbox", { name: "Testnachricht an Zweiter Rechner" }) as HTMLInputElement).checked).toBe(true);
   expect(screen.getAllByRole("button", { name: "Gerät entkoppeln und Freigabe widerrufen" })).toHaveLength(1);
 });
@@ -223,6 +223,7 @@ test("identity creation explains the key pair before requiring proof", async () 
     const proof = setup(false);
     fireEvent.click(await screen.findByRole("button", { name: "Neues eigenes Gerät koppeln" }));
     const dialog = screen.getByRole("dialog", { name: "Eigenes Gerät koppeln" });
+    fireEvent.click(within(dialog).getByRole("button", { name: /Dieses neue Gerät an einen bestehenden Sync koppeln/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Pairing-QR erstellen" }));
     await waitFor(() => expect(proof).toHaveBeenCalled());
   } finally {

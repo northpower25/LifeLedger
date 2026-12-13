@@ -894,6 +894,34 @@ def test_pairing_offer_creates_both_local_identities_in_one_reauthentication(tmp
     assert devices["local"]["device_epoch"] == offered.json()["device_epoch"]
 
 
+def test_bootstrap_first_device_without_existing_nostr_identity(tmp_path):
+    client = make_device(tmp_path, "first")
+    assert client.get("/api/v1/nostr/status").json()["identity_configured"] is False
+    result = client.post("/api/v1/nostr/pairing/bootstrap", json=GOOD)
+    assert result.status_code == 200, result.text
+    assert result.json()["npub"].startswith("npub")
+    status = client.get("/api/v1/nostr/status").json()
+    assert status["identity_configured"] is True
+    assert status["sync"]["enabled"] is True
+    assert status["sync"]["group_id"] == result.json()["group_id_hex"]
+    assert status["documents"]["enabled"] is True
+
+
+def test_existing_device_can_scan_joiner_without_preexisting_nostr_identity(tmp_path):
+    existing = make_device(tmp_path, "existing")
+    joiner = make_device(tmp_path, "joiner")
+    offer = joiner.post(
+        "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": False}
+    ).json()
+    assert existing.get("/api/v1/nostr/status").json()["identity_configured"] is False
+    invited = existing.post("/api/v1/nostr/pairing/invite", json={
+        **GOOD, "offer": offer, "fingerprint": offer["fingerprint"],
+        "label": "New device", "approval": "approved",
+    })
+    assert invited.status_code == 200, invited.text
+    assert existing.get("/api/v1/nostr/status").json()["identity_configured"] is True
+
+
 def test_pairing_invite_rejects_tampered_or_stale_signed_offer(tmp_path):
     a, b = make_device(tmp_path, "a"), make_device(tmp_path, "b")
     a.post("/api/v1/nostr/identity/create", json=GOOD)

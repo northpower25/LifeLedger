@@ -3252,6 +3252,25 @@ def test_checked_in_openapi_contract_matches_fastapi():
     assert "HTTPBearer" in saved_contract["components"]["securitySchemes"]
 
 
+def test_session_touch_uses_inactivity_timeout_without_refresh_token(tmp_path):
+    client, _, _, _ = create_client(tmp_path)
+    token = client.headers["Authorization"].removeprefix("Bearer ")
+    before = client.get("/api/v1/owner/session/status").json()
+    touched = client.post(
+        "/api/v1/owner/session/touch",
+        json={"inactivity_minutes": 30},
+    )
+    assert touched.status_code == 200, touched.text
+    assert touched.json()["expires_in"] >= 1790
+    assert before["expires_at"]
+    invalid = client.post(
+        "/api/v1/owner/session/touch",
+        json={"inactivity_minutes": 31},
+    )
+    assert invalid.status_code in {400, 422}
+    assert token
+
+
 def test_windows_first_setup_uses_recovery_secret_as_wrapper(tmp_path):
     client = TestClient(create_app(tmp_path / "lifeledger.sqlite3", dev_api=True))
     setup = client.post("/api/v1/owner/setup/windows", json={"display_name": "Synthetic Owner"})

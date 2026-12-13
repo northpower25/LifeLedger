@@ -362,6 +362,7 @@ export default function App() {
   const coverageVersion = useRef(0);
   const selectedPatientRef = useRef("");
   const lastActivity = useRef(Date.now());
+  const lastTouchSent = useRef(0);
   const documentInput = useRef<HTMLInputElement>(null);
   const [recovering, setRecovering] = useState(false);
   const [resettingDatabase, setResettingDatabase] = useState(false);
@@ -531,7 +532,18 @@ export default function App() {
 
   useEffect(() => {
     if (!token) return;
-    const touch = () => { lastActivity.current = Date.now(); };
+    const touch = () => {
+      lastActivity.current = Date.now();
+      const now = Date.now();
+      if (now - lastTouchSent.current < 30_000) return;
+      lastTouchSent.current = now;
+      void api<{ expires_at?: string }>("/owner/session/touch", {
+        method: "POST",
+        body: JSON.stringify({ inactivity_minutes: inactivityMinutes }),
+      }, token).then((status) => {
+        if (status.expires_at) setSessionExpiresAt(status.expires_at);
+      }).catch(() => undefined);
+    };
     const events: Array<keyof WindowEventMap> = ["pointerdown", "keydown", "mousemove", "touchstart"];
     for (const event of events) window.addEventListener(event, touch, { passive: true });
     lastActivity.current = Date.now();
@@ -2165,7 +2177,6 @@ export default function App() {
     setSessionExpiresAt(null);
     setTrustGate("unchecked");
     setDeviceRevoked(false);
-    setOwnerStatus(undefined);
     setPassword("");
     setTotp("");
     setNewLocalPassword("");
@@ -2476,6 +2487,7 @@ export default function App() {
           </button>}
         </section>
       )}
+      {!token && trustError && <p className="warning recoverable-warning" role="status">{trustError}</p>}
       {token && authenticationAuditWarning && <p className="warning" role="alert">{text("authenticationAuditWarning")}</p>}
       {token && trustGate === "authorized" && <SyncWorker token={token} locale={locale} manualChanges={manualSyncChanges} refresh={async () => {
         await refreshPatients();
@@ -2718,6 +2730,11 @@ export default function App() {
                     setInactivityMinutes(value);
                     window.localStorage.setItem("lifeledger.inactivity-minutes", String(value));
                     lastActivity.current = Date.now();
+                    lastTouchSent.current = 0;
+                    void api("/owner/session/touch", {
+                      method: "POST",
+                      body: JSON.stringify({ inactivity_minutes: value }),
+                    }, token);
                   }}>
                     {[1, 5, 10, 15, 20, 30].map((minutes) => <option key={minutes} value={minutes}>
                       {minutes} {locale === "de" ? "Minuten" : "minutes"}

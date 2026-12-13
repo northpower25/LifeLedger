@@ -27,7 +27,9 @@ export function DevicePairing({ locale, token, securityProof, onPaired }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [camera, setCamera] = useState(false);
+  const [purpose, setPurpose] = useState<"choose" | "new" | "join" | "invite">("choose");
   const [step, setStep] = useState<"show" | "scan" | "incoming">("show");
+  const [identityReady, setIdentityReady] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const stream = useRef<MediaStream | null>(null);
@@ -38,6 +40,12 @@ export function DevicePairing({ locale, token, securityProof, onPaired }: {
   }
 
   useEffect(() => {
+    void api<{ identity_configured: boolean; sync: { enabled: boolean } }>("/nostr/status", {}, token)
+      .then((status) => {
+        setIdentityReady(status.identity_configured);
+        if (status.identity_configured) setPurpose("invite");
+      })
+      .catch(() => undefined);
     void refreshInvites().catch(() => undefined);
     const timer = window.setInterval(() => void refreshInvites().catch(() => undefined), 5000);
     return () => {
@@ -71,6 +79,25 @@ export function DevicePairing({ locale, token, securityProof, onPaired }: {
       setOffer(await api<PairingOffer>("/nostr/pairing/offer", {
         method: "POST", body: JSON.stringify({ ...proof, creator: false }),
       }, token));
+    } catch (cause) {
+      setError(String((cause as Error).message));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function bootstrapFirstDevice() {
+    try {
+      setBusy(true);
+      setError("");
+      const proof = await securityProof();
+      await api("/nostr/pairing/bootstrap", {
+        method: "POST", body: JSON.stringify(proof),
+      }, token);
+      setIdentityReady(true);
+      setPurpose("invite");
+      setStep("scan");
+      await onPaired();
     } catch (cause) {
       setError(String((cause as Error).message));
     } finally {
@@ -150,11 +177,17 @@ export function DevicePairing({ locale, token, securityProof, onPaired }: {
   }
 
   async function inviteScanned() {
+    let parsed: PairingOffer;
     try {
-      const parsed = JSON.parse(scanned.startsWith("lifeledger:") ? scanned.slice("lifeledger:".length) : scanned) as PairingOffer;
-      if (!window.confirm(de
-        ? `Fingerabdruck ${parsed.fingerprint} und Version ${parsed.app_version} prüfen und dieses eigene Gerät freigeben?`
-        : `Verify fingerprint ${parsed.fingerprint} and version ${parsed.app_version}, then approve this own device?`)) return;
+      parsed = JSON.parse(scanned.startsWith("lifeledger:") ? scanned.slice("lifeledger:".length) : scanned) as PairingOffer;
+    } catch {
+      setError(de ? "Der Text ist kein gültiger LifeLedger-Pairing-QR." : "The text is not a valid LifeLedger pairing QR.");
+      return;
+    }
+    if (!window.confirm(de
+      ? `Fingerabdruck ${parsed.fingerprint} und Version ${parsed.app_version} prüfen und dieses eigene Gerät freigeben?`
+      : `Verify fingerprint ${parsed.fingerprint} and version ${parsed.app_version}, then approve this own device?`)) return;
+    try {
       const invited = await post<{ group_id_hex: string }>("/pairing/invite", {
         ...(await securityProof()),
         offer: parsed,
@@ -170,15 +203,50 @@ export function DevicePairing({ locale, token, securityProof, onPaired }: {
         await onPaired();
       }
       setScanned("");
-    } catch {
-      setError(de ? "Ungültiger Pairing-QR." : "Invalid pairing QR.");
+    } catch (cause) {
+      setError(String((cause as Error).message));
     }
   }
 
   return <section>
-    <p className="wizard-intro">{de
-      ? "Wähle einmal, was dieses Gerät tun soll. Der Rest wird Schritt für Schritt angezeigt; kein nsec oder dauerhaftes Geheimnis wird kopiert."
-      : "Choose what this device should do. The rest is guided step by step; no nsec or durable secret is copied."}</p>
+    {purpose === "choose" && <div className="pairing-step">
+      <p className="wizard-intro">{de
+        ? "Was möchten Sie mit diesem Gerät tun?"
+        : "What would you like to do with this device?"}</p>
+      <div className="pairing-choices">
+        <button type="button" onClick={() => setPurpose("new")}>
+          <strong>{de ? "Erstes Gerät / neuen Sync erstellen" : "Set up first device / create new sync"}</strong>
+          <span>{de ? "Dieses Gerät startet den gemeinsamen Nostr/Marmot-Eventbus." : "This device starts the shared Nostr/Marmot event bus."}</span>
+        </button>
+        <button type="button" onClick={() => { setPurpose("join"); setStep("show"); }}>
+          <strong>{de ? "Dieses neue Gerät an einen bestehenden Sync koppeln" : "Connect this new device to an existing sync"}</strong>
+          <span>{de ? "Dieses Gerät zeigt seinen QR; ein bereits gekoppeltes Gerät scannt ihn." : "This device shows its QR; an already paired device scans it."}</span>
+        </button>
+        {identityReady && <button type="button" onClick={() => { setPurpose("invite"); setStep("scan"); }}>
+          <strong>{de ? "Ein weiteres Gerät zu diesem Sync hinzufügen" : "Add another device to this sync"}</strong>
+          <span>{de ? "Dieses Gerät scannt den QR des neuen Geräts." : "This device scans the new device QR."}</span>
+        </button>}
+      </div>
+      <details className="option-explanation">
+        <summary>{de ? "Wie funktioniert das?" : "How does it work?"}</summary>
+        <p>{de
+          ? "Stelle dir Nostr/Marmot wie eine verschlossene Gruppentasche vor: Die Geräte kennen dieselbe Gruppe, aber jedes Gerät behält seinen eigenen Schlüssel. Der QR enthält nur eine fünf Minuten gültige, signierte Einladung – keinen nsec."
+          : "Think of Nostr/Marmot as a locked group bag: devices share the same group, but each keeps its own key. The QR contains only a five-minute signed invitation, never an nsec."}</p>
+      </details>
+    </div>}
+    {purpose === "new" && <div className="pairing-step">
+      <h3>{de ? "Erstes Gerät einrichten" : "Set up the first device"}</h3>
+      <ol className="step-list">
+        <li>{de ? "Eigene gerätespezifische Schlüssel erzeugen" : "Create device-specific keys"}</li>
+        <li>{de ? "Nostr-Identität und eine neue sichere Sync-Gruppe erzeugen" : "Create Nostr identity and a new secure sync group"}</li>
+        <li>{de ? "Dokumenttransport automatisch aktivieren" : "Enable document transport automatically"}</li>
+      </ol>
+      <button type="button" disabled={busy} onClick={() => void bootstrapFirstDevice()}>
+        {de ? "Neuen LifeLedger-Sync einrichten" : "Set up new LifeLedger sync"}
+      </button>
+    </div>}
+    {purpose !== "choose" && purpose !== "new" && <>
+    <button type="button" className="secondary" onClick={() => setPurpose("choose")}>← {de ? "Zur Auswahl" : "Back to choices"}</button>
     <nav className="pairing-tabs" aria-label={de ? "Kopplungsschritt" : "Pairing step"}>
       <button type="button" className={step === "show" ? "active" : ""} onClick={() => setStep("show")}>{de ? "1. QR zeigen" : "1. Show QR"}</button>
       <button type="button" className={step === "scan" ? "active" : ""} onClick={() => setStep("scan")}>{de ? "2. QR scannen" : "2. Scan QR"}</button>
@@ -224,11 +292,12 @@ export function DevicePairing({ locale, token, securityProof, onPaired }: {
       <ul>{invites.map((invite) => <li key={invite.group_id_hex}>
         <code>{invite.welcomer_npub}</code> · <code>{invite.group_id_hex}</code>
         <button type="button" disabled={busy} onClick={() => void (async () => {
-          await post("/pairing/accept", {
+          const accepted = await post("/pairing/accept", {
             group_id_hex: invite.group_id_hex,
             expected_welcomer: invite.welcomer_npub,
             ...(await securityProof()),
           });
+          if (!accepted) return;
           await api("/nostr/sync/enable", {
             method: "POST",
             body: JSON.stringify({ mode: "join", group_id_hex: invite.group_id_hex }),
@@ -237,5 +306,6 @@ export function DevicePairing({ locale, token, securityProof, onPaired }: {
         })()}>{de ? "Einladung annehmen" : "Accept invitation"}</button>
       </li>)}</ul>
     </div>}
+    </>}
   </section>;
 }

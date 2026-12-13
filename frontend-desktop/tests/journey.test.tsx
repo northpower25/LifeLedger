@@ -87,6 +87,34 @@ test("desktop creates a file backup and validates the selected file", async () =
   ));
 });
 
+test("session expiry keeps the reauthentication form in the same window", async () => {
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/owner/status") return {
+      owner_exists: true, owner_confirmed: true, credential_kind: "password",
+      passkeys: [], totps: [], mfa_policy: "totp",
+    };
+    if (path === "/owner/unlock") return { access_token: "session-token" };
+    if (path === "/nostr/status") return { sync: { enabled: false } };
+    if (path === "/backup/history" || path === "/patients") return [];
+    if (path === "/owner/session/status") return {
+      active: true, expires_at: "2026-12-12T23:00:00+00:00", expires_in: 1800,
+    };
+    throw new Error(`Unexpected request: ${path}`);
+  });
+  render(<App />);
+  fireEvent.change(await screen.findByLabelText("Passwort (mindestens 14 Zeichen)"), {
+    target: { value: "synthetic-password" },
+  });
+  fireEvent.change(screen.getByLabelText("Authenticator-Code"), {
+    target: { value: "123456" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Entsperren" }));
+  await screen.findByRole("button", { name: "Anwendungsmenü öffnen" });
+  window.dispatchEvent(new CustomEvent("lifeledger:session-expired"));
+  expect(await screen.findByRole("button", { name: "Entsperren" })).toBeTruthy();
+  expect(screen.getByText(/Sitzung ist abgelaufen/)).toBeTruthy();
+});
+
 test("setup registers the selected passkey policy without asking for TOTP", async () => {
   mocks.tauri = true;
   mocks.invoke.mockResolvedValue({ id: "credential", rawId: "credential", type: "public-key" });

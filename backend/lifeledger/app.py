@@ -770,6 +770,11 @@ class SecurityReauthRequest(BaseModel):
     code: Annotated[str, StringConstraints(pattern=r"^\d{6}$")] | None = None
 
 
+class SessionTouchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    inactivity_minutes: Annotated[int, Field(ge=1, le=30)]
+
+
 class BackupDelete(SecurityReauthRequest):
     path: Annotated[str, StringConstraints(min_length=1, max_length=4096)]
 
@@ -1300,6 +1305,17 @@ class SessionStore:
                 self._sessions.pop(token, None)
                 raise HTTPException(status.HTTP_401_UNAUTHORIZED, "session_expired")
             return session
+
+    def touch(self, session: Session, minutes: int) -> None:
+        if type(minutes) is not int or not 1 <= minutes <= 30:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "invalid_inactivity_minutes",
+            )
+        with self._lock:
+            if not session.active or session not in self._sessions.values():
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "session_expired")
+            session.expires_at = datetime.now(timezone.utc) + timedelta(minutes=minutes)
 
     def active_key(self) -> bytes | None:
         now = datetime.now(timezone.utc)
@@ -2593,6 +2609,19 @@ def create_app(
             "expires_in": max(0, int((session.expires_at - now).total_seconds())),
             "reauthentication_supported": True,
             "refresh_token_supported": False,
+        }
+
+    @app.post("/api/v1/owner/session/touch", tags=["Owner"])
+    def owner_session_touch(
+        request: SessionTouchRequest, session: SessionDependency
+    ) -> dict[str, Any]:
+        with transaction(db_path, session.key) as connection:
+            _check_session(connection, session)
+        sessions.touch(session, request.inactivity_minutes)
+        now = datetime.now(timezone.utc)
+        return {
+            "expires_at": session.expires_at.isoformat(),
+            "expires_in": max(0, int((session.expires_at - now).total_seconds())),
         }
 
     @app.post("/api/v1/owner/passkey/login/challenge", tags=["Owner"])

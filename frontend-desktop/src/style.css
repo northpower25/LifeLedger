@@ -129,6 +129,10 @@ summary { cursor: pointer; }
 .pairing-tabs button { color: #5b6573; background: transparent; }
 .pairing-tabs button.active { color: #fff; background: #175cd3; }
 .pairing-step { display: grid; gap: 12px; }
+.pairing-choices { display: grid; gap: 12px; }
+.pairing-choices button { display: grid; gap: 5px; min-height: 92px; padding: 16px 18px; background: #fff; color: #17202a; border: 1px solid #c9d8f2; text-align: left; }
+.pairing-choices button:hover { border-color: #175cd3; background: #eef4ff; }
+.pairing-choices span { color: #5b6573; font-weight: 400; }
 .pairing-code { display: grid; justify-items: center; gap: 10px; padding: 18px; border: 1px solid #dfe3e8; border-radius: 10px; background: #f8fafc; }
 .pairing-code svg { max-width: 100%; height: auto; }
 .camera-preview { display: block; width: min(100%, 520px); max-height: 340px; margin: 8px auto; border-radius: 10px; background: #000; }
