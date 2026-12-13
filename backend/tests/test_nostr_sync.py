@@ -24,7 +24,7 @@ from test_api import patient_request, PASSWORD
 
 FAKE_HOST = Path(__file__).with_name("fake_marmot_host.py")
 GOOD = {"password": PASSWORD, "code": "123456"}
-SYNC_GROUP = "ab" * 32
+SYNC_GROUP = "ab" * 16
 
 
 def test_local_patient_change_is_rolled_back_if_sync_outbox_fails(tmp_path, monkeypatch):
@@ -624,7 +624,7 @@ def test_join_requires_explicit_persisted_group_reference(tmp_path):
     enable_sync(a)
     assert b.post("/api/v1/nostr/sync/enable", json={"mode": "join"}).status_code in {400, 422}
     unknown = b.post("/api/v1/nostr/sync/enable", json={
-        "mode": "join", "group_id_hex": "cd" * 32,
+        "mode": "join", "group_id_hex": "cd" * 16,
     })
     assert unknown.status_code == 404
     assert b.get("/api/v1/nostr/status").json()["sync"]["group_id"] is None
@@ -804,11 +804,14 @@ def test_pairing_offer_invite_accept_bootstraps_only_pending_authority(tmp_path)
     )["status"] == "approved"
 
     pending = b.get("/api/v1/nostr/pairing/invites").json()["invites"]
-    assert pending == [{
-        "group_id_hex": creator_offer["group_id_hex"],
-        "welcomer_account_id_hex": pending[0]["welcomer_account_id_hex"],
-        "welcomer_npub": creator_offer["npub"],
-    }]
+    assert pending, (
+        repr(creator_offer["group_id_hex"]),
+        len(creator_offer["group_id_hex"]),
+        invited.json(),
+    )
+    assert pending[0]["group_id_hex"] == creator_offer["group_id_hex"]
+    assert pending[0]["welcomer_npub"] == creator_offer["npub"]
+    assert pending[0]["first_seen_at"] == pending[0]["last_seen_at"]
     accepted = b.post("/api/v1/nostr/pairing/accept", json={
         **GOOD, "group_id_hex": creator_offer["group_id_hex"],
         "expected_welcomer": creator_offer["npub"],
@@ -905,6 +908,53 @@ def test_pairing_offer_creates_both_local_identities_in_one_reauthentication(tmp
     assert status["identity_configured"] is True
     assert devices["local"]["device_id"] == offered.json()["device_id"]
     assert devices["local"]["device_epoch"] == offered.json()["device_epoch"]
+
+
+def test_pairing_accepts_real_marmot_group_id_and_declines_stale_invites(tmp_path):
+    existing = make_device(tmp_path, "existing")
+    joining = make_device(tmp_path, "joining")
+    existing.post("/api/v1/nostr/identity/create", json=GOOD)
+    existing.post("/api/v1/nostr/causal/identity", json=GOOD)
+    joining.post("/api/v1/nostr/causal/identity", json=GOOD)
+    offer = existing.post(
+        "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": True}
+    ).json()
+    assert len(offer["group_id_hex"]) == 32
+    joiner_offer = joining.post(
+        "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": False}
+    ).json()
+    invited = existing.post("/api/v1/nostr/pairing/invite", json={
+        **GOOD, "offer": joiner_offer, "fingerprint": joiner_offer["fingerprint"],
+        "label": "Joining", "approval": "approved",
+    })
+    assert invited.status_code == 200, invited.text
+    assert len(invited.json()["group_id_hex"]) == 32
+    invitations = joining.get("/api/v1/nostr/pairing/invites").json()["invites"]
+    assert len(invitations) == 1
+    assert invitations[0]["first_seen_at"]
+    group_id = invitations[0]["group_id_hex"]
+    accepted = joining.post("/api/v1/nostr/pairing/accept", json={
+        **GOOD, "group_id_hex": group_id,
+        "expected_welcomer": invitations[0]["welcomer_npub"],
+    })
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["sync_enabled"] is True
+    assert joining.get("/api/v1/nostr/status").json()["sync"]["enabled"] is True
+    assert joining.get("/api/v1/nostr/pairing/invites").json()["invites"] == []
+
+    stale_offer = joining.post(
+        "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": False}
+    ).json()
+    existing.post("/api/v1/nostr/pairing/invite", json={
+        **GOOD, "offer": stale_offer, "fingerprint": stale_offer["fingerprint"],
+        "label": "Joining", "approval": "approved",
+    })
+    stale = joining.get("/api/v1/nostr/pairing/invites").json()["invites"][0]
+    declined = joining.post("/api/v1/nostr/pairing/decline", json={
+        **GOOD, "group_id_hex": stale["group_id_hex"],
+    })
+    assert declined.status_code == 200
+    assert joining.get("/api/v1/nostr/pairing/invites").json()["invites"] == []
 
 
 def test_causal_device_listing_repairs_orphaned_identity_rows(tmp_path):

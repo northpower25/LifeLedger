@@ -101,6 +101,11 @@ CREATE TABLE IF NOT EXISTS nostr_full_import_items (
 CREATE TABLE IF NOT EXISTS nostr_pairing_offers_seen (
     nonce TEXT PRIMARY KEY, device_id TEXT NOT NULL, device_epoch TEXT NOT NULL,
     used_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS nostr_pairing_invites_seen (
+    owner_id TEXT NOT NULL, group_id_hex TEXT NOT NULL,
+    welcomer_account_id_hex TEXT, first_seen_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL, resolved_at TEXT, resolution TEXT,
+    PRIMARY KEY(owner_id, group_id_hex, welcomer_account_id_hex));
 CREATE TABLE IF NOT EXISTS nostr_import_manifests (
     manifest_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, direction TEXT NOT NULL,
     source_device_id TEXT, source_device_epoch TEXT, target_device_id TEXT NOT NULL,
@@ -126,7 +131,7 @@ MAX_SYNC_BYTES = 60_000
 MAX_CHAT_BYTES = 4_096
 DEFAULT_DOCUMENT_MAX_MIB = 4
 MAX_DOCUMENT_MAX_MIB = 16
-PAIRING_OFFER_LIFETIME = timedelta(minutes=5)
+PAIRING_OFFER_LIFETIME = timedelta(minutes=10)
 PAIRING_OFFER_DOMAIN = b"LifeLedger pairing offer v1\x00"
 
 _deps: SimpleNamespace | None = None
@@ -645,7 +650,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
     class SyncEnable(BaseModel):
         model_config = ConfigDict(extra="forbid")
         mode: Annotated[str, StringConstraints(pattern=r"^(create|join)$")]
-        group_id_hex: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
+        group_id_hex: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")] | None = None
 
     class DocumentSyncSettings(ReauthBase):
         enabled: bool
@@ -671,7 +676,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         version: Literal[1]
         nonce: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
         npub: Annotated[str, StringConstraints(min_length=59, max_length=80)]
-        group_id_hex: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
+        group_id_hex: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")] | None = None
         device_id: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
         device_epoch: Annotated[str, StringConstraints(min_length=36, max_length=36)]
         fingerprint: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
@@ -689,8 +694,11 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         approval: Literal["approved"] = "approved"
 
     class PairingAccept(ReauthBase):
-        group_id_hex: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+        group_id_hex: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
         expected_welcomer: Annotated[str, StringConstraints(min_length=59, max_length=80)]
+
+    class PairingDecline(ReauthBase):
+        group_id_hex: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 
     class PairingBootstrap(ReauthBase):
         pass
@@ -1122,7 +1130,49 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
     def pairing_invites(session: SessionDependency, response: Response) -> dict[str, Any]:
         no_store(response)
         authorize(session)
-        return host("sync.pending_invites")
+        result = host("sync.pending_invites")
+        invitations = result.get("invites") if isinstance(result, dict) else None
+        if not isinstance(invitations, list):
+            return {"invites": []}
+        unique = {
+            (item.get("group_id_hex"), item.get("welcomer_account_id_hex"))
+            : item for item in invitations
+            if isinstance(item, dict)
+            and isinstance(item.get("group_id_hex"), str)
+            and len(item["group_id_hex"]) == 32
+            and all(char in "0123456789abcdef" for char in item["group_id_hex"])
+        }
+        enriched = []
+        with transaction(db_path) as connection:
+            ensure_tables(connection)
+            for item in unique.values():
+                now = _now()
+                welcomer = item.get("welcomer_account_id_hex")
+                row = connection.execute(
+                    "SELECT first_seen_at FROM nostr_pairing_invites_seen "
+                    "WHERE owner_id = ? AND group_id_hex = ? "
+                    "AND welcomer_account_id_hex IS ?",
+                    (session.owner_id, item["group_id_hex"], welcomer),
+                ).fetchone()
+                if row is None:
+                    connection.execute(
+                        "INSERT INTO nostr_pairing_invites_seen"
+                        "(owner_id, group_id_hex, welcomer_account_id_hex, "
+                        "first_seen_at, last_seen_at) VALUES (?, ?, ?, ?, ?)",
+                        (session.owner_id, item["group_id_hex"], welcomer, now, now),
+                    )
+                    first_seen = now
+                else:
+                    first_seen = row["first_seen_at"]
+                    connection.execute(
+                        "UPDATE nostr_pairing_invites_seen SET last_seen_at = ? "
+                        "WHERE owner_id = ? AND group_id_hex = ? "
+                        "AND welcomer_account_id_hex IS ?",
+                        (now, session.owner_id, item["group_id_hex"], welcomer),
+                    )
+                enriched.append({**item, "first_seen_at": first_seen, "last_seen_at": now})
+        enriched.sort(key=lambda item: item["first_seen_at"], reverse=True)
+        return {"invites": enriched}
 
     @app.post("/api/v1/nostr/pairing/accept", tags=["NOSTR"])
     def pairing_accept(request: PairingAccept, session: SessionDependency) -> dict[str, Any]:
@@ -1147,23 +1197,54 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     raise HTTPException(status.HTTP_409_CONFLICT, "sync_group_changed")
                 _state_set(connection, "sync_group", request.group_id_hex)
                 _state_set(connection, "sync_mode", "join")
+                _state_set(connection, "sync_enabled", "1")
+                _state_set(connection, "document_sync_enabled", "1")
+                if _state_get(connection, "sync_import_status") is None:
+                    _state_set(connection, "sync_import_status", "awaiting_remote_manifest")
                 _state_set(connection, "pairing_welcomer_npub", result["welcomer_npub"])
                 _state_set(
                     connection, "pairing_welcomer_account_id_hex",
                     result["welcomer_account_id_hex"],
                 )
                 _state_set(connection, "pairing_bootstrap_pending", "1")
+                queue_management(connection, session, device_management_event.CAPABILITY, {
+                    **local_manifest(), "observed_at": _now(),
+                })
                 deps.audit(connection, session.owner_id, session.key, "NOSTR_PAIRING_ACCEPTED", {
                     "group_id_hex": request.group_id_hex,
                     "welcomer": result["welcomer_account_id_hex"],
                 })
+                connection.execute(
+                    "UPDATE nostr_pairing_invites_seen SET resolved_at = ?, "
+                    "resolution = 'accepted' WHERE owner_id = ? AND group_id_hex = ? "
+                    "AND welcomer_account_id_hex IS ?",
+                    (_now(), session.owner_id, request.group_id_hex,
+                     result["welcomer_account_id_hex"]),
+                )
             return {
                 "group_id_hex": request.group_id_hex,
                 "welcomer": result["welcomer_npub"],
                 "bootstrap_pending": True,
+                "sync_enabled": True,
             }
         finally:
             pairing_lock.release()
+
+    @app.post("/api/v1/nostr/pairing/decline", tags=["NOSTR"])
+    def pairing_decline(
+        request: PairingDecline, session: SessionDependency
+    ) -> dict[str, Any]:
+        reauth(session, request)
+        result = host("sync.decline_invite", {"group_id_hex": request.group_id_hex})
+        with transaction(db_path) as connection:
+            ensure_tables(connection)
+            connection.execute(
+                "UPDATE nostr_pairing_invites_seen SET resolved_at = ?, "
+                "resolution = 'declined' WHERE owner_id = ? AND group_id_hex = ?",
+                (_now(), session.owner_id, request.group_id_hex),
+            )
+        audit(session, "NOSTR_PAIRING_DECLINED", {"group_id_hex": request.group_id_hex})
+        return result
 
     @app.get("/api/v1/nostr/causal/devices", tags=["NOSTR"])
     def causal_devices(session: SessionDependency, response: Response) -> dict[str, Any]:

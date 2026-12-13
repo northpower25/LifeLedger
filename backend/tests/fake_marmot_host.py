@@ -14,7 +14,7 @@ from pathlib import Path
 
 bus = Path(os.environ["FAKE_MARMOT_BUS"])
 home: Path | None = None
-group = "ab" * 32
+group = "ab" * 16
 
 
 def state_path() -> Path:
@@ -97,7 +97,7 @@ def handle(cmd: str, args: dict):
             }
             for item in messages()
             if item.get("invite") and item["member_npub"] == state.get("npub")
-            and not item.get("accepted_by")
+            and not item.get("accepted_by") and not item.get("declined_by")
         ]}
     if cmd == "sync.accept_invite":
         lines = messages()
@@ -122,6 +122,21 @@ def handle(cmd: str, args: dict):
             "welcomer_account_id_hex": found["welcomer_account_id_hex"],
             "welcomer_npub": found["welcomer_npub"],
         }
+    if cmd == "sync.decline_invite":
+        lines = messages()
+        found = next((
+            item for item in lines
+            if item.get("invite") and item["group_id_hex"] == args["group_id_hex"]
+            and item["member_npub"] == state.get("npub")
+            and not item.get("accepted_by")
+        ), None)
+        if found is None:
+            raise_error("group_invite_not_found")
+        found["declined_by"] = str(home)
+        with bus.open("w") as handle_:
+            for item in lines:
+                handle_.write(json.dumps(item) + "\n")
+        return {"declined": True, "group_id_hex": args["group_id_hex"]}
     if cmd == "sync.send":
         if os.environ.get("FAKE_MARMOT_FAIL_SEND") == "1":
             return {"published": 0, "message_ids": []}

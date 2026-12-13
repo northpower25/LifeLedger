@@ -12,6 +12,7 @@ type PairingOffer = {
 };
 type PendingInvite = {
   group_id_hex: string; welcomer_npub: string; welcomer_account_id_hex: string;
+  first_seen_at?: string; last_seen_at?: string;
 };
 
 export function DevicePairing({ locale, token, securityProof, reauthFields, onPaired }: {
@@ -31,6 +32,7 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
   const [purpose, setPurpose] = useState<"choose" | "new" | "join" | "invite">("choose");
   const [step, setStep] = useState<"show" | "scan" | "incoming">("show");
   const [identityReady, setIdentityReady] = useState(false);
+  const [sentInvite, setSentInvite] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const stream = useRef<MediaStream | null>(null);
@@ -44,7 +46,12 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
     void api<{ identity_configured: boolean; sync: { enabled: boolean } }>("/nostr/status", {}, token)
       .then((status) => {
         setIdentityReady(status.identity_configured);
-        if (status.identity_configured) setPurpose("invite");
+        if (status.identity_configured && status.sync.enabled) {
+          setPurpose("invite");
+          setStep("scan");
+        } else if (status.identity_configured) {
+          setPurpose("choose");
+        }
       })
       .catch(() => undefined);
     void refreshInvites().catch(() => undefined);
@@ -80,6 +87,7 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
       setOffer(await api<PairingOffer>("/nostr/pairing/offer", {
         method: "POST", body: JSON.stringify({ ...proof, creator: false }),
       }, token));
+      if (purpose === "join") setStep("incoming");
     } catch (cause) {
       setError(String((cause as Error).message));
     } finally {
@@ -202,6 +210,8 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
           body: JSON.stringify({ mode: "create", group_id_hex: invited.group_id_hex }),
         }, token);
         await onPaired();
+        setSentInvite(true);
+        setStep("scan");
       }
       setScanned("");
     } catch (cause) {
@@ -249,9 +259,9 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
     {purpose !== "choose" && purpose !== "new" && <>
     <button type="button" className="secondary" onClick={() => setPurpose("choose")}>← {de ? "Zur Auswahl" : "Back to choices"}</button>
     <nav className="pairing-tabs" aria-label={de ? "Kopplungsschritt" : "Pairing step"}>
-      <button type="button" className={step === "show" ? "active" : ""} onClick={() => setStep("show")}>{de ? "1. QR zeigen" : "1. Show QR"}</button>
-      <button type="button" className={step === "scan" ? "active" : ""} onClick={() => setStep("scan")}>{de ? "2. QR scannen" : "2. Scan QR"}</button>
-      <button type="button" className={step === "incoming" ? "active" : ""} onClick={() => setStep("incoming")}>{de ? "3. Einladung" : "3. Invitation"}</button>
+      {purpose === "join" && <button type="button" className={step === "show" ? "active" : ""} onClick={() => setStep("show")}>{de ? "1. QR zeigen" : "1. Show QR"}</button>}
+      {purpose === "invite" && <button type="button" className={step === "scan" ? "active" : ""} onClick={() => setStep("scan")}>{de ? "1. QR scannen" : "1. Scan QR"}</button>}
+      <button type="button" className={step === "incoming" ? "active" : ""} onClick={() => setStep("incoming")}>{de ? "2. Einladung bestätigen" : "2. Confirm invitation"}</button>
     </nav>
     {error && <p className="error" role="alert">{error}</p>}
     <div className="pairing-auth">{reauthFields}</div>
@@ -286,13 +296,19 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
       <button type="button" disabled={busy || !scanned} onClick={() => void inviteScanned()}>
         {de ? "Gerät prüfen und einladen" : "Verify and invite device"}
       </button>
+      {sentInvite && <p className="success-note">{de
+        ? "Einladung wurde gesendet. Auf dem neuen Gerät bleibt Schritt 2 offen; dort die Einladung jetzt annehmen."
+        : "Invitation sent. Keep step 2 open on the new device and accept the invitation there."}</p>}
     </div>}
     {step === "incoming" && <div className="pairing-step">
       <h3>{de ? "Eingegangene Einladung bestätigen" : "Confirm incoming invitation"}</h3>
-      <p>{de ? "Die Einladung wird automatisch erkannt. Prüfe den Welcomer und nimm sie mit MFA an." : "The invitation is detected automatically. Verify the welcomer and accept with MFA."}</p>
-      {invites.length === 0 && <p>{de ? "Noch keine Einladung. Lasse das Fenster offen und scanne den QR auf dem anderen Gerät." : "No invitation yet. Leave this open and scan the QR on the other device."}</p>}
+      <p>{de
+        ? "Die Einladung bleibt bestehen, bis sie angenommen oder abgelehnt wird; eine frühere QR-Ablaufzeit löscht sie nicht. Die neueste Einladung steht zuerst."
+        : "The invitation remains until accepted or declined; QR expiry does not remove it. The newest invitation appears first."}</p>
+      {invites.length === 0 && <p>{de ? "Noch keine Einladung. Das vorhandene Gerät muss jetzt den QR dieses Geräts scannen." : "No invitation yet. The existing device must now scan this device's QR."}</p>}
       <ul>{invites.map((invite) => <li key={invite.group_id_hex}>
         <code>{invite.welcomer_npub}</code> · <code>{invite.group_id_hex}</code>
+        {invite.first_seen_at && <small> · {de ? "eingegangen" : "received"} {new Date(invite.first_seen_at).toLocaleString(locale)}</small>}
         <button type="button" disabled={busy} onClick={() => void (async () => {
           const accepted = await post("/pairing/accept", {
             group_id_hex: invite.group_id_hex,
@@ -306,6 +322,13 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
           }, token);
           await refreshInvites();
         })()}>{de ? "Einladung annehmen" : "Accept invitation"}</button>
+        <button type="button" className="secondary" disabled={busy} onClick={() => void (async () => {
+          const declined = await post("/pairing/decline", {
+            group_id_hex: invite.group_id_hex,
+            ...(await securityProof()),
+          });
+          if (declined) await refreshInvites();
+        })()}>{de ? "Ablehnen" : "Decline"}</button>
       </li>)}</ul>
     </div>}
     </>}

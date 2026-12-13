@@ -187,13 +187,19 @@ test("pairing QR invitation uses fingerprint approval without nsec export", asyn
     signature: "d".repeat(128),
   };
   mocks.api.mockImplementation(async (path: string, options?: RequestInit) => {
-    if (path === "/nostr/pairing/invite") return { group_id_hex: "e".repeat(64) };
+    if (path === "/nostr/pairing/invite") return { group_id_hex: "ab".repeat(16) };
+    if (path === "/nostr/pairing/accept") return {
+      group_id_hex: "ab".repeat(16), sync_enabled: true,
+    };
+    if (path === "/nostr/pairing/decline") return { declined: true };
     if (path === "/nostr/sync/enable") return { enabled: true };
     return original(path, options);
   });
   vi.spyOn(window, "confirm").mockReturnValue(true);
   fireEvent.click(await screen.findByRole("button", { name: "Neues eigenes Gerät koppeln" }));
-  fireEvent.click(await screen.findByRole("button", { name: "2. QR scannen" }));
+  fireEvent.click(await screen.findByRole("button", {
+    name: /Ein weiteres Gerät zu diesem Sync hinzufügen/,
+  }));
   fireEvent.change(await screen.findByLabelText("QR-Inhalt (manueller Fallback)"), {
     target: { value: JSON.stringify(offer) },
   });

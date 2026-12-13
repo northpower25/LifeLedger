@@ -465,6 +465,14 @@ impl Host {
                     "welcomer_npub": welcomer_npub,
                 }))
             }
+            "sync.decline_invite" => {
+                let account = self.account()?;
+                let group_id = GroupId::new(hex::decode(arg(&args, "group_id_hex")?)?);
+                self.runtime
+                    .decline_group_invite(&account.label, &group_id)
+                    .await?;
+                Ok(json!({"declined": true, "group_id_hex": hex::encode(group_id.as_slice())}))
+            }
             "sync.ensure_group" => {
                 let account = self.account()?;
                 let requested = args.get("group_id_hex").and_then(Value::as_str);
