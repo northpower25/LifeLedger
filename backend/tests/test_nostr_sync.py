@@ -896,6 +896,38 @@ def test_received_revocation_persists_marker_and_only_then_allows_wipe(tmp_path)
     assert not Path(f"{revoked.app.state.database_path}.marmot").exists()
 
 
+def test_revoked_device_can_issue_fresh_pairing_epoch_after_explicit_rotation(tmp_path):
+    owner, device = make_device(tmp_path, "owner"), make_device(tmp_path, "device")
+    identities = enable_causal_devices(owner, device)
+    local = identities[1]
+    assert owner.post("/api/v1/nostr/causal/devices/revoke", json={
+        **GOOD, "device_id": local["device_id"], "device_epoch": local["device_epoch"],
+    }).status_code == 200
+    owner.post("/api/v1/nostr/sync/enable", json={"mode": "create"})
+    owner.post("/api/v1/nostr/sync/run")
+    with transaction(
+        device.app.state.database_path, device.app.state.sessions.active_key()
+    ) as connection:
+        owner_id = connection.execute(
+            "SELECT owner_id FROM causal_local_device"
+        ).fetchone()[0]
+        connection.execute(
+            "INSERT OR IGNORE INTO causal_authorization_tombstones"
+            "(owner_id, device_id, device_epoch, status, event_id, revoked_at) "
+            "VALUES (?, ?, ?, 'REVOKED', ?, ?)",
+            (owner_id, local["device_id"], local["device_epoch"],
+             str(uuid.uuid4()), nostr_sync._now()),
+        )
+    rotated = device.post("/api/v1/nostr/pairing/rotate", json=GOOD)
+    assert rotated.status_code == 200, rotated.text
+    assert rotated.json()["device_id"] != local["device_id"]
+    assert rotated.json()["device_epoch"] != local["device_epoch"]
+    offer = device.post("/api/v1/nostr/pairing/offer", json={
+        **GOOD, "creator": False,
+    })
+    assert offer.status_code == 200
+
+
 def test_pairing_offer_creates_both_local_identities_in_one_reauthentication(tmp_path):
     client = make_device(tmp_path, "new")
     offered = client.post(

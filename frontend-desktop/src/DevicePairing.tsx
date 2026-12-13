@@ -33,6 +33,7 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
   const [step, setStep] = useState<"show" | "scan" | "incoming">("show");
   const [identityReady, setIdentityReady] = useState(false);
   const [sentInvite, setSentInvite] = useState(false);
+  const [rotateRequired, setRotateRequired] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const stream = useRef<MediaStream | null>(null);
@@ -87,7 +88,25 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
       setOffer(await api<PairingOffer>("/nostr/pairing/offer", {
         method: "POST", body: JSON.stringify({ ...proof, creator: false }),
       }, token));
-      if (purpose === "join") setStep("incoming");
+    } catch (cause) {
+      const code = String((cause as Error).message);
+      setError(code);
+      setRotateRequired(code === "device_epoch_revoked" || code === "device_authorization_revoked");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function rotateDevice() {
+    try {
+      setBusy(true);
+      setError("");
+      await api("/nostr/pairing/rotate", {
+        method: "POST", body: JSON.stringify(await securityProof()),
+      }, token);
+      setRotateRequired(false);
+      setIdentityReady(true);
+      await createOffer();
     } catch (cause) {
       setError(String((cause as Error).message));
     } finally {
@@ -241,8 +260,8 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
       <details className="option-explanation">
         <summary>{de ? "Wie funktioniert das?" : "How does it work?"}</summary>
         <p>{de
-          ? "Stelle dir Nostr/Marmot wie eine verschlossene Gruppentasche vor: Die Geräte kennen dieselbe Gruppe, aber jedes Gerät behält seinen eigenen Schlüssel. Der QR enthält nur eine fünf Minuten gültige, signierte Einladung – keinen nsec."
-          : "Think of Nostr/Marmot as a locked group bag: devices share the same group, but each keeps its own key. The QR contains only a five-minute signed invitation, never an nsec."}</p>
+          ? "Stelle dir Nostr/Marmot wie eine verschlossene Gruppentasche vor: Die Geräte kennen dieselbe Gruppe, aber jedes Gerät behält seinen eigenen Schlüssel. Der QR enthält nur eine zehn Minuten gültige, signierte Einladung – keinen nsec."
+          : "Think of Nostr/Marmot as a locked group bag: devices share the same group, but each keeps its own key. The QR contains only a ten-minute signed invitation, never an nsec."}</p>
       </details>
     </div>}
     {purpose === "new" && <div className="pairing-step">
@@ -252,6 +271,7 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
         <li>{de ? "Nostr-Identität und eine neue sichere Sync-Gruppe erzeugen" : "Create Nostr identity and a new secure sync group"}</li>
         <li>{de ? "Dokumenttransport automatisch aktivieren" : "Enable document transport automatically"}</li>
       </ol>
+      <div className="pairing-auth">{reauthFields}</div>
       <button type="button" disabled={busy} onClick={() => void bootstrapFirstDevice()}>
         {de ? "Neuen LifeLedger-Sync einrichten" : "Set up new LifeLedger sync"}
       </button>
@@ -271,6 +291,9 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
       <button type="button" disabled={busy} onClick={() => void createOffer()}>
         {de ? "Pairing-QR erstellen" : "Create pairing QR"}
       </button>
+      {rotateRequired && <button type="button" className="danger-button" disabled={busy} onClick={() => void rotateDevice()}>
+        {de ? "Neue Geräte-Epoche erstellen und erneut koppeln" : "Create new device epoch and pair again"}
+      </button>}
       {offer && <div className="pairing-code">
         <QRCodeSVG value={`lifeledger:${JSON.stringify(offer)}`} size={220}
           title={de ? "LifeLedger Geräte-Pairing" : "LifeLedger device pairing"} />

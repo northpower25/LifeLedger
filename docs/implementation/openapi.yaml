@@ -1632,6 +1632,32 @@ paths:
         '400': *id001
       security:
       - HTTPBearer: []
+  /api/v1/nostr/pairing/rotate:
+    post:
+      tags:
+      - NOSTR
+      summary: Pairing Rotate
+      description: Issue a fresh local signing epoch after an authoritative revocation.
+      operationId: pairing_rotate_api_v1_nostr_pairing_rotate_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PairingBootstrap'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Pairing Rotate Api V1 Nostr Pairing Rotate Post
+        '400': *id001
+      security:
+      - HTTPBearer: []
   /api/v1/nostr/pairing/bootstrap:
     post:
       tags:

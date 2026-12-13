@@ -49,6 +49,14 @@ function setup(configured: boolean, syncEnabled = false, onSyncApplied = () => {
       ],
     };
     if (path === "/nostr/pairing/invites") return { invites: [] };
+    if (path === "/nostr/pairing/offer") return {
+      version: 1, nonce: "nonce", npub: "npub1joiner", group_id_hex: null,
+      device_id: "a".repeat(64), device_epoch: "local",
+      fingerprint: "f".repeat(64), app_version: "0.1.2",
+      protocol_min: 1, protocol_max: 1,
+      created_at: "2026-01-01T00:00:00Z", expires_at: "2026-01-01T00:10:00Z",
+      signature: "signature",
+    };
     if (path === "/nostr/devices/link") return { new_device: null, prompts: [] };
     if (path === "/nostr/devices") return { devices: [
       { slot_id_hex: "123456789012", label: "Laptop", platform: "Windows", is_this_device: true, removal_pending: false },
@@ -243,6 +251,8 @@ test("identity creation explains the key pair before requiring proof", async () 
     fireEvent.click(within(dialog).getByRole("button", { name: /Dieses neue Gerät an einen bestehenden Sync koppeln/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Pairing-QR erstellen" }));
     await waitFor(() => expect(proof).toHaveBeenCalled());
+    expect(within(dialog).getByText("Dieses Gerät dem anderen Gerät zeigen")).toBeTruthy();
+    expect(within(dialog).queryByText("Eingegangene Einladung bestätigen")).toBeNull();
   } finally {
     cleanup();
     HTMLDialogElement.prototype.showModal = originalShowModal;

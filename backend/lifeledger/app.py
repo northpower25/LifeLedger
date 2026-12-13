@@ -2395,10 +2395,21 @@ def create_app(
     SessionDependency = Annotated[Session, Depends(get_session)]
 
     def verify_session_reauthentication(
-        session: Session, request: SecurityReauthRequest, identity: IdentityStore
+        session: Session, request: SecurityReauthRequest, identity: IdentityStore,
+        allow_revoked: bool = False,
     ) -> None:
         with transaction(db_path, session.key) as connection:
-            _check_session(connection, session)
+            if allow_revoked:
+                owner = _owner_row(connection)
+                if (
+                    not session.active
+                    or session.expires_at <= datetime.now(timezone.utc)
+                    or owner is None
+                    or owner["owner_id"] != session.owner_id
+                ):
+                    raise HTTPException(status.HTTP_401_UNAUTHORIZED, "session_expired")
+            else:
+                _check_session(connection, session)
             owner = _owner_row(connection)
             if owner is None or owner["owner_id"] != session.owner_id:
                 raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")

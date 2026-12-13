@@ -389,15 +389,26 @@ impl Host {
             }
             "sync.invite_member" => {
                 let account = self.account()?;
+                self.runtime.publish_key_package(&account.label).await?;
                 let group_id = GroupId::new(hex::decode(arg(&args, "group_id_hex")?)?);
-                let result = self
+                let member = arg(&args, "member_npub")?.to_owned();
+                let first = self
                     .runtime
-                    .invite_members(
-                        &account.label,
-                        &group_id,
-                        &[arg(&args, "member_npub")?.to_owned()],
-                    )
-                    .await?;
+                    .invite_members(&account.label, &group_id, &[member.clone()])
+                    .await;
+                let result = if let Err(error) = &first {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    self.runtime.invite_members(
+                        &account.label, &group_id, &[member]
+                    ).await.map_err(|retry| {
+                        HostError::new(
+                            "pairing_invite_failed",
+                            format!("initial: {error}; retry: {retry}"),
+                        )
+                    })?
+                } else {
+                    first?
+                };
                 Ok(json!(result))
             }
             "sync.pending_invites" => {

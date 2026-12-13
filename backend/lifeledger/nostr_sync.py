@@ -271,7 +271,7 @@ def persist_revocation_marker(
             target.flush()
             os.fsync(target.fileno())
         os.replace(temporary, marker)
-    except BaseException:
+    except Exception:
         temporary.unlink(missing_ok=True)
         raise
 
@@ -737,6 +737,12 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         identity = deps.IdentityStore(deps.identity_path, session.owner_id)
         deps.verify_session_reauthentication(session, request, identity)
 
+    def reauth_revoked(session: Any, request: Any) -> None:
+        identity = deps.IdentityStore(deps.identity_path, session.owner_id)
+        deps.verify_session_reauthentication(
+            session, request, identity, allow_revoked=True
+        )
+
     def authorize(session: Any) -> None:
         with transaction(db_path) as connection:
             deps.check_session(connection, session)
@@ -786,6 +792,17 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 })
         except (OSError, ValueError, CausalDeviceIdentityError, WindowsKeyWrapperError) as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, "causal_identity_required") from exc
+        with transaction(db_path) as connection:
+            ensure_tables(connection)
+            if connection.execute(
+                "SELECT 1 FROM causal_authorization_tombstones "
+                "WHERE owner_id = ? AND device_id = ? AND device_epoch = ? "
+                "AND status = 'REVOKED'",
+                (session.owner_id, identity.device_id, identity.device_epoch),
+            ).fetchone():
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "device_epoch_revoked"
+                )
         status_result = host("status")
         npub = status_result.get("npub")
         if not isinstance(npub, str) or not npub:
@@ -974,6 +991,71 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             PAIRING_OFFER_DOMAIN + canonical
         ).hex()
         return payload
+
+    @app.post("/api/v1/nostr/pairing/rotate", tags=["NOSTR"])
+    def pairing_rotate(request: PairingBootstrap, session: SessionDependency) -> dict[str, str]:
+        """Issue a fresh local signing epoch after an authoritative revocation."""
+        reauth_revoked(session, request)
+        with transaction(db_path) as connection:
+            ensure_tables(connection)
+            local = connection.execute(
+                "SELECT device_id, device_epoch FROM causal_local_device "
+                "WHERE owner_id = ?", (session.owner_id,)
+            ).fetchone()
+            revoked = local and connection.execute(
+                "SELECT 1 FROM causal_authorization_tombstones "
+                "WHERE owner_id = ? AND device_id = ? AND device_epoch = ? "
+                "AND status = 'REVOKED'",
+                (session.owner_id, local["device_id"], local["device_epoch"]),
+            ).fetchone()
+            if not revoked:
+                raise HTTPException(status.HTTP_409_CONFLICT, "device_epoch_not_revoked")
+            identity_store = causal_identity_store(session)
+            old_path = identity_store.path
+            archived_path = Path(f"{old_path}.revoked.{local['device_epoch']}")
+            if archived_path.exists():
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "device_epoch_archive_exists"
+                )
+            identity_store.path = archived_path
+            if old_path.exists():
+                os.replace(old_path, identity_store.path)
+            identity_store.path = old_path
+            try:
+                identity = identity_store.create()
+                connection.execute(
+                    "UPDATE causal_local_device SET device_id = ?, device_epoch = ? "
+                    "WHERE owner_id = ?",
+                    (identity.device_id, identity.device_epoch, session.owner_id),
+                )
+                connection.execute(
+                    "INSERT INTO causal_device_approvals"
+                    "(owner_id, device_id, device_epoch, label, status, created_at, "
+                    "approved_at, capabilities) VALUES (?, ?, ?, ?, 'approved', ?, ?, ?)",
+                    (session.owner_id, identity.device_id, identity.device_epoch,
+                     "Re-paired local device", _now(), _now(),
+                     json.dumps({**local_manifest(), "observed_at": _now()})),
+                )
+                deps.audit(
+                    connection, session.owner_id, session.key, "CAUSAL_DEVICE_ROTATED", {
+                        "previous_device_id": local["device_id"],
+                        "previous_device_epoch": local["device_epoch"],
+                        "device_id": identity.device_id,
+                        "device_epoch": identity.device_epoch,
+                    }
+                )
+            except BaseException:
+                old_path.unlink(missing_ok=True)
+                if archived_path.exists():
+                    os.replace(archived_path, old_path)
+                raise
+        return {
+            "device_id": identity.device_id,
+            "device_epoch": identity.device_epoch,
+            "fingerprint": causal_device_approval.fingerprint(
+                identity.device_id, identity.device_epoch
+            ),
+        }
 
     @app.post("/api/v1/nostr/pairing/bootstrap", tags=["NOSTR"])
     def pairing_bootstrap(

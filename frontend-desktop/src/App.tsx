@@ -712,12 +712,16 @@ export default function App() {
       setToken(session.access_token);
       setSessionMethod(ownerStatus?.credential_kind === "recovery" ? "recovery" : "password");
       setAuthenticationAuditWarning(session.security_warning === "authentication_audit_unavailable");
+      const windowsSetup = isTauri() && ownerStatus?.credential_kind === "recovery";
+      const windowsRegistered = windowsSetup
+        ? await registerWindowsCredential(session.access_token, totp, ownerStatus)
+        : false;
       setTotpSecret("");
       setTotpUri("");
       setRecoverySecret("");
       setPassword("");
       setTotp("");
-      setWindowsSetupPending(isTauri() && ownerStatus?.credential_kind === "recovery");
+      setWindowsSetupPending(windowsSetup && !windowsRegistered);
       setOwnerStatus(await api<OwnerStatus>("/owner/status"));
       recordSecurityCheck("TOTP");
       window.localStorage.removeItem("lifeledger.setup-progress");
@@ -958,7 +962,11 @@ export default function App() {
     }
   }
 
-  async function registerWindowsCredential() {
+  async function registerWindowsCredential(
+    sessionToken = token,
+    codeOverride = totp,
+    statusOverride = ownerStatus,
+  ) {
     setWindowsBusy(true);
     setError("");
     try {
@@ -972,7 +980,7 @@ export default function App() {
           method: "POST",
           body: JSON.stringify(credential),
         },
-        token,
+        sessionToken,
       );
       const proof = await invoke<{ signature: string }>("windows_hello_sign", {
         credentialId: credential.credential_id,
@@ -980,8 +988,8 @@ export default function App() {
       });
       let passkeyProof: Record<string, unknown> = {};
       if (
-        ownerStatus?.passkey_registered
-        && (ownerStatus.mfa_policy !== "passkey_totp_any"
+        statusOverride?.passkey_registered
+        && (statusOverride.mfa_policy !== "passkey_totp_any"
           || loginSecondFactor === "passkey")
       ) {
         const passkeyChallenge = await api<{ credential_id: string; challenge: string }>(
@@ -990,7 +998,7 @@ export default function App() {
             method: "POST",
             body: JSON.stringify({ passkey_credential_id: selectedPasskeyId || undefined }),
           },
-          token,
+          sessionToken,
         );
         const response = await invoke<unknown>("passkey_authenticate", {
           credentialId: passkeyChallenge.credential_id,
@@ -1009,16 +1017,16 @@ export default function App() {
             ...credential,
             challenge: challenge.challenge,
             signature: proof.signature,
-            ...(ownerStatus?.mfa_policy === "passkey_totp"
-              ? { code: totp }
-              : ownerStatus?.passkey_registered && loginSecondFactor === "passkey"
-                ? {} : { code: totp }),
+            ...(statusOverride?.mfa_policy === "passkey_totp"
+              ? { code: codeOverride }
+              : statusOverride?.passkey_registered && loginSecondFactor === "passkey"
+                ? {} : { code: codeOverride }),
             ...passkeyProof,
             passkey_credential_id: selectedPasskeyId || undefined,
             totp_credential_id: selectedTotpId || undefined,
           }),
         },
-        token,
+        sessionToken,
       );
       setAuthenticationAuditWarning(
         registration.security_warning === "authentication_audit_unavailable",
@@ -1031,8 +1039,10 @@ export default function App() {
       setTotp("");
       setWindowsSetupPending(false);
       setCredentialDialog(null);
+      return true;
     } catch (cause) {
       setError(`${text("windowsRegistrationFailed")} (${errorCode(cause)})`);
+      return false;
     } finally {
       setWindowsBusy(false);
     }
