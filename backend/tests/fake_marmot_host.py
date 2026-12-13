@@ -112,6 +112,7 @@ def handle(cmd: str, args: dict):
         if found is None:
             raise_error("group_invite_not_found")
         found["accepted_by"] = str(home)
+        found["accepted_after_order"] = len(lines)
         with bus.open("w") as handle_:
             for item in lines:
                 handle_.write(json.dumps(item) + "\n")
@@ -148,8 +149,20 @@ def handle(cmd: str, args: dict):
         return {"published": 1, "message_ids": ["x"]}
     if cmd == "sync.poll":
         out = []
+        accepted_after = state.get("joined_after_order", 0)
+        if state.get("joined_group") and accepted_after == 0:
+            for item in messages():
+                if item.get("invite") and item.get("accepted_by") == str(home):
+                    accepted_after = item.get("accepted_after_order", 0)
+                    break
+            state["joined_after_order"] = accepted_after
+            state_path().write_text(json.dumps(state))
         for index, message in enumerate(messages(), start=1):
-            if "plaintext" in message and index > args.get("after", 0):
+            if (
+                "plaintext" in message
+                and index > args.get("after", 0)
+                and index > accepted_after
+            ):
                 out.append({
                     "insert_order": index, "plaintext": message["plaintext"], "kind": 9,
                     "sender": message.get("sender"),

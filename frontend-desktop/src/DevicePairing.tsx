@@ -29,6 +29,8 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [camera, setCamera] = useState(false);
+  const [cameraSelection, setCameraSelection] = useState("environment");
+  const [cameras, setCameras] = useState<MediaDeviceInfo[]>([]);
   const [purpose, setPurpose] = useState<"choose" | "new" | "join" | "invite">("choose");
   const [step, setStep] = useState<"show" | "scan" | "incoming">("show");
   const [identityReady, setIdentityReady] = useState(false);
@@ -62,6 +64,17 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
       stream.current?.getTracks().forEach((track) => track.stop());
     };
   }, [token]);
+
+  async function refreshCameras() {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    setCameras(devices.filter((device) => device.kind === "videoinput"));
+  }
+
+  useEffect(() => {
+    if (step !== "scan") return;
+    void refreshCameras().catch(() => undefined);
+  }, [step]);
 
   async function post<T>(path: string, body: Record<string, unknown>) {
     setBusy(true);
@@ -143,8 +156,12 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
     setCamera(true);
     try {
       stream.current = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment" }, audio: false,
+        video: cameraSelection.startsWith("device:")
+          ? { deviceId: { exact: cameraSelection.slice("device:".length) } }
+          : { facingMode: { ideal: cameraSelection } },
+        audio: false,
       });
+      await refreshCameras();
       if (!video.current) return;
       video.current.srcObject = stream.current;
       await video.current.play();
@@ -305,12 +322,24 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
     </div>}
     {step === "scan" && <div className="pairing-step">
       <h3>{de ? "QR des anderen eigenen Geräts scannen" : "Scan the other own device QR"}</h3>
+      <label>{de ? "Kamera auswählen" : "Select camera"}
+        <select value={cameraSelection} onChange={(event) => {
+          stopCamera();
+          setCameraSelection(event.target.value);
+        }}>
+          <option value="environment">{de ? "Rückkamera (Standard)" : "Rear camera (default)"}</option>
+          <option value="user">{de ? "Frontkamera" : "Front camera"}</option>
+          {cameras.filter((device) => device.deviceId).map((device, index) => <option key={device.deviceId} value={`device:${device.deviceId}`}>
+            {device.label || `${de ? "Kamera" : "Camera"} ${index + 1}`}
+          </option>)}
+        </select>
+      </label>
       <button type="button" disabled={camera} onClick={() => void scanCamera()}>
         {de ? "Kamera öffnen" : "Open camera"}
       </button>
       <label className="secondary camera-file-button">
         {de ? "Foto mit Kamera aufnehmen" : "Take camera photo"}
-        <input type="file" accept="image/*" capture="environment" onChange={(event) => void scanImage(event.target.files?.[0]).catch((cause) => setError(String((cause as Error).message)))} />
+        <input type="file" accept="image/*" capture={cameraSelection === "user" ? "user" : "environment"} onChange={(event) => void scanImage(event.target.files?.[0]).catch((cause) => setError(String((cause as Error).message)))} />
       </label>
       {camera && <video ref={video} className="camera-preview" aria-label={de ? "QR-Kamera" : "QR camera"} playsInline muted />}
       <label>{de ? "QR-Inhalt (manueller Fallback)" : "QR content (manual fallback)"}

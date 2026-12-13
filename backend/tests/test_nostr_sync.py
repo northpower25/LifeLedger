@@ -498,7 +498,12 @@ def test_invalid_or_non_synthetic_events_are_rejected(tmp_path):
         rows = connection.execute("SELECT * FROM nostr_sync_rejections").fetchall()
         assert len(rows) == 3
         assert all("plaintext" not in row.keys() and "payload" not in row.keys() for row in rows)
+        assert all(row["reason"] for row in rows)
         nostr_sync._state_set(connection, "sync_cursor", "0")
+    details = b.get("/api/v1/nostr/sync/rejections")
+    assert details.status_code == 200
+    assert len(details.json()) == 3
+    assert all(item["reason"] for item in details.json())
     replay = b.post("/api/v1/nostr/sync/run").json()
     assert replay["rejected"] == 3
     assert replay["rejected_total"] == 3
@@ -1136,6 +1141,98 @@ def test_pairing_directional_full_import_transfers_history_only_after_decision(t
     assert base64.b64decode(
         transferred.json()["content"][0]["attachment"]["data"]
     ) == content
+
+
+def test_pairing_bootstrap_accepts_inviter_with_existing_management_chain(tmp_path):
+    source, target = make_device(tmp_path, "source-chain"), make_device(
+        tmp_path, "target-chain"
+    )
+    for client in (source, target):
+        assert client.post("/api/v1/nostr/identity/create", json=GOOD).status_code == 200
+        assert client.post("/api/v1/nostr/causal/identity", json=GOOD).status_code == 200
+    assert source.post(
+        "/api/v1/nostr/sync/enable", json={"mode": "create"}
+    ).status_code == 200
+    assert source.post("/api/v1/nostr/sync/run").status_code == 200
+
+    source_offer = source.post(
+        "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": True}
+    ).json()
+    target_offer = target.post(
+        "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": False}
+    ).json()
+    assert source.post("/api/v1/nostr/pairing/invite", json={
+        **GOOD, "offer": target_offer, "fingerprint": target_offer["fingerprint"],
+        "label": "Target", "approval": "approved",
+    }).status_code == 200
+    assert target.post("/api/v1/nostr/pairing/accept", json={
+        **GOOD, "group_id_hex": source_offer["group_id_hex"],
+        "expected_welcomer": source_offer["npub"],
+    }).status_code == 200
+    assert target.post("/api/v1/nostr/sync/enable", json={
+        "mode": "join", "group_id_hex": source_offer["group_id_hex"],
+    }).status_code == 200
+    assert source.post("/api/v1/nostr/sync/run").status_code == 200
+    bus_lines = [
+        json.loads(line)
+        for line in Path(os.environ["FAKE_MARMOT_BUS"]).read_text().splitlines()
+    ]
+    pending_orders = [
+        index for index, item in enumerate(bus_lines, start=1)
+        if "plaintext" in item and json.loads(item["plaintext"])["event"]["kind"]
+        in {
+            nostr_sync.device_management_event.ENROLLMENT,
+            nostr_sync.device_management_event.CAPABILITY,
+            nostr_sync.device_management_event.IMPORT_MANIFEST,
+        }
+    ][-3:]
+    with transaction(
+        target.app.state.database_path, target.app.state.sessions.active_key()
+    ) as connection:
+        owner_id = connection.execute(
+            "SELECT owner_id FROM causal_local_device"
+        ).fetchone()["owner_id"]
+        for insert_order in pending_orders:
+            connection.execute(
+                "INSERT INTO nostr_sync_rejections"
+                "(owner_id, group_id, insert_order, recorded_at, reason) "
+                "VALUES (?, ?, ?, ?, 'sync_event_rejected')",
+                (owner_id, source_offer["group_id_hex"],
+                 insert_order, nostr_sync._now()),
+            )
+        nostr_sync._state_set(
+            connection, "sync_cursor", str(max(pending_orders))
+        )
+    synced = target.post("/api/v1/nostr/sync/run")
+    assert synced.status_code == 200, synced.text
+    assert synced.json()["management_applied"] == 3
+    assert synced.json()["rejected"] == 0
+    assert synced.json()["rejected_total"] == 0
+    source_identity = source.get("/api/v1/nostr/causal/devices").json()["local"]
+    source_on_target = next(
+        item for item in target.get("/api/v1/nostr/causal/devices").json()["devices"]
+        if item["device_id"] == source_identity["device_id"]
+    )
+    assert source_on_target["status"] == "pending"
+    manifest = target.get("/api/v1/nostr/sync/import/status").json()
+    assert manifest["status"] == "confirmation_required"
+    assert target.get("/api/v1/nostr/sync/rejections").json() == []
+    assert target.post("/api/v1/nostr/causal/devices/approve", json={
+        **GOOD, **source_identity, "label": "Source",
+    }).status_code == 200
+    assert target.post("/api/v1/nostr/sync/import/confirm", json={
+        **GOOD, "manifest_id": manifest["manifest_id"], "mode": "NEW_ONLY",
+    }).status_code == 200
+    target.post("/api/v1/nostr/sync/run")
+    source.post("/api/v1/nostr/sync/run")
+    assert source.post(
+        "/api/v1/nostr/chat/messages", json={"text": "Nach vorhandenem Sync"}
+    ).status_code == 201
+    source.post("/api/v1/nostr/sync/run")
+    target.post("/api/v1/nostr/sync/run")
+    assert [item["text"] for item in target.get(
+        "/api/v1/nostr/chat/messages"
+    ).json()] == ["Nach vorhandenem Sync"]
 
 
 def test_full_import_targets_only_the_device_that_confirmed_it(tmp_path):

@@ -78,15 +78,28 @@ test("does not overlap sync runs and ignores results after logout", async () => 
 test("starts after sync is enabled and reports rejected events", async () => {
   vi.useFakeTimers();
   let enabled = false;
-  mocks.api.mockImplementation(async (path: string) => path === "/nostr/status"
-    ? { host_available: true, sync: { enabled, rejected: 0 } }
-    : { applied: 0, rejected_total: 1 });
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/nostr/status") return { host_available: true, sync: { enabled, rejected: 0 } };
+    if (path === "/nostr/sync/rejections") return [{
+      group_id: "ab".repeat(16), insert_order: 7,
+      recorded_at: "2026-12-13T00:00:00+00:00",
+      reason: "chat_device_not_approved",
+      event_kind: "lifeledger.test-chat.v2",
+      event_id: "event-1",
+    }];
+    return { applied: 0, rejected_total: 1 };
+  });
   render(<SyncWorker token="session" locale="de" refresh={async () => {}} />);
   await act(async () => {});
   expect(mocks.api.mock.calls.filter(([path]) => path === "/nostr/sync/run")).toHaveLength(0);
   enabled = true;
   await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
-  expect(screen.getByRole("alert").textContent).toContain("Abgelehnte Synchronisationsereignisse: 1");
+  const summary = screen.getByText(/Abgelehnte Synchronisationsereignisse: 1/);
+  const details = summary.closest("details")!;
+  details.open = true;
+  await act(async () => { fireEvent(details, new Event("toggle")); });
+  expect(screen.getByText("chat_device_not_approved")).toBeTruthy();
+  expect(screen.getByText("lifeledger.test-chat.v2")).toBeTruthy();
 });
 
 test("keeps the refresh notice when newer changes arrive during refresh", async () => {

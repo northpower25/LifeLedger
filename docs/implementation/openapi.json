@@ -4679,6 +4679,37 @@
         ]
       }
     },
+    "/api/v1/nostr/sync/rejections": {
+      "get": {
+        "tags": [
+          "NOSTR"
+        ],
+        "summary": "Sync Rejections",
+        "operationId": "sync_rejections_api_v1_nostr_sync_rejections_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array",
+                  "title": "Response Sync Rejections Api V1 Nostr Sync Rejections Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/nostr/sync/conflicts": {
       "get": {
         "tags": [

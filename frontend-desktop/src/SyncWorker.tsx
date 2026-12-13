@@ -4,6 +4,10 @@ import type { Locale } from "./i18n";
 
 type SyncStatus = { host_available: boolean; sync: { enabled: boolean; rejected: number } };
 type SyncResult = { applied: number; rejected_total: number };
+type SyncRejection = {
+  group_id: string; insert_order: number; recorded_at: string; reason: string;
+  event_kind: string | null; event_id: string | null;
+};
 
 export function SyncWorker({ token, locale, refresh, manualChanges = 0, onAuthorizationFailure }: {
   token: string;
@@ -14,6 +18,7 @@ export function SyncWorker({ token, locale, refresh, manualChanges = 0, onAuthor
 }) {
   const [error, setError] = useState("");
   const [rejected, setRejected] = useState(0);
+  const [rejectionDetails, setRejectionDetails] = useState<SyncRejection[] | null>(null);
   const [changes, setChanges] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const refreshRef = useRef(refresh);
@@ -89,16 +94,50 @@ export function SyncWorker({ token, locale, refresh, manualChanges = 0, onAuthor
     }
   }
 
+  async function loadRejectionDetails() {
+    if (rejectionDetails !== null) return;
+    try {
+      setRejectionDetails(await api<SyncRejection[]>("/nostr/sync/rejections", {}, token));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "sync_rejection_details_failed");
+    }
+  }
+
   return (
     <>
       {error && <p className="error" role="alert">
         {locale === "de" ? "Synchronisation fehlgeschlagen" : "Synchronization failed"}: {error}
       </p>}
-      {rejected > 0 && <p className="error" role="alert">
-        {locale === "de"
-          ? `Abgelehnte Synchronisationsereignisse: ${rejected}. Diese Daten wurden nicht übernommen.`
-          : `Rejected synchronization events: ${rejected}. These data were not applied.`}
-      </p>}
+      {rejected > 0 && <details className="error sync-rejections" onToggle={(event) => {
+        if (event.currentTarget.open) void loadRejectionDetails();
+      }}>
+        <summary>
+          {locale === "de"
+            ? `Abgelehnte Synchronisationsereignisse: ${rejected}. Details anzeigen`
+            : `Rejected synchronization events: ${rejected}. Show details`}
+        </summary>
+        <p>{locale === "de"
+          ? "Diese Ereignisse wurden nicht übernommen."
+          : "These events were not applied."}</p>
+        {rejectionDetails === null && <p>{locale === "de" ? "Details werden geladen …" : "Loading details …"}</p>}
+        {rejectionDetails?.map((item) => <article key={`${item.group_id}:${item.insert_order}`}>
+          <strong>{item.reason}</strong>
+          <dl>
+            <dt>{locale === "de" ? "Zeitpunkt" : "Time"}</dt>
+            <dd>{new Date(item.recorded_at).toLocaleString(locale)}</dd>
+            {item.event_kind && <>
+              <dt>{locale === "de" ? "Ereignistyp" : "Event type"}</dt>
+              <dd><code>{item.event_kind}</code></dd>
+            </>}
+            {item.event_id && <>
+              <dt>{locale === "de" ? "Ereignis-ID" : "Event ID"}</dt>
+              <dd><code>{item.event_id}</code></dd>
+            </>}
+            <dt>{locale === "de" ? "Nachrichtenposition" : "Message position"}</dt>
+            <dd>{item.insert_order}</dd>
+          </dl>
+        </article>)}
+      </details>}
       {changes && <p className="warning" role="status">
         {locale === "de" ? "Synchronisierte Änderungen sind verfügbar. " : "Synchronized changes are available. "}
         <button type="button" disabled={refreshing} onClick={() => void refreshView()}>

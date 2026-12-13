@@ -259,3 +259,44 @@ test("identity creation explains the key pair before requiring proof", async () 
     HTMLDialogElement.prototype.close = originalClose;
   }
 });
+
+test("pairing scanner lets the user choose the front or rear camera", async () => {
+  const originalShowModal = HTMLDialogElement.prototype.showModal;
+  const originalClose = HTMLDialogElement.prototype.close;
+  const originalPlay = HTMLMediaElement.prototype.play;
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute("open", ""); };
+  HTMLDialogElement.prototype.close = function () { this.removeAttribute("open"); };
+  HTMLMediaElement.prototype.play = vi.fn(async () => {});
+  const getUserMedia = vi.fn(async () => ({
+    getTracks: () => [{ stop: vi.fn() }],
+  }));
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: {
+      getUserMedia,
+      enumerateDevices: vi.fn(async () => [
+        { kind: "videoinput", deviceId: "rear-id", label: "Rear camera" },
+        { kind: "videoinput", deviceId: "front-id", label: "Front camera" },
+      ]),
+    },
+  });
+  try {
+    setup(true, true);
+    fireEvent.click(await screen.findByRole("button", { name: "Neues eigenes Gerät koppeln" }));
+    const dialog = screen.getByRole("dialog", { name: "Eigenes Gerät koppeln" });
+    const camera = await within(dialog).findByRole("combobox", { name: "Kamera auswählen" });
+    fireEvent.change(camera, { target: { value: "device:front-id" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Kamera öffnen" }));
+    await waitFor(() => expect(getUserMedia).toHaveBeenCalledWith({
+      video: { deviceId: { exact: "front-id" } }, audio: false,
+    }));
+  } finally {
+    cleanup();
+    HTMLDialogElement.prototype.showModal = originalShowModal;
+    HTMLDialogElement.prototype.close = originalClose;
+    HTMLMediaElement.prototype.play = originalPlay;
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true, value: undefined,
+    });
+  }
+});

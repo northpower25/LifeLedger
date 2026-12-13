@@ -67,7 +67,8 @@ CREATE TABLE IF NOT EXISTS nostr_sync_conflicts (
     created_at TEXT NOT NULL, payload BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS nostr_sync_rejections (
     owner_id TEXT NOT NULL, group_id TEXT NOT NULL, insert_order INTEGER NOT NULL,
-    recorded_at TEXT NOT NULL,
+    recorded_at TEXT NOT NULL, reason TEXT NOT NULL DEFAULT 'sync_event_rejected',
+    event_kind TEXT, event_id TEXT,
     PRIMARY KEY (owner_id, group_id, insert_order));
 CREATE TABLE IF NOT EXISTS nostr_chat_messages (
     event_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, direction TEXT NOT NULL,
@@ -227,6 +228,22 @@ def ensure_tables(connection: Any) -> None:
     ensure_causal_schema(connection)
     ensure_projection_schema(connection)
     causal_device_approval.ensure_schema(connection)
+    rejection_columns = {
+        row["name"] for row in connection.execute("PRAGMA table_info(nostr_sync_rejections)")
+    }
+    if "reason" not in rejection_columns:
+        connection.execute(
+            "ALTER TABLE nostr_sync_rejections ADD COLUMN reason "
+            "TEXT NOT NULL DEFAULT 'sync_event_rejected'"
+        )
+    if "event_kind" not in rejection_columns:
+        connection.execute(
+            "ALTER TABLE nostr_sync_rejections ADD COLUMN event_kind TEXT"
+        )
+    if "event_id" not in rejection_columns:
+        connection.execute(
+            "ALTER TABLE nostr_sync_rejections ADD COLUMN event_id TEXT"
+        )
 
 
 def management_gate(connection: Any, owner_id: str) -> str:
@@ -2160,12 +2177,63 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         finally:
             run_lock.release()
 
-    def record_rejection(session: Any, group: str, message_order: int) -> None:
+    @app.get("/api/v1/nostr/sync/rejections", tags=["NOSTR"])
+    def sync_rejections(
+        session: SessionDependency, response: Response
+    ) -> list[dict[str, Any]]:
+        no_store(response)
+        authorize(session)
         with transaction(db_path) as connection:
+            ensure_tables(connection)
+            rows = connection.execute(
+                "SELECT group_id, insert_order, recorded_at, reason, event_kind, event_id "
+                "FROM nostr_sync_rejections WHERE owner_id = ? "
+                "ORDER BY recorded_at DESC, insert_order DESC LIMIT 100",
+                (session.owner_id,),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def rejection_reason(cause: Exception) -> str:
+        if isinstance(cause, HTTPException):
+            reason = str(cause.detail)
+        else:
+            reason = str(cause)
+        if not reason or len(reason) > 120 or not all(
+            char.isalnum() or char in "._-" for char in reason
+        ):
+            return "invalid_sync_event"
+        return reason
+
+    def record_rejection(
+        session: Any, group: str, message_order: int, cause: Exception,
+        event: Any = None,
+    ) -> None:
+        kind = event.get("event", {}).get("kind") if isinstance(event, dict) else None
+        event_id = event.get("event", {}).get("event_id") if isinstance(event, dict) else None
+        if kind is not None and (
+            not isinstance(kind, str) or len(kind) > 160
+        ):
+            kind = None
+        if event_id is not None and (
+            not isinstance(event_id, str) or len(event_id) > 64
+        ):
+            event_id = None
+        with transaction(db_path) as connection:
+            ensure_tables(connection)
             connection.execute(
                 "INSERT OR IGNORE INTO nostr_sync_rejections"
-                "(owner_id, group_id, insert_order, recorded_at) VALUES (?, ?, ?, ?)",
-                (session.owner_id, group, message_order, _now()),
+                "(owner_id, group_id, insert_order, recorded_at, reason, event_kind, event_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (session.owner_id, group, message_order, _now(),
+                 rejection_reason(cause), kind, event_id),
+            )
+
+    def clear_rejection(session: Any, group: str, message_order: int) -> None:
+        with transaction(db_path) as connection:
+            connection.execute(
+                "DELETE FROM nostr_sync_rejections WHERE owner_id = ? "
+                "AND group_id = ? AND insert_order = ?",
+                (session.owner_id, group, message_order),
             )
 
     def apply_pending_documents(session: Any) -> int:
@@ -2302,7 +2370,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
                     (session.owner_id, event["device_id"], event["device_epoch"]),
                 ).fetchone()
-                if first_enrollment and (existing_chain or event["sequence"] != 1):
+                if first_enrollment and existing_chain:
                     raise PermissionError("management_bootstrap_replay")
                 bootstrap = first_enrollment
             chain = connection.execute(
@@ -2310,8 +2378,12 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
                 (session.owner_id, event["device_id"], event["device_epoch"]),
             ).fetchone()
-            expected_sequence = (chain["last_sequence"] if chain else 0) + 1
-            expected_hash = chain["last_hash"] if chain else "0" * 64
+            if bootstrap and chain is None:
+                expected_sequence = event["sequence"]
+                expected_hash = event["previous_hash"]
+            else:
+                expected_sequence = (chain["last_sequence"] if chain else 0) + 1
+                expected_hash = chain["last_hash"] if chain else "0" * 64
             if event["sequence"] != expected_sequence or not hmac.compare_digest(
                 event["previous_hash"], expected_hash
             ):
@@ -2519,6 +2591,21 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             compatible_active_devices(connection, session.owner_id)
             group = _state_get(connection, "sync_group")
             cursor = int(_state_get(connection, "sync_cursor") or 0)
+            if _state_get(connection, "pairing_bootstrap_pending") == "1":
+                replay_from = _state_get(connection, "pairing_bootstrap_replay_from")
+                if replay_from is None:
+                    first_rejection = connection.execute(
+                        "SELECT MIN(insert_order) AS n FROM nostr_sync_rejections "
+                        "WHERE owner_id = ? AND group_id = ?",
+                        (session.owner_id, group),
+                    ).fetchone()["n"]
+                    if first_rejection:
+                        replay_from = str(first_rejection - 1)
+                        _state_set(
+                            connection, "pairing_bootstrap_replay_from", replay_from
+                        )
+                if replay_from:
+                    cursor = min(cursor, int(replay_from))
         summary = {
             "sent": 0, "applied": 0, "conflicts": 0, "ignored": 0, "rejected": 0,
             "rejected_total": 0, "management_sent": 0, "management_applied": 0,
@@ -2715,6 +2802,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 newest = max(newest, message_order)
                 if message.get("direction") == "sent":
                     continue
+                event: Any = None
                 try:
                     text = message["plaintext"]
                     event = json.loads(text)
@@ -2773,6 +2861,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                             summary["management_applied"] += 1
                         else:
                             summary["ignored"] += 1
+                        clear_rejection(session, group, message_order)
                         continue
                     if isinstance(event, dict) and event.get("event", {}).get("kind") == DOCUMENT_KIND:
                         with transaction(db_path) as connection:
@@ -2909,11 +2998,11 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 except HTTPException as exc:
                     if exc.status_code in (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN):
                         raise
-                    record_rejection(session, group, message_order)
+                    record_rejection(session, group, message_order, exc, event)
                     summary["rejected"] += 1
                     continue
-                except (ValueError, KeyError, TypeError, PermissionError):
-                    record_rejection(session, group, message_order)
+                except (ValueError, KeyError, TypeError, PermissionError) as exc:
+                    record_rejection(session, group, message_order, exc, event)
                     summary["rejected"] += 1
                     continue
                 if outcome == "applied":
@@ -2927,6 +3016,8 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 _state_set(connection, "sync_cursor", str(newest))
                 _state_set(connection, "sync_last_run", _now())
                 _state_set(connection, "sync_last_error", "")
+                if _state_get(connection, "pairing_bootstrap_pending") != "1":
+                    _state_set(connection, "pairing_bootstrap_replay_from", "")
                 summary["rejected_total"] = connection.execute(
                     "SELECT COUNT(*) AS n FROM nostr_sync_rejections WHERE owner_id = ?",
                     (session.owner_id,),

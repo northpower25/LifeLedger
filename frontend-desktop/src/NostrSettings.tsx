@@ -111,6 +111,10 @@ export function NostrSettings({ locale, token, securityProof, reauthFields, onSy
   }, [token]);
 
   useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    const timer = window.setInterval(() => void refresh(), 15_000);
+    return () => window.clearInterval(timer);
+  }, [refresh]);
   useEffect(() => () => { setRevealed(null); setExported(""); }, []);
 
   const post = <T,>(path: string, body: Record<string, unknown> = {}) =>
