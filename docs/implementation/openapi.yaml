@@ -1721,6 +1721,30 @@ paths:
         '400': *id001
       security:
       - HTTPBearer: []
+  /api/v1/nostr/pairing/decline:
+    post:
+      tags:
+      - NOSTR
+      summary: Pairing Decline
+      operationId: pairing_decline_api_v1_nostr_pairing_decline_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PairingDecline'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Pairing Decline Api V1 Nostr Pairing Decline Post
+        '400': *id001
+      security:
+      - HTTPBearer: []
   /api/v1/nostr/causal/devices:
     get:
       tags:
@@ -4690,7 +4714,7 @@ components:
           title: Code
         group_id_hex:
           type: string
-          pattern: ^[0-9a-f]{64}$
+          pattern: ^[0-9a-f]{32}$
           title: Group Id Hex
         expected_welcomer:
           type: string
@@ -4758,6 +4782,67 @@ components:
       additionalProperties: false
       type: object
       title: PairingBootstrap
+    PairingDecline:
+      properties:
+        password:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 14
+          - type: 'null'
+          title: Password
+        windows_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Windows Challenge
+        windows_signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Windows Signature
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        passkey_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Passkey Challenge
+        passkey_response:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Passkey Response
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+        group_id_hex:
+          type: string
+          pattern: ^[0-9a-f]{32}$
+          title: Group Id Hex
+      additionalProperties: false
+      type: object
+      required:
+      - group_id_hex
+      title: PairingDecline
     PairingInvite:
       properties:
         password:
@@ -5667,7 +5752,7 @@ components:
         group_id_hex:
           anyOf:
           - type: string
-            pattern: ^[0-9a-f]{64}$
+            pattern: ^[0-9a-f]{32}$
           - type: 'null'
           title: Group Id Hex
       additionalProperties: false
