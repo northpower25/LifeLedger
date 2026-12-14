@@ -285,6 +285,7 @@ test("pairing scanner lets the user choose the front or rear camera", async () =
     fireEvent.click(await screen.findByRole("button", { name: "Neues eigenes Gerät koppeln" }));
     const dialog = screen.getByRole("dialog", { name: "Eigenes Gerät koppeln" });
     const camera = await within(dialog).findByRole("combobox", { name: "Kamera auswählen" });
+    await within(dialog).findByRole("option", { name: "Front camera" });
     fireEvent.change(camera, { target: { value: "device:front-id" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Kamera öffnen" }));
     await waitFor(() => expect(getUserMedia).toHaveBeenCalledWith({
