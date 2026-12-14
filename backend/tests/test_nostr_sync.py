@@ -1125,6 +1125,28 @@ def test_pairing_directional_full_import_transfers_history_only_after_decision(t
     assert target.post("/api/v1/nostr/causal/devices/approve", json={
         **GOOD, **source_local, "label": "Source", "status": "approved",
     }).status_code == 200
+    assert source.post(
+        "/api/v1/nostr/chat/messages", json={"text": "PC1 vor Import"}
+    ).status_code == 201
+    assert target.post(
+        "/api/v1/nostr/chat/messages", json={"text": "PC2 vor Import"}
+    ).status_code == 201
+    source_chat = source.post("/api/v1/nostr/sync/run")
+    target_chat = target.post("/api/v1/nostr/sync/run")
+    assert source_chat.json()["sent"] >= 1
+    assert target_chat.json()["sent"] >= 1
+    assert source.get("/api/v1/nostr/chat/messages").json()[0]["sent_at"] is not None
+    assert target.get("/api/v1/nostr/chat/messages").json()[0]["sent_at"] is not None
+    source.post("/api/v1/nostr/sync/run")
+    target.post("/api/v1/nostr/sync/run")
+    assert any(
+        item["direction"] == "received" and item["text"] == "PC2 vor Import"
+        for item in source.get("/api/v1/nostr/chat/messages").json()
+    )
+    assert any(
+        item["direction"] == "received" and item["text"] == "PC1 vor Import"
+        for item in target.get("/api/v1/nostr/chat/messages").json()
+    )
     target.post("/api/v1/nostr/sync/import/confirm", json={
         **GOOD, "manifest_id": status_before["manifest_id"], "mode": "FULL",
     })

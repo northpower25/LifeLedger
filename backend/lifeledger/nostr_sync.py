@@ -2779,7 +2779,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     "SELECT event_id, payload FROM nostr_chat_messages WHERE owner_id = ? "
                     "AND direction = 'sent' AND sent_at IS NULL ORDER BY rowid",
                     (session.owner_id,),
-                ).fetchall() if import_ready else []
+                ).fetchall()
             for row in pending_chat:
                 envelope = decrypt_json(
                     session.key, row["payload"], f"nostr_chat:{row['event_id']}".encode()
