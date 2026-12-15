@@ -99,6 +99,10 @@ CREATE TABLE IF NOT EXISTS nostr_full_import_items (
     manifest_id TEXT NOT NULL, item_type TEXT NOT NULL, item_id TEXT NOT NULL,
     status TEXT NOT NULL, queued_at TEXT NOT NULL,
     PRIMARY KEY(manifest_id, item_type, item_id));
+CREATE TABLE IF NOT EXISTS nostr_import_resource_inbox (
+    event_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, manifest_id TEXT NOT NULL,
+    resource_type TEXT NOT NULL, resource_id TEXT NOT NULL, patient_id TEXT,
+    received_at TEXT NOT NULL, payload BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS nostr_pairing_offers_seen (
     nonce TEXT PRIMARY KEY, device_id TEXT NOT NULL, device_epoch TEXT NOT NULL,
     used_at TEXT NOT NULL);
@@ -684,6 +688,9 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         manifest_id: Annotated[str, StringConstraints(min_length=36, max_length=36)]
         mode: Literal["FULL", "NEW_ONLY"]
 
+    class SyncImportRequest(ReauthBase):
+        manifest_id: Annotated[str, StringConstraints(min_length=36, max_length=36)]
+
     class PairingOfferRequest(ReauthBase):
         model_config = ConfigDict(extra="forbid")
         creator: bool = False
@@ -895,6 +902,103 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             for row in documents
         )
         return events, roots, len(documents), document_bytes
+
+    def queue_full_import(
+        connection: Any, session: Any, manifest_id: str
+    ) -> tuple[int, int]:
+        queued_patients = queued_documents = 0
+        manifest = connection.execute(
+            "SELECT target_device_id, target_device_epoch "
+            "FROM nostr_import_manifests WHERE owner_id = ? AND manifest_id = ? "
+            "AND direction = 'outbound'",
+            (session.owner_id, manifest_id),
+        ).fetchone()
+        for row in connection.execute(
+            "SELECT event_id FROM causal_patient_events WHERE state = 'accepted'"
+        ).fetchall():
+            cursor = connection.execute(
+                "INSERT OR IGNORE INTO causal_patient_outbox(event_id) VALUES (?)",
+                (row["event_id"],),
+            )
+            queued_patients += cursor.rowcount
+            connection.execute(
+                "DELETE FROM causal_patient_sent WHERE event_id = ?", (row["event_id"],)
+            )
+            connection.execute(
+                "INSERT INTO nostr_full_import_items"
+                "(manifest_id, item_type, item_id, status, queued_at) "
+                "VALUES (?, 'patient_event', ?, 'queued', ?) "
+                "ON CONFLICT(manifest_id, item_type, item_id) DO UPDATE SET "
+                "status = 'queued', queued_at = excluded.queued_at",
+                (manifest_id, row["event_id"], _now()),
+            )
+        for row in connection.execute(
+            "SELECT resource_id, patient_id, payload FROM document_references "
+            "WHERE owner_id = ?", (session.owner_id,)
+        ).fetchall():
+            existing = connection.execute(
+                "SELECT event_id FROM nostr_document_outbox "
+                "WHERE document_id = ? AND owner_id = ?",
+                (row["resource_id"], session.owner_id),
+            ).fetchone()
+            if existing:
+                connection.execute(
+                    "UPDATE nostr_document_outbox SET sent_at = NULL "
+                    "WHERE event_id = ?", (existing["event_id"],)
+                )
+                queued = True
+            else:
+                resource = deps.open_resource(
+                    session.key, "document_references",
+                    row["resource_id"], row["payload"],
+                )
+                queued = record_document_change(
+                    connection, session, resource, row["patient_id"],
+                    deps.blobs_dir, database_path=db_path,
+                )
+            if queued:
+                queued_documents += 1
+            connection.execute(
+                "INSERT INTO nostr_full_import_items"
+                "(manifest_id, item_type, item_id, status, queued_at) "
+                "VALUES (?, 'document', ?, ?, ?) "
+                "ON CONFLICT(manifest_id, item_type, item_id) DO UPDATE SET "
+                "status = excluded.status, queued_at = excluded.queued_at",
+                (manifest_id, row["resource_id"],
+                 "queued" if queued else "skipped_limit", _now()),
+            )
+        resource_tables = () if manifest is None else (
+            ("Coverage", "coverages"),
+            ("MedicationStatement", "medication_statements"),
+        )
+        for resource_type, table in resource_tables:
+            for row in connection.execute(
+                f"SELECT resource_id, patient_id, payload FROM {table} "
+                "WHERE owner_id = ?", (session.owner_id,)
+            ).fetchall():
+                resource = deps.open_resource(
+                    session.key, table, row["resource_id"], row["payload"]
+                )
+                queue_management(
+                    connection, session, device_management_event.IMPORT_RESOURCE, {
+                        "manifest_id": manifest_id,
+                        "target_device_id": manifest["target_device_id"],
+                        "target_device_epoch": manifest["target_device_epoch"],
+                        "resource_type": resource_type,
+                        "resource_id": row["resource_id"],
+                        "patient_id": row["patient_id"],
+                        "resource": resource,
+                    }
+                )
+                connection.execute(
+                    "INSERT INTO nostr_full_import_items"
+                    "(manifest_id, item_type, item_id, status, queued_at) "
+                    "VALUES (?, ?, ?, 'queued', ?) "
+                    "ON CONFLICT(manifest_id, item_type, item_id) DO UPDATE SET "
+                    "status = 'queued', queued_at = excluded.queued_at",
+                    (manifest_id, resource_type, row["resource_id"], _now()),
+                )
+        return queued_patients, queued_documents
 
     def materialize_existing_patient_roots(
         connection: Any, session: Any, database_path: Path,
@@ -2016,6 +2120,96 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             ),
         }
 
+    @app.post("/api/v1/nostr/sync/import/request", tags=["NOSTR"])
+    def sync_import_request(
+        request: SyncImportRequest, session: SessionDependency
+    ) -> dict[str, str]:
+        reauth(session, request)
+        with transaction(db_path) as connection:
+            deps.check_session(connection, session)
+            ensure_tables(connection)
+            if _state_get(connection, "sync_mode") != "join":
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "sync_import_request_requires_joiner"
+                )
+            manifest = connection.execute(
+                "SELECT source_device_id, source_device_epoch, status "
+                "FROM nostr_import_manifests WHERE owner_id = ? AND manifest_id = ? "
+                "AND direction = 'inbound'",
+                (session.owner_id, request.manifest_id),
+            ).fetchone()
+            if manifest is None or not causal_device_approval.is_approved(
+                connection, session.owner_id, {
+                    "device_id": manifest["source_device_id"],
+                    "device_epoch": manifest["source_device_epoch"],
+                },
+            ):
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "pairing_fingerprint_required"
+                )
+            queue_management(
+                connection, session, device_management_event.IMPORT_REQUEST, {
+                    "manifest_id": request.manifest_id,
+                }
+            )
+            connection.execute(
+                "UPDATE nostr_import_manifests SET status = 'request_sent', "
+                "decision_mode = 'FULL', updated_at = ? WHERE manifest_id = ?",
+                (_now(), request.manifest_id),
+            )
+            _state_set(connection, "sync_import_manifest_id", request.manifest_id)
+            _state_set(connection, "sync_import_status", "request_sent")
+            _state_set(connection, "sync_import_mode", "FULL")
+            deps.audit(connection, session.owner_id, session.key, "NOSTR_IMPORT_REQUESTED", {
+                "manifest_id": request.manifest_id,
+            })
+        return {"manifest_id": request.manifest_id, "status": "request_sent"}
+
+    @app.post("/api/v1/nostr/sync/import/approve", tags=["NOSTR"])
+    def sync_import_approve(
+        request: SyncImportRequest, session: SessionDependency
+    ) -> dict[str, Any]:
+        reauth(session, request)
+        with transaction(db_path) as connection:
+            deps.check_session(connection, session)
+            ensure_tables(connection)
+            manifest = connection.execute(
+                "SELECT target_device_id, target_device_epoch, status "
+                "FROM nostr_import_manifests WHERE owner_id = ? AND manifest_id = ? "
+                "AND direction = 'outbound'",
+                (session.owner_id, request.manifest_id),
+            ).fetchone()
+            if manifest is None or manifest["status"] != "request_pending":
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "sync_import_request_not_pending"
+                )
+            if not causal_device_approval.is_approved(connection, session.owner_id, {
+                "device_id": manifest["target_device_id"],
+                "device_epoch": manifest["target_device_epoch"],
+            }):
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "import_target_not_approved"
+                )
+            queued_patients, queued_documents = queue_full_import(
+                connection, session, request.manifest_id
+            )
+            connection.execute(
+                "UPDATE nostr_import_manifests SET status = 'decided', "
+                "decision_mode = 'FULL', updated_at = ? WHERE manifest_id = ?",
+                (_now(), request.manifest_id),
+            )
+            _state_set(connection, "sync_import_manifest_id", request.manifest_id)
+            _state_set(connection, "sync_import_status", "queued")
+            _state_set(connection, "sync_import_mode", "FULL")
+            deps.audit(connection, session.owner_id, session.key, "NOSTR_IMPORT_APPROVED", {
+                "manifest_id": request.manifest_id,
+            })
+        return {
+            "manifest_id": request.manifest_id, "status": "queued",
+            "queued_patient_events": queued_patients,
+            "queued_documents": queued_documents,
+        }
+
     @app.post("/api/v1/nostr/sync/import/confirm", tags=["NOSTR"])
     def sync_import_confirm(request: SyncImportConfirm, session: SessionDependency) -> dict[str, Any]:
         reauth(session, request)
@@ -2062,57 +2256,9 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 )
                 queued_patients = queued_documents = 0
             elif request.mode == "FULL":
-                events = connection.execute(
-                    "SELECT event_id FROM causal_patient_events WHERE state = 'accepted'"
-                ).fetchall()
-                for event in events:
-                    cursor = connection.execute(
-                        "INSERT OR IGNORE INTO causal_patient_outbox(event_id) VALUES (?)",
-                        (event["event_id"],),
-                    )
-                    queued_patients += cursor.rowcount
-                    connection.execute(
-                        "DELETE FROM causal_patient_sent WHERE event_id = ?", (event["event_id"],)
-                    )
-                    connection.execute(
-                        "INSERT OR IGNORE INTO nostr_full_import_items"
-                        "(manifest_id, item_type, item_id, status, queued_at) "
-                        "VALUES (?, 'patient_event', ?, 'queued', ?)",
-                        (manifest_id, event["event_id"], _now()),
-                    )
-                documents = connection.execute(
-                    "SELECT resource_id, patient_id, payload FROM document_references "
-                    "WHERE owner_id = ?", (session.owner_id,)
-                ).fetchall()
-                for row in documents:
-                    marker = connection.execute(
-                        "SELECT 1 FROM nostr_full_import_items "
-                        "WHERE manifest_id = ? AND item_type = 'document' AND item_id = ?",
-                        (manifest_id, row["resource_id"]),
-                    ).fetchone()
-                    existing = connection.execute(
-                        "SELECT 1 FROM nostr_document_outbox "
-                        "WHERE document_id = ? AND owner_id = ?",
-                        (row["resource_id"], session.owner_id),
-                    ).fetchone()
-                    if marker or existing:
-                        continue
-                    resource = deps.open_resource(
-                        session.key, "document_references", row["resource_id"], row["payload"]
-                    )
-                    queued = record_document_change(
-                        connection, session, resource, row["patient_id"], deps.blobs_dir,
-                        database_path=db_path,
-                    )
-                    if queued:
-                        queued_documents += 1
-                    connection.execute(
-                        "INSERT INTO nostr_full_import_items"
-                        "(manifest_id, item_type, item_id, status, queued_at) "
-                        "VALUES (?, 'document', ?, ?, ?)",
-                        (manifest_id, row["resource_id"],
-                         "queued" if queued else "skipped_limit", _now()),
-                    )
+                queued_patients, queued_documents = queue_full_import(
+                    connection, session, manifest_id
+                )
             _state_set(connection, "sync_import_mode", request.mode)
             _state_set(connection, "sync_import_status", "queued")
             deps.audit(connection, session.owner_id, session.key, "NOSTR_IMPORT_CONFIRMED", {
@@ -2150,7 +2296,8 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 )
             }
             manifest_row = connection.execute(
-                "SELECT payload FROM nostr_import_manifests "
+                "SELECT payload, direction, status, target_device_id, target_device_epoch "
+                "FROM nostr_import_manifests "
                 "WHERE owner_id = ? AND manifest_id = ?",
                 (session.owner_id, _state_get(connection, "sync_import_manifest_id") or ""),
             ).fetchone()
@@ -2165,6 +2312,14 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 "pending_documents": pending_documents,
                 "item_counts": item_counts,
                 "manifest": manifest,
+                "direction": None if manifest_row is None else manifest_row["direction"],
+                "request_status": None if manifest_row is None else manifest_row["status"],
+                "target_device_id": (
+                    None if manifest_row is None else manifest_row["target_device_id"]
+                ),
+                "target_device_epoch": (
+                    None if manifest_row is None else manifest_row["target_device_epoch"]
+                ),
             }
 
     @app.post("/api/v1/nostr/sync/run", tags=["NOSTR"])
@@ -2235,6 +2390,36 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 "AND group_id = ? AND insert_order = ?",
                 (session.owner_id, group, message_order),
             )
+
+    def apply_pending_import_resources(session: Any) -> int:
+        applied = 0
+        with transaction(db_path) as connection:
+            ensure_tables(connection)
+            rows = connection.execute(
+                "SELECT event_id, resource_type, resource_id, patient_id, payload "
+                "FROM nostr_import_resource_inbox WHERE owner_id = ? ORDER BY rowid",
+                (session.owner_id,),
+            ).fetchall()
+            for row in rows:
+                if row["patient_id"] is not None and connection.execute(
+                    "SELECT 1 FROM patients WHERE owner_id = ? AND resource_id = ?",
+                    (session.owner_id, row["patient_id"]),
+                ).fetchone() is None:
+                    continue
+                resource = decrypt_json(
+                    session.key, row["payload"],
+                    f"nostr_import_resource:{row['event_id']}".encode(),
+                )
+                deps.record_resource(
+                    connection, session, row["resource_type"],
+                    row["resource_id"], row["patient_id"], resource,
+                )
+                connection.execute(
+                    "DELETE FROM nostr_import_resource_inbox WHERE event_id = ?",
+                    (row["event_id"],),
+                )
+                applied += 1
+        return applied
 
     def apply_pending_documents(session: Any) -> int:
         applied = 0
@@ -2517,44 +2702,64 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     (payload["mode"], _now(), payload["manifest_id"]),
                 )
                 if payload["mode"] == "FULL":
-                    for row in connection.execute(
-                        "SELECT event_id FROM causal_patient_events WHERE state = 'accepted'"
-                    ).fetchall():
-                        connection.execute(
-                            "INSERT OR IGNORE INTO causal_patient_outbox(event_id) VALUES (?)",
-                            (row["event_id"],),
-                        )
-                        connection.execute(
-                            "DELETE FROM causal_patient_sent WHERE event_id = ?",
-                            (row["event_id"],),
-                        )
-                        connection.execute(
-                            "INSERT OR IGNORE INTO nostr_full_import_items"
-                            "(manifest_id, item_type, item_id, status, queued_at) "
-                            "VALUES (?, 'patient_event', ?, 'queued', ?)",
-                            (payload["manifest_id"], row["event_id"], _now()),
-                        )
-                    for row in connection.execute(
-                        "SELECT resource_id, patient_id, payload FROM document_references "
-                        "WHERE owner_id = ?", (session.owner_id,)
-                    ).fetchall():
-                        resource = deps.open_resource(
-                            session.key, "document_references",
-                            row["resource_id"], row["payload"],
-                        )
-                        queued = record_document_change(
-                            connection, session, resource, row["patient_id"],
-                            deps.blobs_dir, database_path=db_path,
-                        )
-                        connection.execute(
-                            "INSERT OR IGNORE INTO nostr_full_import_items"
-                            "(manifest_id, item_type, item_id, status, queued_at) "
-                            "VALUES (?, 'document', ?, ?, ?)",
-                            (payload["manifest_id"], row["resource_id"],
-                             "queued" if queued else "skipped_limit", _now()),
-                        )
+                    queue_full_import(connection, session, payload["manifest_id"])
                 _state_set(connection, "sync_import_mode", payload["mode"])
                 _state_set(connection, "sync_import_status", "queued")
+            elif event["kind"] == device_management_event.IMPORT_REQUEST:
+                manifest = connection.execute(
+                    "SELECT direction, target_device_id, target_device_epoch "
+                    "FROM nostr_import_manifests WHERE owner_id = ? AND manifest_id = ?",
+                    (session.owner_id, payload["manifest_id"]),
+                ).fetchone()
+                if (
+                    manifest is None
+                    or manifest["direction"] != "outbound"
+                    or event["device_id"] != manifest["target_device_id"]
+                    or event["device_epoch"] != manifest["target_device_epoch"]
+                    or not causal_device_approval.is_approved(
+                        connection, session.owner_id, event
+                    )
+                ):
+                    raise PermissionError("import_request_device_not_approved")
+                connection.execute(
+                    "UPDATE nostr_import_manifests SET status = 'request_pending', "
+                    "decision_mode = 'FULL', updated_at = ? WHERE manifest_id = ?",
+                    (_now(), payload["manifest_id"]),
+                )
+                _state_set(connection, "sync_import_manifest_id", payload["manifest_id"])
+                _state_set(connection, "sync_import_status", "request_pending")
+                _state_set(connection, "sync_import_mode", "FULL")
+            elif event["kind"] == device_management_event.IMPORT_RESOURCE:
+                local = connection.execute(
+                    "SELECT device_id, device_epoch FROM causal_local_device "
+                    "WHERE owner_id = ?", (session.owner_id,)
+                ).fetchone()
+                manifest = connection.execute(
+                    "SELECT 1 FROM nostr_import_manifests WHERE owner_id = ? "
+                    "AND manifest_id = ? AND direction = 'inbound' "
+                    "AND status IN ('request_sent', 'decision_queued', 'decided')",
+                    (session.owner_id, payload["manifest_id"]),
+                ).fetchone()
+                addressed = (
+                    local is not None
+                    and payload["target_device_id"] == local["device_id"]
+                    and payload["target_device_epoch"] == local["device_epoch"]
+                )
+                if manifest is not None and addressed:
+                    connection.execute(
+                        "INSERT OR IGNORE INTO nostr_import_resource_inbox"
+                        "(event_id, owner_id, manifest_id, resource_type, resource_id, "
+                        "patient_id, received_at, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        (
+                            event["event_id"], session.owner_id, payload["manifest_id"],
+                            payload["resource_type"], payload["resource_id"],
+                            payload["patient_id"], _now(),
+                            encrypt_json(
+                                session.key, payload["resource"],
+                                f"nostr_import_resource:{event['event_id']}".encode(),
+                            ),
+                        ),
+                    )
             connection.execute(
                 "INSERT INTO nostr_management_seen(event_id, event_hash, received_at) "
                 "VALUES (?, ?, ?)", (event["event_id"], digest, _now())
@@ -2839,7 +3044,9 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                             or local["device_id"] not in wrapper["target_device_ids"]
                             or not manifest
                             or not all(
-                                row["status"] in {"decision_queued", "decided"}
+                                row["status"] in {
+                                    "decision_queued", "request_sent", "decided"
+                                }
                                 for row in manifest
                             )
                         ):
@@ -3012,6 +3219,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 else:
                     summary["ignored"] += 1
             summary["applied"] += apply_pending_documents(session)
+            summary["applied"] += apply_pending_import_resources(session)
             with transaction(db_path) as connection:
                 _state_set(connection, "sync_cursor", str(newest))
                 _state_set(connection, "sync_last_run", _now())

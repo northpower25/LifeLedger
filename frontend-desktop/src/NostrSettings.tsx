@@ -32,6 +32,7 @@ type ChatMessage = {
 };
 type ImportStatus = {
   manifest_id: string | null; status: string;
+  direction: "inbound" | "outbound" | null; request_status: string | null;
   manifest: {
     patient_event_count: number; patient_total_bytes: number;
     document_count: number; document_total_bytes: number;
@@ -242,6 +243,47 @@ export function NostrSettings({ locale, token, securityProof, reauthFields, onSy
           })}>{de ? "Nur neue Daten" : "New data only"}</button>
         </div>
       </section>
+    )}
+
+    {status.sync.mode === "join"
+      && importStatus?.manifest_id
+      && importStatus.direction === "inbound" && (
+      <section className="card import-card">
+        <h3>{de ? "Bestand erneut anfordern" : "Request complete inventory again"}</h3>
+        <p>{de
+          ? "Sendet eine signierte Anfrage an das verbundene Quellgerät. Dort muss die Übertragung aller vorhandenen Patienten, Medikamente, Versicherungen und Dokumente bestätigt werden."
+          : "Sends a signed request to the connected source device. That device must approve transfer of all existing patients, medications, coverage records and documents."}</p>
+        <button type="button" disabled={busy} onClick={() => void run(async () => {
+          await post("/sync/import/request", await withProof({
+            manifest_id: importStatus.manifest_id,
+          }));
+          await syncNow();
+        })}>{de ? "Vollständigen Bestand anfordern" : "Request complete inventory"}</button>
+      </section>
+    )}
+
+    {status.sync.mode === "create"
+      && importStatus?.manifest_id
+      && importStatus.direction === "outbound"
+      && importStatus.request_status === "request_pending" && (
+      <section className="card import-card">
+        <h3>{de ? "Bestandsübertragung angefordert" : "Inventory transfer requested"}</h3>
+        <p>{de
+          ? "Ein verbundenes eigenes Gerät fordert den vollständigen aktuellen Bestand an. Mit der Freigabe werden Patientendaten, Medikamente, Versicherungen und Dokumente erneut zielgerichtet an dieses Gerät übertragen."
+          : "A connected own device requests the complete current inventory. Approval requeues patient data, medications, coverage records and documents specifically for that device."}</p>
+        <button type="button" disabled={busy} onClick={() => void run(async () => {
+          await post("/sync/import/approve", await withProof({
+            manifest_id: importStatus.manifest_id,
+          }));
+          await syncNow();
+        })}>{de ? "Übertragung freigeben" : "Approve transfer"}</button>
+      </section>
+    )}
+
+    {status.sync.mode === "join" && importStatus?.request_status === "request_sent" && (
+      <p className="muted-note">{de
+        ? "Bestandsanfrage gesendet. Freigabe auf dem Quellgerät abwarten."
+        : "Inventory request sent. Await approval on the source device."}</p>
     )}
 
     <details className="settings-group">

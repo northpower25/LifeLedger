@@ -20,7 +20,12 @@ REVOCATION = "lifeledger.device.revoked.v1"
 CAPABILITY = "lifeledger.device.capabilities.v1"
 IMPORT_MANIFEST = "lifeledger.sync.import-manifest.v1"
 IMPORT_DECISION = "lifeledger.sync.import-decision.v1"
-KINDS = {ENROLLMENT, REVOCATION, CAPABILITY, IMPORT_MANIFEST, IMPORT_DECISION}
+IMPORT_REQUEST = "lifeledger.sync.import-request.v1"
+IMPORT_RESOURCE = "lifeledger.sync.import-resource.v1"
+KINDS = {
+    ENROLLMENT, REVOCATION, CAPABILITY, IMPORT_MANIFEST, IMPORT_DECISION,
+    IMPORT_REQUEST, IMPORT_RESOURCE,
+}
 FIELDS = {
     "version", "kind", "event_id", "device_id", "device_epoch", "sequence",
     "previous_hash", "created_at", "payload",
@@ -108,6 +113,34 @@ def canonical(event: Any) -> bytes:
             or payload["mode"] not in {"FULL", "NEW_ONLY"}
         ):
             raise ValueError("invalid import decision payload")
+    elif kind == IMPORT_REQUEST:
+        if set(payload) != {"manifest_id"} or not _uuid(payload["manifest_id"]):
+            raise ValueError("invalid import request payload")
+    elif kind == IMPORT_RESOURCE:
+        required = {
+            "manifest_id", "target_device_id", "target_device_epoch",
+            "resource_type", "resource_id", "patient_id", "resource",
+        }
+        if (
+            set(payload) != required
+            or not _uuid(payload["manifest_id"])
+            or not KEY.fullmatch(payload["target_device_id"])
+            or not _uuid(payload["target_device_epoch"])
+            or payload["resource_type"] not in {"Coverage", "MedicationStatement"}
+            or not isinstance(payload["resource_id"], str)
+            or not payload["resource_id"]
+            or len(payload["resource_id"]) > 128
+            or payload["patient_id"] is not None
+            and (
+                not isinstance(payload["patient_id"], str)
+                or not payload["patient_id"]
+                or len(payload["patient_id"]) > 128
+            )
+            or not isinstance(payload["resource"], dict)
+            or payload["resource"].get("resourceType") != payload["resource_type"]
+            or payload["resource"].get("id") != payload["resource_id"]
+        ):
+            raise ValueError("invalid imported resource payload")
     return json.dumps(
         event, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False
     ).encode("ascii")

@@ -3,7 +3,7 @@ import os
 import sys
 import uuid
 import base64
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -1255,6 +1255,117 @@ def test_pairing_bootstrap_accepts_inviter_with_existing_management_chain(tmp_pa
     assert [item["text"] for item in target.get(
         "/api/v1/nostr/chat/messages"
     ).json()] == ["Nach vorhandenem Sync"]
+
+
+def test_joiner_can_request_and_source_can_approve_full_inventory(tmp_path):
+    source, target = make_device(tmp_path, "manual-source"), make_device(
+        tmp_path, "manual-target"
+    )
+    for client in (source, target):
+        client.post("/api/v1/nostr/identity/create", json=GOOD)
+        client.post("/api/v1/nostr/causal/identity", json=GOOD)
+    patient_id = source.post(
+        "/api/v1/patients", json=patient_request("Requested historical patient")
+    ).json()["id"]
+    document_id = source.post(f"/api/v1/patients/{patient_id}/documents", json={
+        "patient_id": patient_id, "title": "Requested document",
+        "content_type": "text/plain",
+        "content_base64": base64.b64encode(b"requested document").decode(),
+        "synthetic": True,
+    }).json()["id"]
+    coverage_id = source.post("/api/v1/coverages", json={
+        "synthetic": True,
+        "resource": {
+            "resourceType": "Coverage", "status": "active",
+            "beneficiary": {"reference": f"Patient/{patient_id}"},
+            "payor": [{"display": "Requested insurer"}],
+            "identifier": [{
+                "system": "urn:lifeledger:coverage:insurance-number",
+                "value": "REQUESTED-1",
+            }],
+            "extension": [{
+                "url": "urn:lifeledger:fhir:StructureDefinition:coverage-country",
+                "valueString": "DE",
+            }],
+        },
+    }).json()["id"]
+    medication_id = source.post(
+        f"/api/v1/patients/{patient_id}/medication-statements", json={
+            "patient_id": patient_id,
+            "medication_text": "Requested medication",
+            "effective_datetime": datetime.now(timezone.utc).isoformat(),
+            "synthetic": True,
+        }
+    ).json()["id"]
+    offer = source.post(
+        "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": True}
+    ).json()
+    target_offer = target.post(
+        "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": False}
+    ).json()
+    assert source.post("/api/v1/nostr/pairing/invite", json={
+        **GOOD, "offer": target_offer, "fingerprint": target_offer["fingerprint"],
+        "label": "Manual target", "approval": "approved",
+    }).status_code == 200
+    assert target.post("/api/v1/nostr/pairing/accept", json={
+        **GOOD, "group_id_hex": offer["group_id_hex"],
+        "expected_welcomer": offer["npub"],
+    }).status_code == 200
+    source.post("/api/v1/nostr/sync/enable", json={"mode": "create"})
+    target.post("/api/v1/nostr/sync/enable", json={
+        "mode": "join", "group_id_hex": offer["group_id_hex"],
+    })
+    source.post("/api/v1/nostr/sync/run")
+    target.post("/api/v1/nostr/sync/run")
+    manifest = target.get("/api/v1/nostr/sync/import/status").json()
+    source_identity = source.get("/api/v1/nostr/causal/devices").json()["local"]
+    assert target.post("/api/v1/nostr/causal/devices/approve", json={
+        **GOOD, **source_identity, "label": "Manual source",
+    }).status_code == 200
+    assert target.post("/api/v1/nostr/sync/import/confirm", json={
+        **GOOD, "manifest_id": manifest["manifest_id"], "mode": "NEW_ONLY",
+    }).status_code == 200
+    target.post("/api/v1/nostr/sync/run")
+    source.post("/api/v1/nostr/sync/run")
+
+    requested = target.post("/api/v1/nostr/sync/import/request", json={
+        **GOOD, "manifest_id": manifest["manifest_id"],
+    })
+    assert requested.status_code == 200, requested.text
+    assert target.post("/api/v1/nostr/sync/run").json()["management_sent"] >= 1
+    source_request = source.post("/api/v1/nostr/sync/run")
+    assert source_request.json()["management_applied"] >= 1
+    assert source.get(
+        "/api/v1/nostr/sync/import/status"
+    ).json()["request_status"] == "request_pending"
+
+    approved = source.post("/api/v1/nostr/sync/import/approve", json={
+        **GOOD, "manifest_id": manifest["manifest_id"],
+    })
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["queued_patient_events"] >= 1
+    assert approved.json()["queued_documents"] >= 1
+    source.post("/api/v1/nostr/sync/run")
+    received = target.post("/api/v1/nostr/sync/run")
+    assert received.status_code == 200 and received.json()["applied"] >= 2
+    assert target.get(f"/api/v1/patients/{patient_id}").status_code == 200
+    transferred = target.get(f"/api/v1/documents/{document_id}")
+    assert base64.b64decode(
+        transferred.json()["content"][0]["attachment"]["data"]
+    ) == b"requested document"
+    coverage = target.get(f"/api/v1/coverages/{coverage_id}")
+    assert coverage.status_code == 200, (
+        received.json(),
+        [
+            item["reason"]
+            for item in target.get("/api/v1/nostr/sync/rejections").json()
+        ],
+    )
+    medications = target.get(
+        f"/api/v1/patients/{patient_id}/medication-statements"
+    )
+    assert medications.status_code == 200
+    assert any(item["id"] == medication_id for item in medications.json())
 
 
 def test_full_import_targets_only_the_device_that_confirmed_it(tmp_path):
