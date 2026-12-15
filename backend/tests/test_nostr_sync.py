@@ -1328,8 +1328,11 @@ def test_joiner_can_request_and_source_can_approve_full_inventory(tmp_path):
     target.post("/api/v1/nostr/sync/run")
     source.post("/api/v1/nostr/sync/run")
 
+    fresh_manifest_id = str(uuid.uuid4())
     requested = target.post("/api/v1/nostr/sync/import/request", json={
-        **GOOD, "manifest_id": manifest["manifest_id"],
+        **GOOD, "manifest_id": fresh_manifest_id,
+        "source_device_id": source_identity["device_id"],
+        "source_device_epoch": source_identity["device_epoch"],
     })
     assert requested.status_code == 200, requested.text
     assert target.post("/api/v1/nostr/sync/run").json()["management_sent"] >= 1
@@ -1340,7 +1343,7 @@ def test_joiner_can_request_and_source_can_approve_full_inventory(tmp_path):
     ).json()["request_status"] == "request_pending"
 
     approved = source.post("/api/v1/nostr/sync/import/approve", json={
-        **GOOD, "manifest_id": manifest["manifest_id"],
+        **GOOD, "manifest_id": fresh_manifest_id,
     })
     assert approved.status_code == 200, approved.text
     assert approved.json()["queued_patient_events"] >= 1

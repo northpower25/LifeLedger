@@ -82,6 +82,7 @@ export function NostrSettings({ locale, token, securityProof, reauthFields, onSy
   const [chat, setChat] = useState<ChatMessage[]>([]);
   const [chatText, setChatText] = useState("");
   const [recipientDeviceIds, setRecipientDeviceIds] = useState<string[] | null>(null);
+  const [importSourceId, setImportSourceId] = useState("");
   const [newRelay, setNewRelay] = useState("");
   const [documentMaxMib, setDocumentMaxMib] = useState(4);
   const [busy, setBusy] = useState(false);
@@ -246,16 +247,28 @@ export function NostrSettings({ locale, token, securityProof, reauthFields, onSy
     )}
 
     {status.sync.mode === "join"
-      && importStatus?.manifest_id
-      && importStatus.direction === "inbound" && (
+      && activeDevices.length > 0 && (
       <section className="card import-card">
         <h3>{de ? "Bestand erneut anfordern" : "Request complete inventory again"}</h3>
         <p>{de
           ? "Sendet eine signierte Anfrage an das verbundene Quellgerät. Dort muss die Übertragung aller vorhandenen Patienten, Medikamente, Versicherungen und Dokumente bestätigt werden."
           : "Sends a signed request to the connected source device. That device must approve transfer of all existing patients, medications, coverage records and documents."}</p>
+        {activeDevices.length > 1 && <label>{de ? "Quellgerät" : "Source device"}
+          <select value={importSourceId || activeDevices[0].device_id}
+            onChange={(event) => setImportSourceId(event.target.value)}>
+            {activeDevices.map((device) => <option key={`${device.device_id}:${device.device_epoch}`}
+              value={device.device_id}>{device.label}</option>)}
+          </select>
+        </label>}
         <button type="button" disabled={busy} onClick={() => void run(async () => {
+          const source = activeDevices.find(
+            (device) => device.device_id === (importSourceId || activeDevices[0].device_id)
+          ) ?? activeDevices[0];
           await post("/sync/import/request", await withProof({
-            manifest_id: importStatus.manifest_id,
+            manifest_id: importStatus?.direction === "inbound" && importStatus.manifest_id
+              ? importStatus.manifest_id : crypto.randomUUID(),
+            source_device_id: source.device_id,
+            source_device_epoch: source.device_epoch,
           }));
           await syncNow();
         })}>{de ? "Vollständigen Bestand anfordern" : "Request complete inventory"}</button>

@@ -10557,6 +10557,31 @@
             "maxLength": 36,
             "minLength": 36,
             "title": "Manifest Id"
+          },
+          "source_device_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Device Id"
+          },
+          "source_device_epoch": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 36,
+                "minLength": 36
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Device Epoch"
           }
         },
         "additionalProperties": false,

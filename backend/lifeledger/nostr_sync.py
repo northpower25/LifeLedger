@@ -690,6 +690,12 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
 
     class SyncImportRequest(ReauthBase):
         manifest_id: Annotated[str, StringConstraints(min_length=36, max_length=36)]
+        source_device_id: Annotated[
+            str, StringConstraints(pattern=r"^[0-9a-f]{64}$")
+        ] | None = None
+        source_device_epoch: Annotated[
+            str, StringConstraints(min_length=36, max_length=36)
+        ] | None = None
 
     class PairingOfferRequest(ReauthBase):
         model_config = ConfigDict(extra="forbid")
@@ -2132,24 +2138,79 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 raise HTTPException(
                     status.HTTP_409_CONFLICT, "sync_import_request_requires_joiner"
                 )
+            approved_sources = compatible_active_devices(connection, session.owner_id)
+            source_device_id = request.source_device_id
+            source_device_epoch = request.source_device_epoch
+            if source_device_id is None or source_device_epoch is None:
+                manifest_source = connection.execute(
+                    "SELECT source_device_id, source_device_epoch "
+                    "FROM nostr_import_manifests WHERE owner_id = ? AND manifest_id = ? "
+                    "AND direction = 'inbound'",
+                    (session.owner_id, request.manifest_id),
+                ).fetchone()
+                if manifest_source is not None:
+                    source_device_id = manifest_source["source_device_id"]
+                    source_device_epoch = manifest_source["source_device_epoch"]
+                elif len(approved_sources) == 1:
+                    peer = connection.execute(
+                        "SELECT device_id, device_epoch FROM causal_device_approvals "
+                        "WHERE owner_id = ? AND device_id = ? AND status = 'approved' "
+                        "AND revoked_at IS NULL",
+                        (session.owner_id, approved_sources[0]),
+                    ).fetchone()
+                    if peer is not None:
+                        source_device_id = peer["device_id"]
+                        source_device_epoch = peer["device_epoch"]
+            if (
+                source_device_id is None
+                or source_device_epoch is None
+                or source_device_id not in approved_sources
+                or not causal_device_approval.is_approved(connection, session.owner_id, {
+                    "device_id": source_device_id,
+                    "device_epoch": source_device_epoch,
+                })
+            ):
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "sync_import_source_required"
+                )
             manifest = connection.execute(
                 "SELECT source_device_id, source_device_epoch, status "
                 "FROM nostr_import_manifests WHERE owner_id = ? AND manifest_id = ? "
                 "AND direction = 'inbound'",
                 (session.owner_id, request.manifest_id),
             ).fetchone()
-            if manifest is None or not causal_device_approval.is_approved(
-                connection, session.owner_id, {
-                    "device_id": manifest["source_device_id"],
-                    "device_epoch": manifest["source_device_epoch"],
-                },
-            ):
-                raise HTTPException(
-                    status.HTTP_409_CONFLICT, "pairing_fingerprint_required"
+            if manifest is None:
+                local = connection.execute(
+                    "SELECT device_id, device_epoch FROM causal_local_device "
+                    "WHERE owner_id = ?", (session.owner_id,)
+                ).fetchone()
+                placeholder = {
+                    "patient_event_count": 0, "patient_total_bytes": 0,
+                    "document_count": 0, "document_total_bytes": 0,
+                    "root_event_ids": [], "target_device_id": local["device_id"],
+                    "target_device_epoch": local["device_epoch"],
+                }
+                connection.execute(
+                    "INSERT INTO nostr_import_manifests"
+                    "(manifest_id, owner_id, direction, source_device_id, "
+                    "source_device_epoch, target_device_id, target_device_epoch, "
+                    "payload, status, created_at, updated_at) "
+                    "VALUES (?, ?, 'inbound', ?, ?, ?, ?, ?, 'request_sent', ?, ?)",
+                    (
+                        request.manifest_id, session.owner_id,
+                        source_device_id, source_device_epoch,
+                        local["device_id"], local["device_epoch"],
+                        encrypt_json(
+                            session.key, placeholder,
+                            f"nostr_import_manifest:{request.manifest_id}".encode(),
+                        ), _now(), _now(),
+                    ),
                 )
             queue_management(
                 connection, session, device_management_event.IMPORT_REQUEST, {
                     "manifest_id": request.manifest_id,
+                    "source_device_id": source_device_id,
+                    "source_device_epoch": source_device_epoch,
                 }
             )
             connection.execute(
@@ -2706,12 +2767,54 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 _state_set(connection, "sync_import_mode", payload["mode"])
                 _state_set(connection, "sync_import_status", "queued")
             elif event["kind"] == device_management_event.IMPORT_REQUEST:
+                local = connection.execute(
+                    "SELECT device_id, device_epoch FROM causal_local_device "
+                    "WHERE owner_id = ?", (session.owner_id,)
+                ).fetchone()
+                if (
+                    local is None
+                    or payload["source_device_id"] != local["device_id"]
+                    or payload["source_device_epoch"] != local["device_epoch"]
+                ):
+                    return "ignored"
                 manifest = connection.execute(
                     "SELECT direction, target_device_id, target_device_epoch "
                     "FROM nostr_import_manifests WHERE owner_id = ? AND manifest_id = ?",
                     (session.owner_id, payload["manifest_id"]),
                 ).fetchone()
-                if (
+                if manifest is None:
+                    events, roots, document_count, document_bytes = import_summary(
+                        connection, session
+                    )
+                    summary_payload = {
+                        "patient_event_count": len(events),
+                        "patient_total_bytes": sum(
+                            len(row["payload"]) for row in events
+                        ),
+                        "document_count": document_count,
+                        "document_total_bytes": document_bytes,
+                        "root_event_ids": roots,
+                        "target_device_id": event["device_id"],
+                        "target_device_epoch": event["device_epoch"],
+                    }
+                    connection.execute(
+                        "INSERT INTO nostr_import_manifests"
+                        "(manifest_id, owner_id, direction, source_device_id, "
+                        "source_device_epoch, target_device_id, target_device_epoch, "
+                        "payload, status, created_at, updated_at) "
+                        "VALUES (?, ?, 'outbound', ?, ?, ?, ?, ?, 'request_pending', ?, ?)",
+                        (
+                            payload["manifest_id"], session.owner_id,
+                            local["device_id"], local["device_epoch"],
+                            event["device_id"], event["device_epoch"],
+                            encrypt_json(
+                                session.key, summary_payload,
+                                f"nostr_import_manifest:{payload['manifest_id']}".encode(),
+                            ), _now(), _now(),
+                        ),
+                    )
+                    manifest = {"direction": "outbound"}
+                elif (
                     manifest is None
                     or manifest["direction"] != "outbound"
                     or event["device_id"] != manifest["target_device_id"]

@@ -114,7 +114,11 @@ def canonical(event: Any) -> bytes:
         ):
             raise ValueError("invalid import decision payload")
     elif kind == IMPORT_REQUEST:
-        if set(payload) != {"manifest_id"} or not _uuid(payload["manifest_id"]):
+        if set(payload) != {
+            "manifest_id", "source_device_id", "source_device_epoch"
+        } or not _uuid(payload["manifest_id"]) or not KEY.fullmatch(
+            payload["source_device_id"]
+        ) or not _uuid(payload["source_device_epoch"]):
             raise ValueError("invalid import request payload")
     elif kind == IMPORT_RESOURCE:
         required = {
