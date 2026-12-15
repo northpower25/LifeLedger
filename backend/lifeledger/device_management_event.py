@@ -94,15 +94,24 @@ def canonical(event: Any) -> bytes:
         required = {"patient_event_count", "patient_total_bytes", "document_count",
                     "document_total_bytes", "root_event_ids",
                     "target_device_id", "target_device_epoch"}
-        if set(payload) != required or not KEY.fullmatch(payload["target_device_id"]) or not _uuid(
-            payload["target_device_epoch"]
-        ) or not all(
-            type(payload[key]) is int and payload[key] >= 0
-            for key in required - {
-                "root_event_ids", "target_device_id", "target_device_epoch"
-            }
-        ) or not isinstance(payload["root_event_ids"], list) or not all(
-            _uuid(item) for item in payload["root_event_ids"]
+        optional = {"authorized_event_ids"}
+        if (
+            not set(payload).issuperset(required)
+            or not set(payload).issubset(required | optional)
+            or not KEY.fullmatch(payload["target_device_id"])
+            or not _uuid(payload["target_device_epoch"])
+            or not all(
+                type(payload[key]) is int and payload[key] >= 0
+                for key in required - {
+                    "root_event_ids", "target_device_id", "target_device_epoch"
+                }
+            )
+            or not isinstance(payload["root_event_ids"], list)
+            or not all(_uuid(item) for item in payload["root_event_ids"])
+            or not isinstance(payload.get("authorized_event_ids", []), list)
+            or not all(
+                _uuid(item) for item in payload.get("authorized_event_ids", [])
+            )
         ):
             raise ValueError("invalid import manifest payload")
     elif kind == IMPORT_DECISION:

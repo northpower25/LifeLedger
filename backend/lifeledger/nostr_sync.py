@@ -80,7 +80,8 @@ CREATE TABLE IF NOT EXISTS nostr_document_outbox (
     created_at TEXT NOT NULL, sent_at TEXT, payload BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS nostr_document_inbox (
     event_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, document_id TEXT NOT NULL,
-    received_at TEXT NOT NULL, payload BLOB NOT NULL);
+    received_at TEXT NOT NULL, payload BLOB NOT NULL,
+    authorized_for_import INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS nostr_document_seen (
     event_id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS nostr_management_outbox (
@@ -247,6 +248,14 @@ def ensure_tables(connection: Any) -> None:
     if "event_id" not in rejection_columns:
         connection.execute(
             "ALTER TABLE nostr_sync_rejections ADD COLUMN event_id TEXT"
+        )
+    document_inbox_columns = {
+        row["name"] for row in connection.execute("PRAGMA table_info(nostr_document_inbox)")
+    }
+    if "authorized_for_import" not in document_inbox_columns:
+        connection.execute(
+            "ALTER TABLE nostr_document_inbox "
+            "ADD COLUMN authorized_for_import INTEGER NOT NULL DEFAULT 0"
         )
 
 
@@ -843,6 +852,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
 
     def queue_management(
         connection: Any, session: Any, kind: str, payload: dict[str, Any],
+        *, event_id: str | None = None,
     ) -> dict[str, Any]:
         ensure_tables(connection)
         identity = causal_identity_store(session).load()
@@ -860,7 +870,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         sequence = (row["last_sequence"] if row else 0) + 1
         previous = row["last_hash"] if row else "0" * 64
         event = {
-            "version": 1, "kind": kind, "event_id": str(uuid.uuid4()),
+            "version": 1, "kind": kind, "event_id": event_id or str(uuid.uuid4()),
             "device_id": identity.device_id, "device_epoch": identity.device_epoch,
             "sequence": sequence, "previous_hash": previous,
             "created_at": _now(), "payload": payload,
@@ -2254,6 +2264,53 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             queued_patients, queued_documents = queue_full_import(
                 connection, session, request.manifest_id
             )
+            events, roots, document_count, document_bytes = import_summary(
+                connection, session
+            )
+            authorized_event_ids = [
+                row["event_id"]
+                for row in connection.execute(
+                    "SELECT i.item_id AS event_id FROM nostr_full_import_items i "
+                    "WHERE i.manifest_id = ? AND i.item_type = 'patient_event'",
+                    (request.manifest_id,),
+                )
+            ]
+            authorized_event_ids.extend(
+                row["event_id"]
+                for row in connection.execute(
+                    "SELECT o.event_id FROM nostr_full_import_items i "
+                    "JOIN nostr_document_outbox o ON o.document_id = i.item_id "
+                    "WHERE i.manifest_id = ? AND i.item_type = 'document' "
+                    "AND o.owner_id = ?",
+                    (request.manifest_id, session.owner_id),
+                )
+            )
+            authorized_payload = {
+                "patient_event_count": len(events),
+                "patient_total_bytes": sum(len(row["payload"]) for row in events),
+                "document_count": document_count,
+                "document_total_bytes": document_bytes,
+                "root_event_ids": roots,
+                "authorized_event_ids": sorted(set(authorized_event_ids)),
+                "target_device_id": manifest["target_device_id"],
+                "target_device_epoch": manifest["target_device_epoch"],
+            }
+            queue_management(
+                connection, session, device_management_event.IMPORT_MANIFEST,
+                authorized_payload,
+                event_id=request.manifest_id,
+            )
+            connection.execute(
+                "UPDATE nostr_import_manifests SET payload = ?, "
+                "status = 'decided', decision_mode = 'FULL', updated_at = ? "
+                "WHERE manifest_id = ?",
+                (
+                    encrypt_json(
+                        session.key, authorized_payload,
+                        f"nostr_import_manifest:{request.manifest_id}".encode(),
+                    ), _now(), request.manifest_id,
+                ),
+            )
             connection.execute(
                 "UPDATE nostr_import_manifests SET status = 'decided', "
                 "decision_mode = 'FULL', updated_at = ? WHERE manifest_id = ?",
@@ -2489,7 +2546,8 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         with transaction(db_path) as connection:
             ensure_tables(connection)
             rows = connection.execute(
-                "SELECT event_id, payload FROM nostr_document_inbox WHERE owner_id = ? "
+                "SELECT event_id, payload, authorized_for_import "
+                "FROM nostr_document_inbox WHERE owner_id = ? "
                 "ORDER BY received_at, rowid", (session.owner_id,)
             ).fetchall()
             for row in rows:
@@ -2499,7 +2557,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 )
                 event = verify_document_event(envelope)
                 deps.authorize_resource(connection, session, "DocumentReference", "write")
-                if not causal_device_approval.is_approved(
+                if not row["authorized_for_import"] and not causal_device_approval.is_approved(
                     connection, session.owner_id, event
                 ):
                     connection.execute(
@@ -2724,22 +2782,34 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     and payload["target_device_epoch"] == local["device_epoch"]
                 )
                 if addressed:
+                    manifest_status = (
+                        "request_sent"
+                        if "authorized_event_ids" in payload
+                        else "confirmation_required"
+                    )
                     connection.execute(
                         "INSERT INTO nostr_import_manifests"
                         "(manifest_id, owner_id, direction, source_device_id, "
                         "source_device_epoch, target_device_id, target_device_epoch, "
                         "payload, status, created_at, updated_at) "
-                        "VALUES (?, ?, 'inbound', ?, ?, ?, ?, ?, 'confirmation_required', ?, ?)",
+                        "VALUES (?, ?, 'inbound', ?, ?, ?, ?, ?, ?, ?, ?) "
+                        "ON CONFLICT(manifest_id) DO UPDATE SET "
+                        "source_device_id = excluded.source_device_id, "
+                        "source_device_epoch = excluded.source_device_epoch, "
+                        "target_device_id = excluded.target_device_id, "
+                        "target_device_epoch = excluded.target_device_epoch, "
+                        "payload = excluded.payload, "
+                        "status = excluded.status, updated_at = excluded.updated_at",
                         (event["event_id"], session.owner_id, event["device_id"],
                          event["device_epoch"], payload["target_device_id"],
                          payload["target_device_epoch"],
                          encrypt_json(
                              session.key, payload,
                              f"nostr_import_manifest:{event['event_id']}".encode(),
-                         ), _now(), _now()),
+                         ), manifest_status, _now(), _now()),
                     )
                     _state_set(connection, "sync_import_manifest_id", event["event_id"])
-                    _state_set(connection, "sync_import_status", "confirmation_required")
+                    _state_set(connection, "sync_import_status", manifest_status)
                     _state_set(connection, "sync_import_mode", "")
             elif event["kind"] == device_management_event.IMPORT_DECISION:
                 manifest = connection.execute(
@@ -2991,6 +3061,8 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 with transaction(db_path) as connection:
                     if not causal_device_approval.is_approved(
                         connection, session.owner_id, device_event
+                    ) and not import_targets(
+                        connection, "patient_event", row["event_id"]
                     ):
                         raise HTTPException(
                             status.HTTP_409_CONFLICT, "local_causal_device_not_approved"
@@ -3111,6 +3183,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 if message.get("direction") == "sent":
                     continue
                 event: Any = None
+                authorized_import_event = False
                 try:
                     text = message["plaintext"]
                     event = json.loads(text)
@@ -3134,8 +3207,15 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                                 "WHERE owner_id = ?", (session.owner_id,)
                             ).fetchone()
                             manifest = connection.execute(
-                                "SELECT status FROM nostr_import_manifests "
-                                "WHERE owner_id = ? AND direction = 'inbound' "
+                                "SELECT m.manifest_id, m.status, m.source_device_id, "
+                                "m.source_device_epoch, m.payload, EXISTS("
+                                "SELECT 1 FROM causal_device_approvals a "
+                                "WHERE a.owner_id = m.owner_id "
+                                "AND a.device_id = m.source_device_id "
+                                "AND a.device_epoch = m.source_device_epoch "
+                                "AND a.status = 'approved' AND a.revoked_at IS NULL"
+                                ") AS source_approved FROM nostr_import_manifests m "
+                                "WHERE m.owner_id = ? AND m.direction = 'inbound' "
                                 "AND target_device_id = ? AND manifest_id IN ({})"
                                 .format(",".join("?" for _ in wrapper["manifests"])),
                                 (session.owner_id, (
@@ -3156,6 +3236,23 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                             summary["ignored"] += 1
                             continue
                         event = wrapper["payload"]
+                        if isinstance(event, dict) and isinstance(event.get("event"), dict):
+                            imported_event_id = event["event"].get("event_id")
+                            for manifest_row in manifest:
+                                payload_row = decrypt_json(
+                                    session.key, manifest_row["payload"],
+                                    (
+                                        f"nostr_import_manifest:{manifest_row['manifest_id']}"
+                                    ).encode(),
+                                )
+                                if (
+                                    imported_event_id in payload_row.get(
+                                        "authorized_event_ids", []
+                                    )
+                                    and manifest_row["source_approved"]
+                                ):
+                                    authorized_import_event = True
+                                    break
                     if (
                         isinstance(event, dict)
                         and isinstance(event.get("event"), dict)
@@ -3193,7 +3290,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                                 raise PermissionError("device_authorization_revoked")
                             if not causal_device_approval.is_approved(
                                 connection, session.owner_id, document_event
-                            ):
+                            ) and not authorized_import_event:
                                 raise PermissionError("document_device_not_approved")
                             if not source_is_compatible(
                                 connection, session.owner_id, document_event["device_id"]
@@ -3211,14 +3308,14 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                             )
                             connection.execute(
                                 "INSERT INTO nostr_document_inbox"
-                                "(event_id, owner_id, document_id, received_at, payload) "
-                                "VALUES (?, ?, ?, ?, ?)",
+                                "(event_id, owner_id, document_id, received_at, payload, "
+                                "authorized_for_import) VALUES (?, ?, ?, ?, ?, ?)",
                                 (document_event["event_id"], session.owner_id,
                                  document_event["document_id"], _now(),
                                  encrypt_json(
                                      session.key, event,
                                      f"nostr_document_inbox:{document_event['event_id']}".encode(),
-                                 )),
+                                 ), int(authorized_import_event)),
                             )
                         summary["applied"] += apply_pending_documents(session)
                         continue
@@ -3239,7 +3336,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                                 connection, session.key, envelope,
                                 authorize=lambda item: causal_device_approval.is_approved(
                                     connection, session.owner_id, item
-                                ),
+                                ) or authorized_import_event,
                                 project=_project_patient(session),
                             )
                             if outcome == "accepted":

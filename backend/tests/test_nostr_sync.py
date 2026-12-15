@@ -1348,6 +1348,24 @@ def test_joiner_can_request_and_source_can_approve_full_inventory(tmp_path):
     assert approved.status_code == 200, approved.text
     assert approved.json()["queued_patient_events"] >= 1
     assert approved.json()["queued_documents"] >= 1
+    with transaction(
+        source.app.state.database_path, source.app.state.sessions.active_key()
+    ) as connection:
+        local = connection.execute(
+            "SELECT device_id, device_epoch FROM causal_local_device"
+        ).fetchone()
+        imported_events = connection.execute(
+            "SELECT c.device_id, c.device_epoch FROM nostr_full_import_items i "
+            "JOIN causal_patient_events c ON c.event_id = i.item_id "
+            "WHERE i.manifest_id = ? AND i.item_type = 'patient_event'",
+            (fresh_manifest_id,),
+        ).fetchall()
+        assert imported_events
+        assert all(
+            row["device_id"] == local["device_id"]
+            and row["device_epoch"] == local["device_epoch"]
+            for row in imported_events
+        )
     source.post("/api/v1/nostr/sync/run")
     received = target.post("/api/v1/nostr/sync/run")
     assert received.status_code == 200 and received.json()["applied"] >= 2
