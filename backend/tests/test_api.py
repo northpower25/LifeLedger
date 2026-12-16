@@ -3252,6 +3252,21 @@ def test_checked_in_openapi_contract_matches_fastapi():
     assert "HTTPBearer" in saved_contract["components"]["securitySchemes"]
 
 
+def test_unhandled_internal_errors_are_json_responses(tmp_path):
+    app = create_app(tmp_path / "lifeledger.sqlite3", dev_api=True)
+
+    @app.get("/api/v1/internal-error-probe")
+    def internal_error_probe():
+        raise RuntimeError("sensitive internal detail")
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/api/v1/internal-error-probe")
+    assert response.status_code == 500
+    assert response.json()["detail"] == "internal_server_error"
+    assert response.json()["correlation_id"]
+    assert "sensitive internal detail" not in response.text
+
+
 def test_session_touch_uses_inactivity_timeout_without_refresh_token(tmp_path):
     client, _, _, _ = create_client(tmp_path)
     token = client.headers["Authorization"].removeprefix("Bearer ")

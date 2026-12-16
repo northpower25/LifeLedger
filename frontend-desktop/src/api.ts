@@ -26,6 +26,18 @@ function requestError(body: Record<string, unknown>, status: number): Error {
   return new Error(detail);
 }
 
+function parseReplyBody(body: string): Record<string, unknown> {
+  if (!body) return {};
+  try {
+    const parsed = JSON.parse(body);
+    return typeof parsed === "object" && parsed !== null
+      ? parsed as Record<string, unknown>
+      : {};
+  } catch {
+    return {};
+  }
+}
+
 export async function api<T>(
   path: string,
   options: RequestInit = {},
@@ -44,7 +56,7 @@ export async function api<T>(
       },
     });
     if (reply.status < 200 || reply.status >= 300) {
-      const body = JSON.parse(reply.body || "{}");
+      const body = parseReplyBody(reply.body);
       throw requestError(body, reply.status);
     }
     if (reply.status === 204) return undefined as T;

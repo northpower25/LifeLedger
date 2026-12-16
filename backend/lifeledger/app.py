@@ -2345,6 +2345,22 @@ def create_app(
             },
         )
 
+    @app.exception_handler(Exception)
+    async def api_internal_error(request: Request, exc: Exception) -> JSONResponse:
+        correlation_id = uuid.uuid4().hex
+        LOGGER.exception(
+            "Unhandled API error (correlation_id=%s, path=%s)",
+            correlation_id, request.url.path,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={
+                "detail": "internal_server_error",
+                "message_key": "internal_server_error",
+                "correlation_id": correlation_id,
+            },
+        )
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[

@@ -2311,14 +2311,19 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 "target_device_id": manifest["target_device_id"],
                 "target_device_epoch": manifest["target_device_epoch"],
             }
-            queue_management(
-                connection, session, device_management_event.IMPORT_MANIFEST,
-                authorized_payload,
-                event_id=request.manifest_id,
-            )
-            queue_import_resources(
-                connection, session, request.manifest_id, manifest
-            )
+            try:
+                queue_management(
+                    connection, session, device_management_event.IMPORT_MANIFEST,
+                    authorized_payload,
+                    event_id=request.manifest_id,
+                )
+                queue_import_resources(
+                    connection, session, request.manifest_id, manifest
+                )
+            except (TypeError, ValueError) as exc:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "sync_import_payload_invalid"
+                ) from exc
             connection.execute(
                 "UPDATE nostr_import_manifests SET payload = ?, "
                 "status = 'decided', decision_mode = 'FULL', updated_at = ? "
