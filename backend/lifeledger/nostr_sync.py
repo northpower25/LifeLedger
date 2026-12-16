@@ -2518,6 +2518,10 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
     def rejection_reason(cause: Exception) -> str:
         if isinstance(cause, HTTPException):
             reason = str(cause.detail)
+        elif isinstance(cause, KeyError):
+            reason = f"missing_field_{cause.args[0]}"
+        elif isinstance(cause, TypeError):
+            reason = "invalid_sync_type"
         else:
             reason = str(cause)
         if not reason or len(reason) > 120 or not all(
@@ -2526,12 +2530,47 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             return "invalid_sync_event"
         return reason
 
+    def event_id_of(event: Any) -> str | None:
+        if not isinstance(event, dict):
+            return None
+        candidate = event.get("event_id")
+        if candidate is None and isinstance(event.get("event"), dict):
+            candidate = event["event"].get("event_id")
+        if candidate is None and isinstance(event.get("payload"), dict):
+            candidate = event_id_of(event["payload"])
+        return candidate if isinstance(candidate, str) and len(candidate) <= 64 else None
+
+    def event_already_applied(session: Any, event_id: str | None) -> bool:
+        if event_id is None:
+            return False
+        with transaction(db_path) as connection:
+            return any((
+                connection.execute(
+                    "SELECT 1 FROM causal_patient_events WHERE event_id = ?",
+                    (event_id,),
+                ).fetchone(),
+                connection.execute(
+                    "SELECT 1 FROM nostr_management_seen WHERE event_id = ?",
+                    (event_id,),
+                ).fetchone(),
+                connection.execute(
+                    "SELECT 1 FROM nostr_document_seen WHERE event_id = ?",
+                    (event_id,),
+                ).fetchone(),
+                connection.execute(
+                    "SELECT 1 FROM nostr_chat_messages WHERE event_id = ?",
+                    (event_id,),
+                ).fetchone(),
+            ))
+
     def record_rejection(
         session: Any, group: str, message_order: int, cause: Exception,
         event: Any = None,
     ) -> None:
         kind = event.get("event", {}).get("kind") if isinstance(event, dict) else None
-        event_id = event.get("event", {}).get("event_id") if isinstance(event, dict) else None
+        if kind is None and isinstance(event, dict):
+            kind = event.get("kind")
+        event_id = event_id_of(event)
         if kind is not None and (
             not isinstance(kind, str) or len(kind) > 160
         ):
@@ -3308,6 +3347,10 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 try:
                     text = message["plaintext"]
                     event = json.loads(text)
+                    if event_already_applied(session, event_id_of(event)):
+                        clear_rejection_for_event(session, event_id_of(event))
+                        summary["ignored"] += 1
+                        continue
                     if isinstance(event, dict) and event.get("kind") in {
                         CAUSAL_IMPORT_KIND, DOCUMENT_IMPORT_KIND,
                     }:

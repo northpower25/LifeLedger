@@ -510,6 +510,45 @@ def test_invalid_or_non_synthetic_events_are_rejected(tmp_path):
     assert b.get("/api/v1/patients").json() == []
 
 
+def test_duplicate_import_event_does_not_remain_rejected(tmp_path):
+    a = make_device(tmp_path, "duplicate-source")
+    b = make_device(tmp_path, "duplicate-target")
+    a.post("/api/v1/nostr/identity/create", json=GOOD)
+    enable_causal_devices(a, b)
+    enable_sync(a, import_mode="FULL")
+    enable_sync(b, "join")
+    patient_id = a.post(
+        "/api/v1/patients", json=patient_request("Duplicate import")
+    ).json()["id"]
+    a.post("/api/v1/nostr/sync/run")
+    received = b.post("/api/v1/nostr/sync/run")
+    assert received.json()["applied"] == 1
+    event_id = None
+    with transaction(
+        b.app.state.database_path, b.app.state.sessions.active_key()
+    ) as connection:
+        event_id = connection.execute(
+            "SELECT event_id FROM causal_patient_events WHERE resource_id = ?",
+            (patient_id,),
+        ).fetchone()["event_id"]
+        connection.execute(
+            "INSERT INTO nostr_sync_rejections"
+            "(owner_id, group_id, insert_order, recorded_at, reason, event_id) "
+            "VALUES (?, ?, 999, ?, 'invalid_sync_event', ?)",
+            (
+                connection.execute(
+                    "SELECT owner_id FROM causal_local_device"
+                ).fetchone()["owner_id"],
+                SYNC_GROUP, nostr_sync._now(), event_id,
+            ),
+        )
+        nostr_sync._state_set(connection, "sync_cursor", "0")
+    repeated = b.post("/api/v1/nostr/sync/run")
+    assert repeated.json()["applied"] == 0
+    assert repeated.json()["rejected"] == 0
+    assert b.get("/api/v1/nostr/sync/rejections").json() == []
+
+
 def test_synthetic_chat_is_queued_and_received_once(tmp_path):
     a = make_device(tmp_path, "a")
     b = make_device(tmp_path, "b")
