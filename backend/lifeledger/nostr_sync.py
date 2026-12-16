@@ -35,7 +35,7 @@ from .causal_patient_projection import (
 )
 from .causal_patient_store import (
     create_local, ensure_schema as ensure_causal_schema, event_envelope,
-    receive as receive_causal, resource_heads,
+    receive as receive_causal, resource_heads, retry_pending,
 )
 from .document_blobs import (
     TransferBlob, blob_path, export_transfer_blob, import_transfer_blob,
@@ -2546,7 +2546,8 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         with transaction(db_path) as connection:
             return any((
                 connection.execute(
-                    "SELECT 1 FROM causal_patient_events WHERE event_id = ?",
+                    "SELECT 1 FROM causal_patient_events "
+                    "WHERE event_id = ? AND state = 'accepted'",
                     (event_id,),
                 ).fetchone(),
                 connection.execute(
@@ -2657,6 +2658,63 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 )
                 applied += 1
         return applied
+
+    def finish_import_manifests(session: Any) -> bool:
+        finished = False
+        with transaction(db_path) as connection:
+            ensure_tables(connection)
+            retry_pending(
+                connection, session.key,
+                authorize=lambda item: causal_device_approval.is_approved(
+                    connection, session.owner_id, item
+                ),
+                project=_project_patient(session),
+            )
+            manifests = connection.execute(
+                "SELECT manifest_id, payload, status FROM nostr_import_manifests "
+                "WHERE owner_id = ? AND direction = 'inbound' "
+                "AND status IN ('request_sent', 'decided', 'queued')",
+                (session.owner_id,),
+            ).fetchall()
+            for manifest in manifests:
+                payload = decrypt_json(
+                    session.key, manifest["payload"],
+                    f"nostr_import_manifest:{manifest['manifest_id']}".encode(),
+                )
+                authorized = payload.get("authorized_event_ids", [])
+                if not isinstance(authorized, list) or not authorized:
+                    continue
+                placeholders = ",".join("?" for _ in authorized)
+                accepted_patients = {
+                    row["event_id"] for row in connection.execute(
+                        f"SELECT event_id FROM causal_patient_events "
+                        f"WHERE state = 'accepted' AND event_id IN ({placeholders})",
+                        tuple(authorized),
+                    )
+                }
+                accepted_documents = {
+                    row["event_id"] for row in connection.execute(
+                        f"SELECT event_id FROM nostr_document_seen "
+                        f"WHERE event_id IN ({placeholders})",
+                        tuple(authorized),
+                    )
+                }
+                pending_resources = connection.execute(
+                    "SELECT 1 FROM nostr_import_resource_inbox "
+                    "WHERE owner_id = ? AND manifest_id = ? LIMIT 1",
+                    (session.owner_id, manifest["manifest_id"]),
+                ).fetchone()
+                if set(authorized) <= accepted_patients | accepted_documents and not pending_resources:
+                    connection.execute(
+                        "UPDATE nostr_import_manifests SET status = 'completed', "
+                        "updated_at = ? WHERE manifest_id = ?",
+                        (_now(), manifest["manifest_id"]),
+                    )
+                    _state_set(connection, "sync_import_manifest_id", manifest["manifest_id"])
+                    _state_set(connection, "sync_import_status", "completed")
+                    _state_set(connection, "sync_import_mode", "FULL")
+                    finished = True
+        return finished
 
     def apply_pending_documents(session: Any) -> int:
         applied = 0
@@ -3591,6 +3649,8 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     summary["ignored"] += 1
             summary["applied"] += apply_pending_documents(session)
             summary["applied"] += apply_pending_import_resources(session)
+            if finish_import_manifests(session):
+                summary["ignored"] += 1
             with transaction(db_path) as connection:
                 _state_set(connection, "sync_cursor", str(newest))
                 _state_set(connection, "sync_last_run", _now())

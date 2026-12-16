@@ -1478,6 +1478,9 @@ def test_joiner_can_request_and_source_can_approve_full_inventory(tmp_path):
     )
     assert medications.status_code == 200
     assert any(item["id"] == medication_id for item in medications.json())
+    final_status = target.get("/api/v1/nostr/sync/import/status").json()
+    assert final_status["status"] == "completed"
+    assert final_status["manifest_id"] == fresh_manifest_id
 
 
 def test_full_import_targets_only_the_device_that_confirmed_it(tmp_path):
