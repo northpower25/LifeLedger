@@ -1329,6 +1329,21 @@ def test_joiner_can_request_and_source_can_approve_full_inventory(tmp_path):
     source.post("/api/v1/nostr/sync/run")
 
     fresh_manifest_id = str(uuid.uuid4())
+    with transaction(
+        target.app.state.database_path, target.app.state.sessions.active_key()
+    ) as connection:
+        target_owner = connection.execute(
+            "SELECT owner_id FROM causal_local_device"
+        ).fetchone()["owner_id"]
+        connection.execute(
+            "INSERT INTO nostr_sync_rejections"
+            "(owner_id, group_id, insert_order, recorded_at, reason, event_kind) "
+            "VALUES (?, ?, 999, ?, 'management_sequence_invalid', ?)",
+            (
+                target_owner, offer["group_id_hex"], nostr_sync._now(),
+                nostr_sync.device_management_event.IMPORT_RESOURCE,
+            ),
+        )
     requested = target.post("/api/v1/nostr/sync/import/request", json={
         **GOOD, "manifest_id": fresh_manifest_id,
         "source_device_id": source_identity["device_id"],
@@ -1336,11 +1351,20 @@ def test_joiner_can_request_and_source_can_approve_full_inventory(tmp_path):
     })
     assert requested.status_code == 200, requested.text
     assert target.post("/api/v1/nostr/sync/run").json()["management_sent"] >= 1
+    assert target.get("/api/v1/nostr/sync/rejections").json() == []
     source_request = source.post("/api/v1/nostr/sync/run")
     assert source_request.json()["management_applied"] >= 1
     assert source.get(
         "/api/v1/nostr/sync/import/status"
     ).json()["request_status"] == "request_pending"
+    with transaction(
+        target.app.state.database_path, target.app.state.sessions.active_key()
+    ) as connection:
+        connection.execute(
+            "UPDATE nostr_management_chain SET last_sequence = 0, "
+            "last_hash = ? WHERE device_id = ? AND device_epoch = ?",
+            ("0" * 64, source_identity["device_id"], source_identity["device_epoch"]),
+        )
 
     approved = source.post("/api/v1/nostr/sync/import/approve", json={
         **GOOD, "manifest_id": fresh_manifest_id,
@@ -1367,6 +1391,23 @@ def test_joiner_can_request_and_source_can_approve_full_inventory(tmp_path):
             for row in imported_events
         )
     source.post("/api/v1/nostr/sync/run")
+    batch_messages = [
+        json.loads(item["plaintext"])["event"]
+        for item in (
+            json.loads(line)
+            for line in Path(os.environ["FAKE_MARMOT_BUS"]).read_text().splitlines()
+        )
+        if "plaintext" in item
+        and json.loads(item["plaintext"]).get("event", {}).get("kind")
+        in {
+            nostr_sync.device_management_event.IMPORT_MANIFEST,
+            nostr_sync.device_management_event.IMPORT_RESOURCE,
+        }
+        and json.loads(item["plaintext"])["event"].get("payload", {}).get(
+            "manifest_id", json.loads(item["plaintext"])["event"].get("event_id")
+        ) == fresh_manifest_id
+    ]
+    assert batch_messages[0]["kind"] == nostr_sync.device_management_event.IMPORT_MANIFEST
     received = target.post("/api/v1/nostr/sync/run")
     assert received.status_code == 200 and received.json()["applied"] >= 2
     assert target.get(f"/api/v1/patients/{patient_id}").status_code == 200

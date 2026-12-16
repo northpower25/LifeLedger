@@ -920,7 +920,8 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         return events, roots, len(documents), document_bytes
 
     def queue_full_import(
-        connection: Any, session: Any, manifest_id: str
+        connection: Any, session: Any, manifest_id: str,
+        *, include_resources: bool = True,
     ) -> tuple[int, int]:
         queued_patients = queued_documents = 0
         manifest = connection.execute(
@@ -983,7 +984,14 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 (manifest_id, row["resource_id"],
                  "queued" if queued else "skipped_limit", _now()),
             )
-        resource_tables = () if manifest is None else (
+        if include_resources and manifest is not None:
+            queue_import_resources(connection, session, manifest_id, manifest)
+        return queued_patients, queued_documents
+
+    def queue_import_resources(
+        connection: Any, session: Any, manifest_id: str, manifest: Any,
+    ) -> None:
+        resource_tables = (
             ("Coverage", "coverages"),
             ("MedicationStatement", "medication_statements"),
         )
@@ -1014,7 +1022,6 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     "status = 'queued', queued_at = excluded.queued_at",
                     (manifest_id, resource_type, row["resource_id"], _now()),
                 )
-        return queued_patients, queued_documents
 
     def materialize_existing_patient_roots(
         connection: Any, session: Any, database_path: Path,
@@ -2148,6 +2155,15 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 raise HTTPException(
                     status.HTTP_409_CONFLICT, "sync_import_request_requires_joiner"
                 )
+            connection.execute(
+                "DELETE FROM nostr_sync_rejections WHERE owner_id = ? "
+                "AND (event_kind IN (?, ?) OR reason = 'management_sequence_invalid')",
+                (
+                    session.owner_id,
+                    device_management_event.IMPORT_MANIFEST,
+                    device_management_event.IMPORT_RESOURCE,
+                ),
+            )
             approved_sources = compatible_active_devices(connection, session.owner_id)
             source_device_id = request.source_device_id
             source_device_epoch = request.source_device_epoch
@@ -2262,7 +2278,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     status.HTTP_409_CONFLICT, "import_target_not_approved"
                 )
             queued_patients, queued_documents = queue_full_import(
-                connection, session, request.manifest_id
+                connection, session, request.manifest_id, include_resources=False
             )
             events, roots, document_count, document_bytes = import_summary(
                 connection, session
@@ -2299,6 +2315,9 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 connection, session, device_management_event.IMPORT_MANIFEST,
                 authorized_payload,
                 event_id=request.manifest_id,
+            )
+            queue_import_resources(
+                connection, session, request.manifest_id, manifest
             )
             connection.execute(
                 "UPDATE nostr_import_manifests SET payload = ?, "
@@ -2509,6 +2528,15 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 (session.owner_id, group, message_order),
             )
 
+    def clear_rejection_for_event(session: Any, event_id: str | None) -> None:
+        if not event_id:
+            return
+        with transaction(db_path) as connection:
+            connection.execute(
+                "DELETE FROM nostr_sync_rejections WHERE owner_id = ? "
+                "AND event_id = ?", (session.owner_id, event_id),
+            )
+
     def apply_pending_import_resources(session: Any) -> int:
         applied = 0
         with transaction(db_path) as connection:
@@ -2677,12 +2705,47 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 if first_enrollment and existing_chain:
                     raise PermissionError("management_bootstrap_replay")
                 bootstrap = first_enrollment
+            payload = event["payload"]
+            authorized_manifest = False
+            if event["kind"] == device_management_event.IMPORT_RESOURCE:
+                local_manifest_row = connection.execute(
+                    "SELECT payload, status FROM nostr_import_manifests "
+                    "WHERE owner_id = ? AND manifest_id = ? AND direction = 'inbound'",
+                    (session.owner_id, payload["manifest_id"]),
+                ).fetchone()
+                if local_manifest_row is None or local_manifest_row["status"] not in {
+                    "request_sent", "decided"
+                }:
+                    return "ignored"
+                import_payload = decrypt_json(
+                    session.key, local_manifest_row["payload"],
+                    f"nostr_import_manifest:{payload['manifest_id']}".encode(),
+                )
+                authorized_manifest = bool(import_payload.get("authorized_event_ids"))
+                if not authorized_manifest:
+                    return "ignored"
+            elif (
+                event["kind"] == device_management_event.IMPORT_MANIFEST
+                and payload.get("authorized_event_ids")
+            ):
+                local = connection.execute(
+                    "SELECT device_id, device_epoch FROM causal_local_device "
+                    "WHERE owner_id = ?", (session.owner_id,)
+                ).fetchone()
+                authorized_manifest = bool(
+                    authority
+                    and authority["status"] == "approved"
+                    and not authority["revoked_at"]
+                    and local
+                    and local["device_id"] == payload["target_device_id"]
+                    and local["device_epoch"] == payload["target_device_epoch"]
+                )
             chain = connection.execute(
                 "SELECT last_sequence, last_hash FROM nostr_management_chain "
                 "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
                 (session.owner_id, event["device_id"], event["device_epoch"]),
             ).fetchone()
-            if bootstrap and chain is None:
+            if bootstrap and chain is None or authorized_manifest:
                 expected_sequence = event["sequence"]
                 expected_hash = event["previous_hash"]
             else:
@@ -2692,7 +2755,6 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 event["previous_hash"], expected_hash
             ):
                 raise ValueError("management_sequence_invalid")
-            payload = event["payload"]
             if event["kind"] == device_management_event.ENROLLMENT:
                 existing = connection.execute(
                     "SELECT status FROM causal_device_approvals WHERE owner_id = ? "
@@ -2937,14 +2999,20 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 "INSERT INTO nostr_management_seen(event_id, event_hash, received_at) "
                 "VALUES (?, ?, ?)", (event["event_id"], digest, _now())
             )
-            connection.execute(
-                "INSERT INTO nostr_management_chain"
-                "(owner_id, device_id, device_epoch, last_sequence, last_hash) "
-                "VALUES (?, ?, ?, ?, ?) ON CONFLICT(owner_id, device_id, device_epoch) "
-                "DO UPDATE SET last_sequence = excluded.last_sequence, last_hash = excluded.last_hash",
-                (session.owner_id, event["device_id"], event["device_epoch"],
-                 event["sequence"], digest),
-            )
+            if not (
+                event["kind"] == device_management_event.IMPORT_RESOURCE
+                and authorized_manifest
+            ):
+                connection.execute(
+                    "INSERT INTO nostr_management_chain"
+                    "(owner_id, device_id, device_epoch, last_sequence, last_hash) "
+                    "VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT(owner_id, device_id, device_epoch) "
+                    "DO UPDATE SET last_sequence = excluded.last_sequence, "
+                    "last_hash = excluded.last_hash",
+                    (session.owner_id, event["device_id"], event["device_epoch"],
+                     event["sequence"], digest),
+                )
             connection.execute(
                 "UPDATE causal_device_approvals SET last_seen_at = ? "
                 "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
@@ -3005,7 +3073,8 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             with transaction(db_path) as connection:
                 pending_management = connection.execute(
                     "SELECT event_id, payload FROM nostr_management_outbox "
-                    "WHERE owner_id = ? AND sent_at IS NULL ORDER BY rowid",
+                    "WHERE owner_id = ? AND sent_at IS NULL "
+                    "ORDER BY rowid",
                     (session.owner_id,),
                 ).fetchall()
             for row in pending_management:
@@ -3269,6 +3338,9 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                         else:
                             summary["ignored"] += 1
                         clear_rejection(session, group, message_order)
+                        clear_rejection_for_event(
+                            session, event.get("event", {}).get("event_id")
+                        )
                         continue
                     if isinstance(event, dict) and event.get("event", {}).get("kind") == DOCUMENT_KIND:
                         with transaction(db_path) as connection:
@@ -3318,6 +3390,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                                  ), int(authorized_import_event)),
                             )
                         summary["applied"] += apply_pending_documents(session)
+                        clear_rejection_for_event(session, document_event["event_id"])
                         continue
                     if isinstance(event, dict) and event.get("kind") == CAUSAL_KIND:
                         if len(text.encode()) > MAX_SYNC_BYTES:
@@ -3350,6 +3423,9 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                                 )
                         if outcome == "accepted":
                             summary["applied"] += 1
+                            clear_rejection_for_event(
+                                session, envelope["event"].get("event_id")
+                            )
                         else:
                             summary["ignored"] += 1
                         continue
