@@ -855,6 +855,31 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         *, event_id: str | None = None,
     ) -> dict[str, Any]:
         ensure_tables(connection)
+        if event_id is not None:
+            existing = connection.execute(
+                "SELECT kind, payload FROM nostr_management_outbox "
+                "WHERE event_id = ? AND owner_id = ?",
+                (event_id, session.owner_id),
+            ).fetchone()
+            if existing is not None:
+                if existing["kind"] != kind:
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT,
+                        "management_event_id_conflict",
+                    )
+                stored = decrypt_json(
+                    session.key, existing["payload"],
+                    f"nostr_management_outbox:{event_id}".encode(),
+                )
+                if (
+                    not isinstance(stored, dict)
+                    or stored.get("event", {}).get("event_id") != event_id
+                ):
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT,
+                        "management_event_invalid",
+                    )
+                return stored
         identity = causal_identity_store(session).load()
         if not causal_device_approval.is_approved(
             connection, session.owner_id, {
@@ -2561,10 +2586,32 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     session.key, row["payload"],
                     f"nostr_import_resource:{row['event_id']}".encode(),
                 )
-                deps.record_resource(
-                    connection, session, row["resource_type"],
-                    row["resource_id"], row["patient_id"], resource,
+                table = (
+                    "coverages"
+                    if row["resource_type"] == "Coverage"
+                    else "medication_statements"
                 )
+                existing = connection.execute(
+                    f"SELECT 1 FROM {table} WHERE owner_id = ? AND resource_id = ?",
+                    (session.owner_id, row["resource_id"]),
+                ).fetchone()
+                if existing is None:
+                    deps.record_resource(
+                        connection, session, row["resource_type"],
+                        row["resource_id"], row["patient_id"], resource,
+                    )
+                else:
+                    sealed = deps.seal_resource(
+                        session.key, table, row["resource_id"], resource
+                    )
+                    connection.execute(
+                        f"UPDATE {table} SET patient_id = ?, payload = ? "
+                        "WHERE owner_id = ? AND resource_id = ?",
+                        (
+                            row["patient_id"], sealed,
+                            session.owner_id, row["resource_id"],
+                        ),
+                    )
                 connection.execute(
                     "DELETE FROM nostr_import_resource_inbox WHERE event_id = ?",
                     (row["event_id"],),

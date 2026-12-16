@@ -19,7 +19,10 @@ function requestError(body: Record<string, unknown>, status: number): Error {
       .join(", ")
     : "";
   const base = typeof body?.detail === "string" ? body.detail : `request_failed_${status}`;
-  const detail = validation ? `${base} (${validation})` : base;
+  const correlation = typeof body?.correlation_id === "string"
+    ? ` [${body.correlation_id}]`
+    : "";
+  const detail = `${validation ? `${base} (${validation})` : base}${correlation}`;
   if (detail === "session_expired" || detail === "session_required") {
     window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
   }

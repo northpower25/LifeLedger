@@ -1375,6 +1375,17 @@ def test_joiner_can_request_and_source_can_approve_full_inventory(tmp_path):
     with transaction(
         source.app.state.database_path, source.app.state.sessions.active_key()
     ) as connection:
+        connection.execute(
+            "UPDATE nostr_import_manifests SET status = 'request_pending' "
+            "WHERE manifest_id = ?", (fresh_manifest_id,)
+        )
+    repeated = source.post("/api/v1/nostr/sync/import/approve", json={
+        **GOOD, "manifest_id": fresh_manifest_id,
+    })
+    assert repeated.status_code == 200, repeated.text
+    with transaction(
+        source.app.state.database_path, source.app.state.sessions.active_key()
+    ) as connection:
         local = connection.execute(
             "SELECT device_id, device_epoch FROM causal_local_device"
         ).fetchone()
