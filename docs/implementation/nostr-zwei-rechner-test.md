@@ -53,9 +53,11 @@ aber den Gesamtworkflow als fehlgeschlagen markieren.
 2. Einstellungen → *NOSTR / Marmot* → *Pairing-QR erstellen*. Dadurch werden
    lokale NOSTR- und gerätespezifische Ed25519-Schlüssel erzeugt.
 3. Den QR-Code Rechner A vorhalten oder dessen Inhalt übertragen.
-4. Unter *Eingegangene Einladungen* die Einladung von Rechner A annehmen. Die
-   App übernimmt die feste Gruppen-ID. Vorher bleibt der eigene sechsstellige
-   Sicherheitscode sichtbar, damit Rechner A ihn eingeben kann.
+4. Unter *Eingegangene Einladungen* den sechsstelligen Code von Rechner A
+   eingeben. Dieser Code ist auf dem Scan-Dialog von A dauerhaft sichtbar und
+   ist an dessen Einladung gebunden. Die App übernimmt die feste Gruppen-ID.
+   Der eigene Code von B bleibt weiterhin auf dessen QR-Seite sichtbar, damit
+   A ihn vor dem Versenden der Einladung prüfen kann.
 5. Die Einladung einmal mit MFA annehmen. Das Quellgerät wird aus dem
    signierten QR-/Einladungsweg automatisch als eigenes Gerät freigegeben; ein
    erneuter 64-stelliger Fingerabdruckeintrag ist nicht nötig.
@@ -88,9 +90,17 @@ entfernt werden.
 
 Damit bleibt im normalen Ablauf je Gerät genau eine Kopplungsfreigabe mit MFA:
 Rechner A bei Einladung nach QR-/Codeabgleich und Rechner B bei Annahme der
-Einladung. Der sechsstellige Code ist eine verkürzte Darstellung des
-signierten Geräte-Fingerabdrucks; die volle Signatur, die Marmot-Gruppe und
-die Geräte-Epoch werden weiterhin kryptografisch geprüft.
+Einladung. A prüft den vom QR signierten Geräte-Fingerabdruck von B, während
+B den Code von A aus der identischen, signierten NOSTR-Inviter-Identität
+vergleicht.
+Der API-Endpunkt vergleicht die Eingabe zusätzlich serverseitig. Die volle
+Signatur, die Marmot-Gruppe und die Geräte-Epoch werden weiterhin
+kryptografisch geprüft.
+
+Beim Dokumentimport darf eine vom Benutzer eingetippte oder aus der Auswahl
+übernommene Endung nicht vom erkannten Inhalt abweichen. Eine falsche
+`.pdf`-/`.png`-/`.txt`-Endung wird deshalb client- und serverseitig durch die
+Endung des tatsächlich erkannten MIME-Typs ersetzt.
 
 **Test-Chat:** Unter der Patientensynchronisation eine Nachricht eingeben,
 alle freigegebenen Geräte oder einzelne Empfänger auswählen und

@@ -691,6 +691,19 @@ class DocumentCreate(BaseModel):
     synthetic: Literal[True]
 
 
+def document_title_for_content_type(title: str, content_type: str) -> str:
+    extension = {
+        "application/pdf": "pdf",
+        "image/png": "png",
+        "text/plain": "txt",
+    }[content_type]
+    normalized = title.strip()
+    stem, separator, suffix = normalized.rpartition(".")
+    if separator and suffix.lower() in {"pdf", "png", "txt"}:
+        return f"{stem}.{extension}" if stem else extension
+    return normalized
+
+
 class MedicationCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     patient_id: str
@@ -4746,7 +4759,9 @@ def create_app(
             "content": [{
                 "attachment": {
                     "contentType": request.content_type,
-                    "title": request.title,
+                    "title": document_title_for_content_type(
+                        request.title, request.content_type
+                    ),
                     "size": len(content),
                     "hash": b64encode(hashlib.sha256(content).digest()),
                     "data": b64encode(content),

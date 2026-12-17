@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
+import { DevicePairing } from "../src/DevicePairing";
 import { NostrSettings } from "../src/NostrSettings";
 
 const mocks = vi.hoisted(() => ({ api: vi.fn() }));
@@ -51,6 +52,7 @@ function setup(configured: boolean, syncEnabled = false, onSyncApplied = () => {
     if (path === "/nostr/pairing/invites") return { invites: [] };
     if (path === "/nostr/pairing/offer") return {
       version: 1, nonce: "nonce", npub: "npub1joiner", group_id_hex: null,
+      verification_code: "ABC123",
       device_id: "a".repeat(64), device_epoch: "local",
       fingerprint: "f".repeat(64), app_version: "0.1.2",
       protocol_min: 1, protocol_max: 1,
@@ -186,6 +188,7 @@ test("pairing QR invitation uses short security code without nsec export", async
   const original = mocks.api.getMockImplementation()!;
   const offer = {
     version: 1, nonce: "a".repeat(32), npub: "npub1other",
+    verification_code: "A1B2C3",
     group_id_hex: null, device_id: "b".repeat(64),
     device_epoch: "00000000-0000-4000-8000-000000000002",
     fingerprint: "c".repeat(64), app_version: "0.1.2",
@@ -222,6 +225,51 @@ test("pairing QR invitation uses short security code without nsec export", async
     expect(body.approval).toBe("approved");
     expect(body.fingerprint).toBe(offer.fingerprint);
     expect(JSON.stringify(body)).not.toContain("nsec");
+  });
+});
+
+test("requires the inviting device code before accepting an invitation", async () => {
+  const pendingInvites = [{
+    group_id_hex: "ab".repeat(16),
+    welcomer_npub: "npub1inviter",
+    welcomer_account_id_hex: "12".repeat(32),
+    verification_code: "A1B2C3",
+  }];
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/nostr/status") return status(true);
+    if (path === "/nostr/pairing/invites") return { invites: pendingInvites };
+    if (path === "/nostr/pairing/accept") {
+      return { group_id_hex: pendingInvites[0].group_id_hex };
+    }
+    return {};
+  });
+  const proof = vi.fn(async () => ({ password: "pw", code: "123456" }));
+  render(<DevicePairing
+    locale="de"
+    token="t"
+    securityProof={proof}
+    reauthFields={null}
+    onPaired={async () => {}}
+  />);
+  fireEvent.click(await screen.findByRole("button", {
+    name: /Dieses neue Gerät an einen bestehenden Sync koppeln/,
+  }));
+  fireEvent.click(screen.getByRole("button", {
+    name: "2. Einladung bestätigen",
+  }));
+  fireEvent.change(await screen.findByLabelText(
+    "Sicherheitscode des einladenden Geräts (6 Zeichen)",
+  ), { target: { value: "A1B2C3" } });
+  fireEvent.click(screen.getByRole("button", { name: "Einladung annehmen" }));
+  await waitFor(() => {
+    const request = mocks.api.mock.calls.find(
+      ([path]) => path === "/nostr/pairing/accept",
+    );
+    expect(request).toBeTruthy();
+    expect(JSON.parse(request![1].body)).toMatchObject({
+      verification_code: "A1B2C3",
+      expected_welcomer: "npub1inviter",
+    });
   });
 });
 

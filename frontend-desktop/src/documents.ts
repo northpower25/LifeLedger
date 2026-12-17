@@ -22,6 +22,22 @@ export function documentContentType(file: Pick<File, "name" | "type">): Document
   return undefined;
 }
 
+export function documentTitleForContentType(
+  title: string,
+  contentType: DocumentAttachment["contentType"],
+): string {
+  const extension = {
+    "application/pdf": "pdf",
+    "image/png": "png",
+    "text/plain": "txt",
+  }[contentType];
+  const normalized = title.trim();
+  const suffix = normalized.match(/\.(pdf|png|txt)$/i);
+  if (!suffix) return normalized;
+  const stem = normalized.slice(0, -suffix[0].length);
+  return stem ? `${stem}.${extension}` : extension;
+}
+
 export function getDocumentAttachment(resource: FhirResource): DocumentAttachment | undefined {
   if (resource.resourceType !== "DocumentReference" || !Array.isArray(resource.content)) {
     return undefined;

@@ -6,12 +6,14 @@ import type { Locale } from "./i18n";
 
 type PairingOffer = {
   version: 1; nonce: string; npub: string; group_id_hex: string | null;
+  verification_code: string;
   device_id: string; device_epoch: string; fingerprint: string;
   app_version: string; protocol_min: number; protocol_max: number;
   created_at: string; expires_at: string; signature: string;
 };
 type PendingInvite = {
   group_id_hex: string; welcomer_npub: string; welcomer_account_id_hex: string;
+  verification_code: string;
   first_seen_at?: string; last_seen_at?: string;
 };
 
@@ -26,6 +28,7 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
   const [offer, setOffer] = useState<PairingOffer | null>(null);
   const [scanned, setScanned] = useState("");
   const [peerCode, setPeerCode] = useState("");
+  const [inviterCode, setInviterCode] = useState("");
   const [invites, setInvites] = useState<PendingInvite[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -338,11 +341,11 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
       <h3>{de ? "QR des anderen eigenen Geräts scannen" : "Scan the other own device QR"}</h3>
       {offer && <div className="pairing-code">
         <p>{de ? "Sicherheitscode dieses Geräts" : "This device security code"}:
-          {" "}<strong><code>{offer.fingerprint.slice(0, 6).toUpperCase()}</code></strong>
+          {" "}<strong><code>{offer.verification_code}</code></strong>
         </p>
         <small>{de
-          ? "Diesen Code am anderen Gerät für den QR-/Gerätevergleich anzeigen."
-          : "Show this code on the other device for QR/device verification."}</small>
+          ? "Diesen Code am neuen Gerät eingeben, nachdem dessen Einladung eingegangen ist."
+          : "Enter this code on the new device after its invitation arrives."}</small>
       </div>}
       <label>{de ? "Kamera auswählen" : "Select camera"}
         <select value={cameraSelection} onChange={(event) => {
@@ -395,10 +398,20 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
       <ul>{invites.map((invite) => <li key={invite.group_id_hex}>
         <code>{invite.welcomer_npub}</code> · <code>{invite.group_id_hex}</code>
         {invite.first_seen_at && <small> · {de ? "eingegangen" : "received"} {new Date(invite.first_seen_at).toLocaleString(locale)}</small>}
-        <button type="button" disabled={busy} onClick={() => void (async () => {
+        <label>{de ? "Sicherheitscode des einladenden Geräts (6 Zeichen)" : "Inviting device security code (6 characters)"}
+          <input
+            value={inviterCode}
+            maxLength={6}
+            pattern="[A-Fa-f0-9]{6}"
+            autoComplete="off"
+            onChange={(event) => setInviterCode(event.target.value.toUpperCase())}
+          />
+        </label>
+        <button type="button" disabled={busy || inviterCode.length !== 6} onClick={() => void (async () => {
           const accepted = await post("/pairing/accept", {
             group_id_hex: invite.group_id_hex,
             expected_welcomer: invite.welcomer_npub,
+            verification_code: inviterCode,
             ...(await securityProof()),
           });
           if (!accepted) return;
@@ -407,6 +420,7 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
             body: JSON.stringify({ mode: "join", group_id_hex: invite.group_id_hex }),
           }, token);
           await refreshInvites();
+          setInviterCode("");
         })()}>{de ? "Einladung annehmen" : "Accept invitation"}</button>
         <button type="button" className="secondary" disabled={busy} onClick={() => void (async () => {
           const declined = await post("/pairing/decline", {

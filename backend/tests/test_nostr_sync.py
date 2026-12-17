@@ -965,10 +965,19 @@ def test_pairing_offer_invite_accept_bootstraps_only_pending_authority(tmp_path)
     )
     assert pending[0]["group_id_hex"] == creator_offer["group_id_hex"]
     assert pending[0]["welcomer_npub"] == creator_offer["npub"]
+    assert pending[0]["verification_code"] == creator_offer["verification_code"]
     assert pending[0]["first_seen_at"] == pending[0]["last_seen_at"]
+    rejected_code = b.post("/api/v1/nostr/pairing/accept", json={
+        **GOOD, "group_id_hex": creator_offer["group_id_hex"],
+        "expected_welcomer": creator_offer["npub"],
+        "verification_code": "000000",
+    })
+    assert rejected_code.status_code == 409
+    assert rejected_code.json()["detail"] == "pairing_verification_code_mismatch"
     accepted = b.post("/api/v1/nostr/pairing/accept", json={
         **GOOD, "group_id_hex": creator_offer["group_id_hex"],
         "expected_welcomer": creator_offer["npub"],
+        "verification_code": creator_offer["verification_code"],
     })
     assert accepted.status_code == 200, accepted.text
     assert b.get("/api/v1/nostr/pairing/invites").json()["invites"] == []
@@ -1121,6 +1130,7 @@ def test_pairing_accepts_real_marmot_group_id_and_declines_stale_invites(tmp_pat
     accepted = joining.post("/api/v1/nostr/pairing/accept", json={
         **GOOD, "group_id_hex": group_id,
         "expected_welcomer": invitations[0]["welcomer_npub"],
+        "verification_code": invitations[0]["verification_code"],
     })
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["sync_enabled"] is True
@@ -1259,6 +1269,7 @@ def test_pairing_directional_full_import_transfers_history_only_after_decision(t
     target.post("/api/v1/nostr/pairing/accept", json={
         **GOOD, "group_id_hex": offer["group_id_hex"],
         "expected_welcomer": offer["npub"],
+        "verification_code": offer["verification_code"],
     })
     source.post("/api/v1/nostr/sync/enable", json={"mode": "create"})
     target.post("/api/v1/nostr/sync/enable", json={
@@ -1329,15 +1340,28 @@ def test_pairing_bootstrap_accepts_inviter_with_existing_management_chain(tmp_pa
     assert target.post("/api/v1/nostr/pairing/accept", json={
         **GOOD, "group_id_hex": source_offer["group_id_hex"],
         "expected_welcomer": source_offer["npub"],
+        "verification_code": source_offer["verification_code"],
     }).status_code == 200
     assert target.post("/api/v1/nostr/sync/enable", json={
         "mode": "join", "group_id_hex": source_offer["group_id_hex"],
     }).status_code == 200
     assert source.post("/api/v1/nostr/sync/run").status_code == 200
+    bus_path = Path(os.environ["FAKE_MARMOT_BUS"])
     bus_lines = [
         json.loads(line)
-        for line in Path(os.environ["FAKE_MARMOT_BUS"]).read_text().splitlines()
+        for line in bus_path.read_text().splitlines()
     ]
+    for item in bus_lines:
+        envelope = json.loads(item["plaintext"]) if "plaintext" in item else {}
+        if envelope.get("event", {}).get("kind") in {
+            nostr_sync.device_management_event.ENROLLMENT,
+            nostr_sync.device_management_event.CAPABILITY,
+            nostr_sync.device_management_event.IMPORT_MANIFEST,
+        }:
+            item["sender"] = source_offer["npub"]
+    bus_path.write_text(
+        "".join(f"{json.dumps(item)}\n" for item in bus_lines)
+    )
     pending_orders = [
         index for index, item in enumerate(bus_lines, start=1)
         if "plaintext" in item and json.loads(item["plaintext"])["event"]["kind"]
@@ -1464,6 +1488,7 @@ def test_joiner_can_request_and_source_can_approve_full_inventory(tmp_path):
     assert target.post("/api/v1/nostr/pairing/accept", json={
         **GOOD, "group_id_hex": offer["group_id_hex"],
         "expected_welcomer": offer["npub"],
+        "verification_code": offer["verification_code"],
     }).status_code == 200
     source.post("/api/v1/nostr/sync/enable", json={"mode": "create"})
     target.post("/api/v1/nostr/sync/enable", json={
@@ -1613,6 +1638,7 @@ def test_full_import_targets_only_the_device_that_confirmed_it(tmp_path):
         assert target.post("/api/v1/nostr/pairing/accept", json={
             **GOOD, "group_id_hex": creator_offer["group_id_hex"],
             "expected_welcomer": creator_offer["npub"],
+            "verification_code": creator_offer["verification_code"],
         }).status_code == 200
         assert target.post("/api/v1/nostr/sync/enable", json={
             "mode": "join", "group_id_hex": creator_offer["group_id_hex"],

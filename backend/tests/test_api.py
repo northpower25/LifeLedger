@@ -1467,6 +1467,30 @@ def test_fhir_import_round_trip_is_idempotent_for_document_hashes(tmp_path):
     assert len(exported_after["entry"]) == len(exported_before["entry"]) == 2
 
 
+def test_document_title_extension_matches_uploaded_content(tmp_path):
+    client, _, _, _ = create_client(tmp_path)
+    patient_id = client.post(
+        "/api/v1/patients", json=patient_request("PNG document patient")
+    ).json()["id"]
+    response = client.post(
+        f"/api/v1/patients/{patient_id}/documents",
+        json={
+            "patient_id": patient_id,
+            "title": "Radiology scan.pdf",
+            "content_type": "image/png",
+            "content_base64": base64.b64encode(
+                b"\x89PNG\r\n\x1a\n"
+            ).decode(),
+            "synthetic": True,
+        },
+    )
+    assert response.status_code == 201, response.text
+    assert (
+        response.json()["content"][0]["attachment"]["title"]
+        == "Radiology scan.png"
+    )
+
+
 def test_fhir_import_preserves_remote_attachment_without_fetching_it(tmp_path, monkeypatch):
     client, _, _, _ = create_client(tmp_path)
     patient_id = client.post(

@@ -8,6 +8,7 @@ Sync objects are versioned, idempotent and carry synthetic patients only.
 """
 
 import json
+import hashlib
 import hmac
 import base64
 import os
@@ -784,6 +785,9 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         version: Literal[1]
         nonce: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
         npub: Annotated[str, StringConstraints(min_length=59, max_length=80)]
+        verification_code: Annotated[
+            str, StringConstraints(pattern=r"^[A-F0-9]{6}$")
+        ]
         group_id_hex: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")] | None = None
         device_id: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
         device_epoch: Annotated[str, StringConstraints(min_length=36, max_length=36)]
@@ -804,6 +808,9 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
     class PairingAccept(ReauthBase):
         group_id_hex: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
         expected_welcomer: Annotated[str, StringConstraints(min_length=59, max_length=80)]
+        verification_code: Annotated[
+            str, StringConstraints(pattern=r"^[A-F0-9]{6}$")
+        ]
 
     class PairingDecline(ReauthBase):
         group_id_hex: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
@@ -1180,9 +1187,13 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         else:
             _state_set(connection, "sync_enabled", previous)
 
+    def pairing_verification_code(identifier: str) -> str:
+        return hashlib.sha256(identifier.encode("utf-8")).hexdigest()[:6].upper()
+
     def pairing_offer_payload(offer: PairingOffer) -> dict[str, Any]:
         data = {
             "version": offer.version, "nonce": offer.nonce, "npub": offer.npub,
+            "verification_code": offer.verification_code,
             "group_id_hex": offer.group_id_hex, "device_id": offer.device_id,
             "device_epoch": offer.device_epoch, "fingerprint": offer.fingerprint,
             "app_version": offer.app_version, "protocol_min": offer.protocol_min,
@@ -1201,6 +1212,10 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             )
             if not hmac.compare_digest(expected, offer.fingerprint):
                 raise ValueError("fingerprint")
+            if not hmac.compare_digest(
+                pairing_verification_code(offer.npub), offer.verification_code
+            ):
+                raise ValueError("verification_code")
             now = datetime.now(timezone.utc)
             created = offer.created_at.astimezone(timezone.utc)
             expires = offer.expires_at.astimezone(timezone.utc)
@@ -1245,6 +1260,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         now = datetime.now(timezone.utc).replace(microsecond=0)
         payload = {
             "version": 1, "nonce": uuid.uuid4().hex[:32], "npub": npub,
+            "verification_code": pairing_verification_code(npub),
             "group_id_hex": group, "device_id": identity.device_id,
             "device_epoch": identity.device_epoch,
             "fingerprint": causal_device_approval.fingerprint(
@@ -1495,6 +1511,8 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             and isinstance(item.get("group_id_hex"), str)
             and len(item["group_id_hex"]) == 32
             and all(char in "0123456789abcdef" for char in item["group_id_hex"])
+            and isinstance(item.get("welcomer_account_id_hex"), str)
+            and isinstance(item.get("welcomer_npub"), str)
         }
         enriched = []
         with transaction(db_path) as connection:
@@ -1524,13 +1542,26 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                         "AND welcomer_account_id_hex IS ?",
                         (now, session.owner_id, item["group_id_hex"], welcomer),
                     )
-                enriched.append({**item, "first_seen_at": first_seen, "last_seen_at": now})
+                welcomer_code = pairing_verification_code(item["welcomer_npub"])
+                enriched.append({
+                    **item,
+                    "verification_code": welcomer_code,
+                    "first_seen_at": first_seen,
+                    "last_seen_at": now,
+                })
         enriched.sort(key=lambda item: item["first_seen_at"], reverse=True)
         return {"invites": enriched}
 
     @app.post("/api/v1/nostr/pairing/accept", tags=["NOSTR"])
     def pairing_accept(request: PairingAccept, session: SessionDependency) -> dict[str, Any]:
         reauth(session, request)
+        if not hmac.compare_digest(
+            pairing_verification_code(request.expected_welcomer),
+            request.verification_code,
+        ):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "pairing_verification_code_mismatch"
+            )
         if not pairing_lock.acquire(blocking=False):
             raise HTTPException(status.HTTP_409_CONFLICT, "pairing_in_progress")
         try:
@@ -3086,6 +3117,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 marker = _state_get(
                     connection, "pairing_welcomer_account_id_hex"
                 )
+                marker_npub = _state_get(connection, "pairing_welcomer_npub")
                 bootstrap_pending = _state_get(connection, "pairing_bootstrap_pending") == "1"
                 local = connection.execute(
                     "SELECT device_id, device_epoch FROM causal_local_device "
@@ -3107,8 +3139,9 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 )
                 first_enrollment = (
                     bootstrap_pending
-                    and marker is not None
-                    and marmot_sender == marker
+                    and marmot_sender in {
+                        value for value in (marker, marker_npub) if value is not None
+                    }
                     and event["kind"] == device_management_event.ENROLLMENT
                     and local is not None
                 )

@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   createDocumentPreview,
   documentContentType,
+  documentTitleForContentType,
   getDocumentAttachment,
   releaseDocumentPreview,
 } from "../src/documents.ts";
@@ -13,6 +14,21 @@ test("recognizes supported extensions when Windows does not report a MIME type",
   assert.equal(documentContentType({ name: "test.txt", type: "" }), "text/plain");
   assert.equal(documentContentType({ name: "test.pdf", type: "text/html" }), undefined);
   assert.equal(documentContentType({ name: "test.exe", type: "" }), undefined);
+});
+
+test("normalizes document titles to the detected content type", () => {
+  assert.equal(
+    documentTitleForContentType("scan.pdf", "image/png"),
+    "scan.png",
+  );
+  assert.equal(
+    documentTitleForContentType("scan.PNG", "image/png"),
+    "scan.png",
+  );
+  assert.equal(
+    documentTitleForContentType("medical report", "application/pdf"),
+    "medical report",
+  );
 });
 
 test("extracts a document attachment from a timeline resource", () => {

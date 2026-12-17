@@ -6,7 +6,7 @@ import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { QRCodeSVG } from "qrcode.react";
 import { api, FhirResource } from "./api";
 import { backupAge, backupFilename, backupOverdue, BackupEntry } from "./backup";
-import { createDocumentPreview, DocumentAttachment, DocumentPreview, documentContentType, getDocumentAttachment, releaseDocumentPreview } from "./documents";
+import { createDocumentPreview, DocumentAttachment, DocumentPreview, documentContentType, documentTitleForContentType, getDocumentAttachment, releaseDocumentPreview } from "./documents";
 import { Locale, message } from "./i18n";
 import { NostrSettings } from "./NostrSettings";
 import { SyncWorker } from "./SyncWorker";
@@ -1039,6 +1039,7 @@ export default function App() {
       setTotp("");
       setWindowsSetupPending(false);
       setCredentialDialog(null);
+      setSessionMethod("windows");
       return true;
     } catch (cause) {
       setError(`${text("windowsRegistrationFailed")} (${errorCode(cause)})`);
@@ -1719,7 +1720,9 @@ export default function App() {
         method: "POST",
         body: JSON.stringify({
           patient_id: selectedPatient,
-          title: documentTitle,
+          title: documentTitleForContentType(
+            documentTitle || documentFile.name, contentType
+          ),
           content_type: contentType,
           content_base64: content,
           synthetic: true,
@@ -3275,7 +3278,11 @@ export default function App() {
                 <h2>{text("document")}</h2>
                 <form onSubmit={addDocument}>
                   <label>{text("documentTitle")}<input required value={documentTitle} onChange={(event) => setDocumentTitle(event.target.value)} /></label>
-                  <label>{text("document")}<input ref={documentInput} required type="file" accept=".pdf,.png,.txt,application/pdf,image/png,text/plain" onChange={(event) => setDocumentFile(event.target.files?.[0])} /></label>
+                  <label>{text("document")}<input ref={documentInput} required type="file" accept=".pdf,.png,.txt,application/pdf,image/png,text/plain" onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    setDocumentFile(file);
+                    if (file && !documentTitle) setDocumentTitle(file.name);
+                  }} /></label>
                   <small>{text("unsupportedFile")}</small>
                   <button>{text("addDocument")}</button>
                 </form>

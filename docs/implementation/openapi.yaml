@@ -4861,11 +4861,16 @@ components:
           maxLength: 80
           minLength: 59
           title: Expected Welcomer
+        verification_code:
+          type: string
+          pattern: ^[A-F0-9]{6}$
+          title: Verification Code
       additionalProperties: false
       type: object
       required:
       - group_id_hex
       - expected_welcomer
+      - verification_code
       title: PairingAccept
     PairingBootstrap:
       properties:
