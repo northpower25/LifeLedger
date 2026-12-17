@@ -103,6 +103,15 @@ frisch authentifizierte Sitzung serverseitig als Windows-Hello-Sitzung
 weitergeführt. Dadurch fordert ein unmittelbar folgender Pairing-Schritt nicht
 versehentlich das Passwort einer Recovery-/Windows-Ersteinrichtung an.
 
+Die Einladung ist wiederaufsetzbar. Erkennt der Marmot-Host das zu scannende
+Gerät bereits als Gruppenmitglied, wird kein zweiter Welcome erzeugt. Der
+Scanner setzt stattdessen die lokale Gerätefreigabe fort und wiederholt
+Enrollment, Capability und Import-Manifest erst nach dem bestätigten
+Eintrittssignal. So können Nachrichten, die vor dem Marmot-Welcome versendet
+wurden und deshalb auf dem neuen Gerät nicht entschlüsselbar waren, nicht den
+Pairing-Abschluss blockieren. Frühere, für dieses Gerät abgelehnte Nachrichten
+werden bei diesem Resume-Lauf ab dem ältesten Fehler erneut ausgewertet.
+
 Beim Dokumentimport darf eine vom Benutzer eingetippte oder aus der Auswahl
 übernommene Endung nicht vom erkannten Inhalt abweichen. Eine falsche
 `.pdf`-/`.png`-/`.txt`-Endung wird deshalb client- und serverseitig durch die

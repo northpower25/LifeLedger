@@ -63,9 +63,21 @@ def canonical(event: Any) -> bytes:
     kind = event["kind"]
     if kind == ENROLLMENT:
         required = {"target_device_id", "target_device_epoch", "label"}
-        if set(payload) != required or not KEY.fullmatch(payload["target_device_id"]) or not _uuid(
+        optional = {"pairing_nonce"}
+        if (
+            not set(payload).issuperset(required)
+            or not set(payload).issubset(required | optional)
+            or not KEY.fullmatch(payload["target_device_id"]) or not _uuid(
             payload["target_device_epoch"]
-        ) or not isinstance(payload["label"], str) or not payload["label"].strip():
+            )
+            or not isinstance(payload["label"], str)
+            or not payload["label"].strip()
+            or payload.get("pairing_nonce") is not None
+            and (
+                not isinstance(payload["pairing_nonce"], str)
+                or not re.fullmatch(r"[0-9a-f]{32}", payload["pairing_nonce"])
+            )
+        ):
             raise ValueError("invalid enrollment payload")
     elif kind == REVOCATION:
         if set(payload) != {"target_device_id", "target_device_epoch", "reason"}:

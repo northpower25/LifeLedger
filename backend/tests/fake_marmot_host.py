@@ -77,6 +77,22 @@ def handle(cmd: str, args: dict):
         requested = args.get("group_id_hex")
         return {"group_id_hex": group if found and requested == group else None}
     if cmd == "sync.invite_member":
+        if any(
+            item.get("invite")
+            and item["group_id_hex"] == args["group_id_hex"]
+            and item["member_npub"] == args["member_npub"]
+            and item.get("accepted_by")
+            for item in messages()
+        ):
+            return {
+                "operation": {"published": False, "already_member": True},
+                "member_outcomes": [{
+                    "account_id_hex": state["account_id_hex"],
+                    "status": "already_member",
+                    "selected_device_count": 0,
+                }],
+                "resumed": True,
+            }
         with bus.open("a") as handle_:
             handle_.write(json.dumps({
                 "invite": True, "group_id_hex": args["group_id_hex"],

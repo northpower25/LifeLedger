@@ -1137,19 +1137,121 @@ def test_pairing_accepts_real_marmot_group_id_and_declines_stale_invites(tmp_pat
     assert joining.get("/api/v1/nostr/status").json()["sync"]["enabled"] is True
     assert joining.get("/api/v1/nostr/pairing/invites").json()["invites"] == []
 
-    stale_offer = joining.post(
+    stale_device = make_device(tmp_path, "stale-device")
+    stale_device.post("/api/v1/nostr/causal/identity", json=GOOD)
+    stale_offer = stale_device.post(
         "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": False}
     ).json()
     existing.post("/api/v1/nostr/pairing/invite", json={
         **GOOD, "offer": stale_offer, "fingerprint": stale_offer["fingerprint"],
         "label": "Joining", "approval": "approved",
     })
-    stale = joining.get("/api/v1/nostr/pairing/invites").json()["invites"][0]
-    declined = joining.post("/api/v1/nostr/pairing/decline", json={
+    stale = stale_device.get("/api/v1/nostr/pairing/invites").json()["invites"][0]
+    declined = stale_device.post("/api/v1/nostr/pairing/decline", json={
         **GOOD, "group_id_hex": stale["group_id_hex"],
     })
     assert declined.status_code == 200
-    assert joining.get("/api/v1/nostr/pairing/invites").json()["invites"] == []
+    assert stale_device.get("/api/v1/nostr/pairing/invites").json()["invites"] == []
+
+
+def test_pairing_resumes_when_marmot_already_has_member(tmp_path):
+    existing = make_device(tmp_path, "resume-existing")
+    joining = make_device(tmp_path, "resume-joining")
+    existing.post("/api/v1/nostr/identity/create", json=GOOD)
+    existing.post("/api/v1/nostr/causal/identity", json=GOOD)
+    joining.post("/api/v1/nostr/causal/identity", json=GOOD)
+    offer = existing.post(
+        "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": True}
+    ).json()
+    joiner_offer = joining.post(
+        "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": False}
+    ).json()
+    assert existing.post("/api/v1/nostr/pairing/invite", json={
+        **GOOD, "offer": joiner_offer,
+        "fingerprint": joiner_offer["fingerprint"],
+        "label": "Joining",
+    }).status_code == 200
+    invitation = joining.get("/api/v1/nostr/pairing/invites").json()["invites"][0]
+    assert joining.post("/api/v1/nostr/pairing/accept", json={
+        **GOOD, "group_id_hex": offer["group_id_hex"],
+        "expected_welcomer": invitation["welcomer_npub"],
+        "verification_code": invitation["verification_code"],
+    }).status_code == 200
+    with transaction(
+        existing.app.state.database_path,
+        existing.app.state.sessions.active_key(),
+    ) as connection:
+        owner_id = connection.execute(
+            "SELECT owner_id FROM causal_local_device"
+        ).fetchone()["owner_id"]
+        connection.execute(
+            "INSERT OR IGNORE INTO nostr_sync_rejections"
+            "(owner_id, group_id, insert_order, recorded_at, reason, event_kind) "
+            "VALUES (?, ?, 1, ?, 'management_device_not_approved', ?)",
+            (
+                owner_id, offer["group_id_hex"], nostr_sync._now(),
+                nostr_sync.device_management_event.CAPABILITY,
+            ),
+        )
+        nostr_sync._state_set(connection, "sync_cursor", "10")
+
+    resumed_offer = joining.post(
+        "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": False}
+    ).json()
+    resumed = existing.post("/api/v1/nostr/pairing/invite", json={
+        **GOOD, "offer": resumed_offer,
+        "fingerprint": resumed_offer["fingerprint"],
+        "label": "Joining",
+    })
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["invite"]["resumed"] is True
+    with transaction(
+        existing.app.state.database_path,
+        existing.app.state.sessions.active_key(),
+    ) as connection:
+        assert nostr_sync._state_get(
+            connection, "pairing_replay_from"
+        ) == "0"
+    joining.post("/api/v1/nostr/sync/enable", json={
+        "mode": "join", "group_id_hex": offer["group_id_hex"],
+    })
+    existing.post("/api/v1/nostr/sync/enable", json={"mode": "create"})
+    joining.post("/api/v1/nostr/sync/run")
+    existing.post("/api/v1/nostr/sync/run")
+    joining_identity = joining.get(
+        "/api/v1/nostr/causal/devices"
+    ).json()["local"]
+    with transaction(
+        existing.app.state.database_path,
+        existing.app.state.sessions.active_key(),
+    ) as connection:
+        assert nostr_sync._state_get(
+            connection,
+            f"pairing_post_accept_followup:{joining_identity['device_id']}:"
+            f"{joining_identity['device_epoch']}",
+        ) == "1"
+    assert joining.post("/api/v1/nostr/sync/run").status_code == 200
+    source_identity = existing.get(
+        "/api/v1/nostr/causal/devices"
+    ).json()["local"]
+    with transaction(
+        joining.app.state.database_path,
+        joining.app.state.sessions.active_key(),
+    ) as connection:
+        connection.execute(
+            "UPDATE nostr_management_chain SET last_sequence = 1, last_hash = ? "
+            "WHERE device_id = ? AND device_epoch = ?",
+            (
+                "0" * 64, source_identity["device_id"],
+                source_identity["device_epoch"],
+            ),
+        )
+    followup = existing.post("/api/v1/nostr/sync/run")
+    assert followup.status_code == 200
+    assert followup.json()["management_sent"] >= 3
+    recovered = joining.post("/api/v1/nostr/sync/run")
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["rejected"] == 0
 
 
 def test_causal_device_listing_repairs_orphaned_identity_rows(tmp_path):

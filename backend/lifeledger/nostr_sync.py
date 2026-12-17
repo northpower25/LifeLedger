@@ -1020,6 +1020,58 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         )
         return events, roots, len(documents), document_bytes
 
+    def queue_pairing_material(
+        connection: Any, session: Any, *,
+        target_device_id: str, target_device_epoch: str,
+        label: str,
+    ) -> str:
+        enrollment_payload = {
+            "target_device_id": target_device_id,
+            "target_device_epoch": target_device_epoch,
+            "label": label,
+        }
+        pairing_nonce = _state_get(
+            connection,
+            f"pairing_scanned_nonce:{target_device_id}:{target_device_epoch}",
+        )
+        if pairing_nonce:
+            enrollment_payload["pairing_nonce"] = pairing_nonce
+        queue_management(
+            connection, session, device_management_event.ENROLLMENT,
+            enrollment_payload,
+        )
+        queue_management(connection, session, device_management_event.CAPABILITY, {
+            **local_manifest(), "observed_at": _now(),
+        })
+        materialize_existing_patient_roots(connection, session, db_path)
+        events, roots, document_count, document_bytes = import_summary(connection, session)
+        manifest = queue_management(
+            connection, session, device_management_event.IMPORT_MANIFEST, {
+                "patient_event_count": len(events),
+                "patient_total_bytes": sum(len(row["payload"]) for row in events),
+                "document_count": document_count,
+                "document_total_bytes": document_bytes,
+                "root_event_ids": roots,
+                "target_device_id": target_device_id,
+                "target_device_epoch": target_device_epoch,
+            },
+        )
+        manifest_id = manifest["event"]["event_id"]
+        _state_set(connection, "sync_import_manifest_id", manifest_id)
+        _state_set(connection, "sync_import_status", "awaiting_decision")
+        connection.execute(
+            "INSERT INTO nostr_import_manifests"
+            "(manifest_id, owner_id, direction, source_device_id, source_device_epoch, "
+            "target_device_id, target_device_epoch, payload, status, created_at, updated_at) "
+            "VALUES (?, ?, 'outbound', NULL, NULL, ?, ?, ?, 'awaiting_decision', ?, ?)",
+            (manifest_id, session.owner_id, target_device_id, target_device_epoch,
+             encrypt_json(
+                 session.key, manifest["event"]["payload"],
+                 f"nostr_import_manifest:{manifest_id}".encode(),
+             ), _now(), _now()),
+        )
+        return manifest_id
+
     def queue_full_import(
         connection: Any, session: Any, manifest_id: str,
         *, include_resources: bool = True,
@@ -1278,6 +1330,9 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         payload["signature"] = identity.private_key.sign(
             PAIRING_OFFER_DOMAIN + canonical
         ).hex()
+        with transaction(db_path) as connection:
+            _state_set(connection, "pairing_active_offer_nonce", payload["nonce"])
+            _state_set(connection, "pairing_active_offer_expires_at", payload["expires_at"])
         return payload
 
     @app.post("/api/v1/nostr/pairing/rotate", tags=["NOSTR"])
@@ -1451,43 +1506,31 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                      request.label, request.approval, _now(),
                      _now() if request.approval == "approved" else ""),
                 )
-            queue_management(connection, session, device_management_event.ENROLLMENT, {
-                "target_device_id": offer.device_id,
-                "target_device_epoch": offer.device_epoch,
-                "label": request.label,
-            })
-            queue_management(connection, session, device_management_event.CAPABILITY, {
-                **local_manifest(), "observed_at": _now(),
-            })
-            materialize_existing_patient_roots(connection, session, db_path)
-            events, roots, document_count, document_bytes = import_summary(connection, session)
-            manifest = queue_management(
-                connection, session, device_management_event.IMPORT_MANIFEST, {
-                    "patient_event_count": len(events),
-                    "patient_total_bytes": sum(len(row["payload"]) for row in events),
-                    "document_count": document_count,
-                    "document_total_bytes": document_bytes,
-                    "root_event_ids": roots,
-                    "target_device_id": offer.device_id,
-                    "target_device_epoch": offer.device_epoch,
-                },
+            _state_set(
+                connection,
+                f"pairing_scanned_nonce:{offer.device_id}:{offer.device_epoch}",
+                offer.nonce,
             )
-            manifest_id = manifest["event"]["event_id"]
-            _state_set(connection, "sync_import_manifest_id", manifest_id)
-            _state_set(connection, "sync_import_status", "awaiting_decision")
-            connection.execute(
-                "INSERT INTO nostr_import_manifests"
-                "(manifest_id, owner_id, direction, source_device_id, source_device_epoch, "
-                "target_device_id, target_device_epoch, payload, status, created_at, updated_at) "
-                "VALUES (?, ?, 'outbound', NULL, NULL, ?, ?, ?, 'awaiting_decision', ?, ?)",
-                (manifest_id, session.owner_id, offer.device_id, offer.device_epoch,
-                 encrypt_json(
-                     session.key, manifest["event"]["payload"],
-                     f"nostr_import_manifest:{manifest_id}".encode(),
-                 ), _now(), _now()),
+            manifest_id = queue_pairing_material(
+                connection, session,
+                target_device_id=offer.device_id,
+                target_device_epoch=offer.device_epoch,
+                label=request.label,
             )
+            if invited.get("resumed"):
+                recovery_order = connection.execute(
+                    "SELECT MIN(insert_order) AS n FROM nostr_sync_rejections "
+                    "WHERE owner_id = ? AND group_id = ?",
+                    (session.owner_id, group_id),
+                ).fetchone()["n"]
+                if recovery_order:
+                    _state_set(
+                        connection, "pairing_replay_from",
+                        str(max(0, recovery_order - 1)),
+                    )
             deps.audit(connection, session.owner_id, session.key, "NOSTR_PAIRING_INVITED", {
                 "device_id": offer.device_id, "group_id_hex": group_id,
+                "marmot_resumed": bool(invited.get("resumed")),
             })
         return {
             "group_id_hex": group_id,
@@ -3108,7 +3151,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             if seen:
                 return "duplicate"
             authority = connection.execute(
-                "SELECT status, revoked_at FROM causal_device_approvals "
+                "SELECT status, revoked_at, label FROM causal_device_approvals "
                 "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
                 (session.owner_id, event["device_id"], event["device_epoch"]),
             ).fetchone()
@@ -3195,7 +3238,35 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
                 (session.owner_id, event["device_id"], event["device_epoch"]),
             ).fetchone()
-            if bootstrap and chain is None or authorized_manifest:
+            resume_anchor = False
+            if (
+                event["kind"] == device_management_event.ENROLLMENT
+                and authority
+                and authority["status"] == "approved"
+                and not authority["revoked_at"]
+                and chain
+                and event["sequence"] > chain["last_sequence"] + 1
+                and payload.get("pairing_nonce") == _state_get(
+                    connection, "pairing_active_offer_nonce"
+                )
+                and datetime.fromisoformat(
+                    _state_get(connection, "pairing_active_offer_expires_at") or "1970-01-01+00:00"
+                ) > datetime.now(timezone.utc)
+            ):
+                local = connection.execute(
+                    "SELECT device_id, device_epoch FROM causal_local_device "
+                    "WHERE owner_id = ?", (session.owner_id,)
+                ).fetchone()
+                resume_anchor = bool(
+                    local
+                    and payload["target_device_id"] == local["device_id"]
+                    and payload["target_device_epoch"] == local["device_epoch"]
+                )
+            if (
+                resume_anchor
+                or bootstrap and chain is None
+                or authorized_manifest
+            ):
                 expected_sequence = event["sequence"]
                 expected_hash = event["previous_hash"]
             else:
@@ -3320,6 +3391,41 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     (json.dumps(payload, sort_keys=True), event["created_at"],
                      session.owner_id, event["device_id"], event["device_epoch"]),
                 )
+                followup_key = (
+                    f"pairing_post_accept_followup:{event['device_id']}:"
+                    f"{event['device_epoch']}"
+                )
+                if (
+                    authority
+                    and authority["status"] == "approved"
+                    and not authority["revoked_at"]
+                    and _state_get(connection, "sync_mode") == "create"
+                    and (
+                        event["device_id"],
+                        event["device_epoch"],
+                    ) != (
+                        _state_get(connection, "pairing_inviter_device_id"),
+                        _state_get(connection, "pairing_inviter_device_epoch"),
+                    )
+                    and _state_get(connection, followup_key) != "1"
+                ):
+                    queue_pairing_material(
+                        connection, session,
+                        target_device_id=event["device_id"],
+                        target_device_epoch=event["device_epoch"],
+                        label=authority["label"],
+                    )
+                    _state_set(connection, followup_key, "1")
+                    recovery_order = connection.execute(
+                        "SELECT MIN(insert_order) AS n FROM nostr_sync_rejections "
+                        "WHERE owner_id = ? AND group_id = ?",
+                        (session.owner_id, _state_get(connection, "sync_group")),
+                    ).fetchone()["n"]
+                    if recovery_order:
+                        _state_set(
+                            connection, "pairing_replay_from",
+                            str(max(0, recovery_order - 1)),
+                        )
             elif event["kind"] == device_management_event.IMPORT_MANIFEST:
                 local = connection.execute(
                     "SELECT device_id, device_epoch FROM causal_local_device "
@@ -3588,6 +3694,10 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             compatible_active_devices(connection, session.owner_id)
             group = _state_get(connection, "sync_group")
             cursor = int(_state_get(connection, "sync_cursor") or 0)
+            pairing_replay_from = _state_get(connection, "pairing_replay_from")
+            if pairing_replay_from:
+                cursor = min(cursor, int(pairing_replay_from))
+            consumed_pairing_replay = bool(pairing_replay_from)
             if _state_get(connection, "pairing_bootstrap_pending") == "1":
                 replay_from = _state_get(connection, "pairing_bootstrap_replay_from")
                 if replay_from is None:
@@ -4124,6 +4234,8 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 _state_set(connection, "sync_last_error", "")
                 if _state_get(connection, "pairing_bootstrap_pending") != "1":
                     _state_set(connection, "pairing_bootstrap_replay_from", "")
+                if consumed_pairing_replay:
+                    _state_set(connection, "pairing_replay_from", "")
                 summary["rejected_total"] = connection.execute(
                     "SELECT COUNT(*) AS n FROM nostr_sync_rejections WHERE owner_id = ?",
                     (session.owner_id,),

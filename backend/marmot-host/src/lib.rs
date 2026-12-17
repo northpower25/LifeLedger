@@ -389,9 +389,32 @@ impl Host {
             }
             "sync.invite_member" => {
                 let account = self.account()?;
-                self.runtime.publish_key_package(&account.label).await?;
                 let group_id = GroupId::new(hex::decode(arg(&args, "group_id_hex")?)?);
                 let member = arg(&args, "member_npub")?.to_owned();
+                let member_id_hex = nostr::prelude::PublicKey::parse(&member)
+                    .map_err(|error| HostError::new(
+                        "pairing_member_invalid",
+                        format!("Invalid pairing member: {error}"),
+                    ))?
+                    .to_hex();
+                let already_member = self
+                    .runtime
+                    .group_members(&account.label, &group_id)
+                    .await?
+                    .into_iter()
+                    .any(|entry| entry.member_id_hex == member_id_hex);
+                if already_member {
+                    return Ok(json!({
+                        "operation": {"published": false, "already_member": true},
+                        "member_outcomes": [{
+                            "account_id_hex": member_id_hex,
+                            "status": "already_member",
+                            "selected_device_count": 0,
+                        }],
+                        "resumed": true,
+                    }));
+                }
+                self.runtime.publish_key_package(&account.label).await?;
                 let first = self
                     .runtime
                     .invite_members(&account.label, &group_id, &[member.clone()])
