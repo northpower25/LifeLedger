@@ -214,7 +214,7 @@ test("pairing QR invitation uses short security code without nsec export", async
     target: { value: JSON.stringify(offer) },
   });
   fireEvent.change(screen.getByLabelText("Sicherheitscode des QR-Geräts (6 Zeichen)"), {
-    target: { value: "CCCCCC" },
+    target: { value: "A1B2C3" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Gerät prüfen und einladen" }));
   await waitFor(() => {

@@ -235,7 +235,7 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
       setError(de ? "Der Text ist kein gültiger LifeLedger-Pairing-QR." : "The text is not a valid LifeLedger pairing QR.");
       return;
     }
-    const expectedCode = parsed.fingerprint.slice(0, 6).toUpperCase();
+    const expectedCode = parsed.verification_code;
     const enteredCode = peerCode.trim().toUpperCase();
     if (enteredCode !== expectedCode) {
       setError(de ? "Der Sicherheitscode stimmt nicht überein." : "The security code does not match.");
@@ -327,14 +327,14 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
       {offer && <div className="pairing-code">
         <QRCodeSVG value={`lifeledger:${JSON.stringify(offer)}`} size={220}
           title={de ? "LifeLedger Geräte-Pairing" : "LifeLedger device pairing"} />
-        <p>{de ? "Sicherheitscode" : "Security code"}: <strong><code>{offer.fingerprint.slice(0, 6).toUpperCase()}</code></strong></p>
+        <p>{de ? "Sicherheitscode" : "Security code"}: <strong><code>{offer.verification_code}</code></strong></p>
         <details><summary>{de ? "Vollständiger Fingerabdruck" : "Full fingerprint"}</summary><code>{offer.fingerprint}</code></details>
         <p>{offer.app_version} · Protokoll {offer.protocol_min}–{offer.protocol_max}</p>
         <p>{de ? "Gültig bis" : "Valid until"} {new Date(offer.expires_at).toLocaleString(locale)}</p>
       </div>}
       {offer && <p className="success-note">{de
-        ? `Code auf diesem Gerät: ${offer.fingerprint.slice(0, 6).toUpperCase()}. Auf dem scannenden Gerät den Code dieses QR-Geräts eingeben.`
-        : `Code on this device: ${offer.fingerprint.slice(0, 6).toUpperCase()}. Enter this QR-device code on the scanning device.`}</p>}
+        ? `Code auf diesem Gerät: ${offer.verification_code}. Auf dem scannenden Gerät den Code dieses QR-Geräts eingeben.`
+        : `Code on this device: ${offer.verification_code}. Enter this QR-device code on the scanning device.`}</p>}
       <button type="button" className="secondary" onClick={() => setStep("incoming")}>{de ? "Weiter: Einladung prüfen" : "Next: check invitation"}</button>
     </div>}
     {step === "scan" && <div className="pairing-step">
@@ -392,7 +392,7 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
         ? "Die Einladung bleibt bestehen, bis sie angenommen oder abgelehnt wird; eine frühere QR-Ablaufzeit löscht sie nicht. Die neueste Einladung steht zuerst."
         : "The invitation remains until accepted or declined; QR expiry does not remove it. The newest invitation appears first."}</p>
       {offer && <p><strong>{de ? "Sicherheitscode dieses Geräts" : "This device security code"}:</strong>{" "}
-        <code>{offer.fingerprint.slice(0, 6).toUpperCase()}</code>
+        <code>{offer.verification_code}</code>
       </p>}
       {invites.length === 0 && <p>{de ? "Noch keine Einladung. Das vorhandene Gerät muss jetzt den QR dieses Geräts scannen." : "No invitation yet. The existing device must now scan this device's QR."}</p>}
       <ul>{invites.map((invite) => <li key={invite.group_id_hex}>

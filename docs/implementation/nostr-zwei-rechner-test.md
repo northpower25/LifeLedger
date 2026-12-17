@@ -90,12 +90,18 @@ entfernt werden.
 
 Damit bleibt im normalen Ablauf je Gerät genau eine Kopplungsfreigabe mit MFA:
 Rechner A bei Einladung nach QR-/Codeabgleich und Rechner B bei Annahme der
-Einladung. A prüft den vom QR signierten Geräte-Fingerabdruck von B, während
-B den Code von A aus der identischen, signierten NOSTR-Inviter-Identität
-vergleicht.
+Einladung. Beide Anzeigen verwenden denselben, aus der signierten lokalen
+NOSTR-Identität abgeleiteten Code, unabhängig davon, ob gerade die QR-Seite,
+der Scan-Dialog oder die eingegangene Einladung geöffnet ist. Der vollständige
+Ed25519-Geräte-Fingerabdruck bleibt zusätzlich im signierten QR enthalten.
 Der API-Endpunkt vergleicht die Eingabe zusätzlich serverseitig. Die volle
 Signatur, die Marmot-Gruppe und die Geräte-Epoch werden weiterhin
 kryptografisch geprüft.
+
+Nach erfolgreicher Windows-Hello-Registrierung wird die bestehende, bereits
+frisch authentifizierte Sitzung serverseitig als Windows-Hello-Sitzung
+weitergeführt. Dadurch fordert ein unmittelbar folgender Pairing-Schritt nicht
+versehentlich das Passwort einer Recovery-/Windows-Ersteinrichtung an.
 
 Beim Dokumentimport darf eine vom Benutzer eingetippte oder aus der Auswahl
 übernommene Endung nicht vom erkannten Inhalt abweichen. Eine falsche

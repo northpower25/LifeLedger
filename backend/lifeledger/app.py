@@ -1330,6 +1330,12 @@ class SessionStore:
                 raise HTTPException(status.HTTP_401_UNAUTHORIZED, "session_expired")
             session.expires_at = datetime.now(timezone.utc) + timedelta(minutes=minutes)
 
+    def promote_to_windows(self, session: Session) -> None:
+        with self._lock:
+            if not session.active or session not in self._sessions.values():
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "session_expired")
+            session.method = "windows"
+
     def active_key(self) -> bytes | None:
         now = datetime.now(timezone.utc)
         with self._lock:
@@ -2965,6 +2971,7 @@ def create_app(
             )
         if not audit_recorded:
             _report_authentication_audit_failure("WINDOWS_AUTHENTICATOR_REGISTERED")
+        sessions.promote_to_windows(session)
         return {
             "security_warning": (
                 None if audit_recorded else "authentication_audit_unavailable"

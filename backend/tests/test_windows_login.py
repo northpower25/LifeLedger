@@ -376,6 +376,14 @@ def test_windows_api_registration_login_and_logout_end_to_end(
         })
         assert registered.status_code == 200
         assert registered.json()["security_warning"] is None
+        promoted = client.post(
+            "/api/v1/owner/security/reauth/challenge",
+            headers=headers,
+            json={},
+        )
+        assert promoted.status_code == 200
+        assert promoted.json()["windows_credential_id"] == credential_id
+        assert promoted.json()["windows_challenge"]
         assert client.get("/api/v1/owner/status").json()["windows_registered"] is True
         assert client.post("/api/v1/owner/lock", headers=headers).status_code == 204
         assert client.get("/api/v1/owner/status").json()["windows_registered"] is True
