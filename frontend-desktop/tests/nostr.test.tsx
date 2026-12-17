@@ -181,7 +181,7 @@ test("configures encrypted Nostr document size after fresh authentication", asyn
   expect(proof).toHaveBeenCalledOnce();
 });
 
-test("pairing QR invitation uses fingerprint approval without nsec export", async () => {
+test("pairing QR invitation uses short security code without nsec export", async () => {
   setup(true);
   const original = mocks.api.getMockImplementation()!;
   const offer = {
@@ -203,7 +203,7 @@ test("pairing QR invitation uses fingerprint approval without nsec export", asyn
     if (path === "/nostr/sync/enable") return { enabled: true };
     return original(path, options);
   });
-  vi.spyOn(window, "confirm").mockReturnValue(true);
+  vi.spyOn(window, "prompt").mockReturnValue("CCCCCC");
   fireEvent.click(await screen.findByRole("button", { name: "Neues eigenes Gerät koppeln" }));
   fireEvent.click(await screen.findByRole("button", {
     name: /Ein weiteres Gerät zu diesem Sync hinzufügen/,
@@ -250,7 +250,10 @@ test("identity creation explains the key pair before requiring proof", async () 
     const dialog = screen.getByRole("dialog", { name: "Eigenes Gerät koppeln" });
     fireEvent.click(within(dialog).getByRole("button", { name: /Dieses neue Gerät an einen bestehenden Sync koppeln/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Pairing-QR erstellen" }));
-    await waitFor(() => expect(proof).toHaveBeenCalled());
+    await waitFor(() => expect(mocks.api).toHaveBeenCalledWith(
+      "/nostr/pairing/offer", expect.any(Object), "t",
+    ));
+    expect(proof).not.toHaveBeenCalled();
     expect(within(dialog).getByText("Dieses Gerät dem anderen Gerät zeigen")).toBeTruthy();
     expect(within(dialog).queryByText("Eingegangene Einladung bestätigen")).toBeNull();
   } finally {

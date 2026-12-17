@@ -159,6 +159,14 @@ export function CausalDevices({
             void perform("devices/revoke", { device_id: device.device_id, device_epoch: device.device_epoch });
           }
         }}>⛓</button>}
+      {!isLocal && device.status === "revoked" &&
+        <button type="button" className="icon-button" title={de ? "Aus Liste ausblenden" : "Hide from list"} aria-label={de ? "Entkoppeltes Gerät ausblenden" : "Hide revoked device"} disabled={busy} onClick={() => {
+          if (window.confirm(de ? "Dieses entkoppelte Gerät nur aus der Geräteliste ausblenden? Die Widerrufsinformation bleibt erhalten." : "Hide this revoked device from the list only? Revocation data remains retained.")) {
+            void perform("devices/hide", {
+              device_id: device.device_id, device_epoch: device.device_epoch,
+            });
+          }
+        }}>×</button>}
           </td>
         </tr>;
       })}</tbody>

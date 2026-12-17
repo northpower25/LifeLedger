@@ -135,11 +135,14 @@ def canonical(event: Any) -> bytes:
             "resource_type", "resource_id", "patient_id", "resource",
         }
         if (
-            set(payload) != required
+            not set(payload).issuperset(required)
+            or not set(payload).issubset(required | {"created_at"})
             or not _uuid(payload["manifest_id"])
             or not KEY.fullmatch(payload["target_device_id"])
             or not _uuid(payload["target_device_epoch"])
-            or payload["resource_type"] not in {"Coverage", "MedicationStatement"}
+            or payload["resource_type"] not in {
+                "Patient", "DocumentReference", "Coverage", "MedicationStatement"
+            }
             or not isinstance(payload["resource_id"], str)
             or not payload["resource_id"]
             or len(payload["resource_id"]) > 128
@@ -150,6 +153,10 @@ def canonical(event: Any) -> bytes:
                 or len(payload["patient_id"]) > 128
             )
             or not isinstance(payload["resource"], dict)
+            or payload.get("created_at") is not None and (
+                not isinstance(payload["created_at"], str)
+                or len(payload["created_at"]) > 64
+            )
             or payload["resource"].get("resourceType") != payload["resource_type"]
             or payload["resource"].get("id") != payload["resource_id"]
         ):

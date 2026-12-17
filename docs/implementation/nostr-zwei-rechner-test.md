@@ -41,8 +41,10 @@ aber den Gesamtworkflow als fehlgeschlagen markieren.
    nicht funktionierende entfernen (Änderungen erfordern Authentifizierung).
 4. Den Pairing-Dialog öffnen und den QR-Code beziehungsweise signierten
    QR-Inhalt von Rechner B scannen.
-5. App-Version, Fingerabdruck und Gerätedaten vergleichen, mit MFA bestätigen
-   und das Gerät einladen. Der nsec wird nicht übertragen.
+5. Den sechsstelligen Sicherheitscode vom Bildschirm B eingeben und die
+   Einladung mit einem frischen MFA-Nachweis bestätigen. Der nsec wird nicht
+   übertragen. Das reine Erzeugen des öffentlichen QR-Codes benötigt keine
+   zusätzliche MFA-Wiederholung.
 
 **Rechner B**
 
@@ -52,9 +54,12 @@ aber den Gesamtworkflow als fehlgeschlagen markieren.
 3. Den QR-Code Rechner A vorhalten oder dessen Inhalt übertragen.
 4. Unter *Eingegangene Einladungen* die Einladung von Rechner A annehmen. Die
    App übernimmt die feste Gruppen-ID.
-5. Den Fingerabdruck von Rechner A prüfen und bestätigen.
-6. Bei *Initiale Datenübernahme* wählen: *Vollständigen Bestand übernehmen*
-   oder *Nur neue Daten ab jetzt*.
+5. Die Einladung einmal mit MFA annehmen. Das Quellgerät wird aus dem
+   signierten QR-/Einladungsweg automatisch als eigenes Gerät freigegeben; ein
+   erneuter 64-stelliger Fingerabdruckeintrag ist nicht nötig.
+6. Der vollständige vorhandene Bestand wird anschließend automatisch
+   angefordert und übertragen. Unter *NOSTR / Marmot* bleibt *Vollständigen
+   Bestand anfordern* für eine manuelle Wiederholung verfügbar.
 
 Die Gerätekopplung wird als signierte Enrollment-/Capability-/Revocation-Kette
 an andere eigene Geräte verteilt. Jede Epoch bleibt separat widerrufbar.
@@ -69,6 +74,21 @@ Die Nutzerin kann den gewünschten Wert im normalen Patientenformular erneut
 speichern; das erzeugt ein Ereignis mit beiden Konfliktköpfen als Eltern und
 löst den Konflikt. Identische parallele Werte konvergieren automatisch.
 Unverändertes erneutes Speichern erzeugt kein neues Sync-Ereignis.
+Versicherungen und Medikamente verwenden denselben Live-Sync-Pfad. Die
+ursprüngliche lokale Entstehungszeit wird für Patienten, Dokumente,
+Versicherungen und Medikamente transportiert und auf dem Zielgerät als
+Timeline-Zeit beibehalten.
+
+Alte Syncfehler können in der Fehlermeldung über *Alte Syncfehler löschen*
+bereinigt werden. Entkoppelte Geräte bleiben widerrufssicher in der Historie,
+können aber über *Aus Liste ausblenden* aus der sichtbaren Geräteliste
+entfernt werden.
+
+Damit bleibt im normalen Ablauf je Gerät genau eine Kopplungsfreigabe mit MFA:
+Rechner A bei Einladung nach QR-/Codeabgleich und Rechner B bei Annahme der
+Einladung. Der sechsstellige Code ist eine verkürzte Darstellung des
+signierten Geräte-Fingerabdrucks; die volle Signatur, die Marmot-Gruppe und
+die Geräte-Epoch werden weiterhin kryptografisch geprüft.
 
 **Test-Chat:** Unter der Patientensynchronisation eine Nachricht eingeben,
 alle freigegebenen Geräte oder einzelne Empfänger auswählen und

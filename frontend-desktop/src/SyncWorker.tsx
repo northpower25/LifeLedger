@@ -137,6 +137,15 @@ export function SyncWorker({ token, locale, refresh, manualChanges = 0, onAuthor
             <dd>{item.insert_order}</dd>
           </dl>
         </article>)}
+        <button type="button" className="secondary" onClick={() => void (async () => {
+          try {
+            await api("/nostr/sync/rejections", { method: "DELETE" }, token);
+            setRejected(0);
+            setRejectionDetails([]);
+          } catch (cause) {
+            setError(cause instanceof Error ? cause.message : "sync_rejection_clear_failed");
+          }
+        })()}>{locale === "de" ? "Alte Syncfehler löschen" : "Clear old sync errors"}</button>
       </details>}
       {changes && <p className="warning" role="status">
         {locale === "de" ? "Synchronisierte Änderungen sind verfügbar. " : "Synchronized changes are available. "}

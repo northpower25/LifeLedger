@@ -23,6 +23,7 @@ FIELDS = {
     "patient_id", "resource", "object_id", "size", "sha256", "transfer_key",
     "ciphertext", "synthetic",
 }
+OPTIONAL_FIELDS = {"created_at"}
 
 
 def _uuid(value: Any) -> bool:
@@ -34,7 +35,11 @@ def _uuid(value: Any) -> bool:
 
 
 def canonical_event(event: Any) -> bytes:
-    if not isinstance(event, dict) or set(event) != FIELDS:
+    if (
+        not isinstance(event, dict)
+        or not set(event).issuperset(FIELDS)
+        or not set(event).issubset(FIELDS | OPTIONAL_FIELDS)
+    ):
         raise ValueError("invalid document event")
     if event["version"] != 1 or event["kind"] != KIND or event["synthetic"] is not True:
         raise ValueError("unsupported document event")
@@ -68,6 +73,11 @@ def canonical_event(event: Any) -> bytes:
         or attachment.get("contentType") not in ("text/plain", "application/pdf", "image/png")
     ):
         raise ValueError("invalid document attachment")
+    created_at = event.get("created_at")
+    if created_at is not None and (
+        not isinstance(created_at, str) or len(created_at) > 64
+    ):
+        raise ValueError("invalid document timestamp")
     try:
         if base64.b64decode(attachment["hash"], validate=True) != bytes.fromhex(event["sha256"]):
             raise ValueError("document hash mismatch")

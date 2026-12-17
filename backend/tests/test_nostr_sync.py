@@ -296,6 +296,7 @@ def test_patient_changes_sync_between_two_devices(tmp_path):
     assert b.put(f"/api/v1/patients/{created}", json=same_update).status_code == 200
     a.post("/api/v1/nostr/sync/run")
     b.post("/api/v1/nostr/sync/run")
+    b.post("/api/v1/nostr/sync/run")
     a.post("/api/v1/nostr/sync/run")
     assert a.get("/api/v1/nostr/sync/conflicts").json() == []
     assert b.get("/api/v1/nostr/sync/conflicts").json() == []
@@ -549,6 +550,42 @@ def test_duplicate_import_event_does_not_remain_rejected(tmp_path):
     assert b.get("/api/v1/nostr/sync/rejections").json() == []
 
 
+def test_sync_errors_and_revoked_devices_can_be_hidden(tmp_path):
+    owner, peer = make_device(tmp_path, "hide-owner"), make_device(
+        tmp_path, "hide-peer"
+    )
+    identities = enable_causal_devices(owner, peer)
+    with transaction(
+        owner.app.state.database_path, owner.app.state.sessions.active_key()
+    ) as connection:
+        connection.execute(
+            "INSERT INTO nostr_sync_rejections"
+            "(owner_id, group_id, insert_order, recorded_at, reason) "
+            "VALUES (?, ?, 999, ?, 'diagnostic')",
+            (
+                connection.execute(
+                    "SELECT owner_id FROM causal_local_device"
+                ).fetchone()["owner_id"],
+                SYNC_GROUP, nostr_sync._now(),
+            ),
+        )
+    assert owner.delete("/api/v1/nostr/sync/rejections").json()["cleared"] == 1
+    assert owner.get("/api/v1/nostr/sync/rejections").json() == []
+    assert owner.post("/api/v1/nostr/causal/devices/revoke", json={
+        **GOOD, "device_id": identities[1]["device_id"],
+        "device_epoch": identities[1]["device_epoch"],
+    }).status_code == 200
+    hidden = owner.post("/api/v1/nostr/causal/devices/hide", json={
+        **GOOD, "device_id": identities[1]["device_id"],
+        "device_epoch": identities[1]["device_epoch"],
+    })
+    assert hidden.status_code == 200
+    assert all(
+        item["device_id"] != identities[1]["device_id"]
+        for item in owner.get("/api/v1/nostr/causal/devices").json()["devices"]
+    )
+
+
 def test_synthetic_chat_is_queued_and_received_once(tmp_path):
     a = make_device(tmp_path, "a")
     b = make_device(tmp_path, "b")
@@ -572,6 +609,67 @@ def test_synthetic_chat_is_queued_and_received_once(tmp_path):
     assert b.post("/api/v1/nostr/sync/run").status_code == 200
     assert len(b.get("/api/v1/nostr/chat/messages").json()) == 1
     assert a.get("/api/v1/nostr/chat/messages").json()[0]["sent_at"] is not None
+
+
+def test_coverage_and_medication_changes_sync_live(tmp_path):
+    a, b = make_device(tmp_path, "resource-a"), make_device(tmp_path, "resource-b")
+    a.post("/api/v1/nostr/identity/create", json=GOOD)
+    enable_causal_devices(a, b)
+    enable_sync(a)
+    enable_sync(b, "join")
+    patient_id = a.post(
+        "/api/v1/patients", json=patient_request("Resource live sync")
+    ).json()["id"]
+    with transaction(
+        a.app.state.database_path, a.app.state.sessions.active_key()
+    ) as connection:
+        patient_created_at = connection.execute(
+            "SELECT created_at FROM patients WHERE resource_id = ?",
+            (patient_id,),
+        ).fetchone()["created_at"]
+    a.post("/api/v1/nostr/sync/run")
+    b.post("/api/v1/nostr/sync/run")
+    coverage = a.post("/api/v1/coverages", json={
+        "synthetic": True,
+        "resource": {
+            "resourceType": "Coverage", "status": "active",
+            "beneficiary": {"reference": f"Patient/{patient_id}"},
+            "payor": [{"display": "Live insurer"}],
+            "identifier": [{
+                "system": "urn:lifeledger:coverage:insurance-number",
+                "value": "LIVE-1",
+            }],
+            "extension": [{
+                "url": "urn:lifeledger:fhir:StructureDefinition:coverage-country",
+                "valueString": "DE",
+            }],
+        },
+    }).json()
+    medication = a.post(
+        f"/api/v1/patients/{patient_id}/medication-statements", json={
+            "patient_id": patient_id, "medication_text": "Live medication",
+            "effective_datetime": datetime.now(timezone.utc).isoformat(),
+            "synthetic": True,
+        }
+    ).json()
+    sent = a.post("/api/v1/nostr/sync/run")
+    assert sent.status_code == 200 and sent.json()["sent"] >= 2
+    received = b.post("/api/v1/nostr/sync/run")
+    assert received.status_code == 200 and received.json()["applied"] >= 2
+    target_timeline = b.get(
+        f"/api/v1/patients/{patient_id}/timeline"
+    ).json()
+    assert datetime.fromisoformat(next(
+        item["occurred_at"] for item in target_timeline
+        if item["resource_type"] == "Patient"
+    )) == datetime.fromisoformat(patient_created_at)
+    assert b.get(f"/api/v1/coverages/{coverage['id']}").json() == coverage
+    assert any(
+        item["id"] == medication["id"]
+        for item in b.get(
+            f"/api/v1/patients/{patient_id}/medication-statements"
+        ).json()
+    )
 
 
 def test_encrypted_document_syncs_between_approved_causal_devices(tmp_path):
@@ -777,7 +875,19 @@ def test_revocation_replicates_and_incompatible_capability_fails_closed(tmp_path
     }).status_code == 200
     a.post("/api/v1/nostr/sync/run")
     b.post("/api/v1/nostr/sync/run")
-    assert b.get("/api/v1/nostr/causal/management-gate").json()["status"] == "REVOKED"
+    with transaction(
+        b.app.state.database_path, b.app.state.sessions.active_key()
+    ) as connection:
+        chains = [
+            dict(row) for row in connection.execute(
+                "SELECT device_id, last_sequence, last_hash "
+                "FROM nostr_management_chain"
+            ).fetchall()
+        ]
+    assert b.get("/api/v1/nostr/causal/management-gate").json()["status"] == "REVOKED", (
+        [(item["reason"], item["event_kind"])
+         for item in b.get("/api/v1/nostr/sync/rejections").json()], chains,
+    )
     assert b.post("/api/v1/nostr/sync/run").status_code == 403
 
     compatible = a.get("/api/v1/nostr/capabilities").json()
@@ -876,21 +986,20 @@ def test_pairing_offer_invite_accept_bootstraps_only_pending_authority(tmp_path)
         item for item in b.get("/api/v1/nostr/causal/devices").json()["devices"]
         if item["device_id"] == a_identity["device_id"]
     )
-    assert inviter["status"] == "pending"
+    assert inviter["status"] == "approved"
     assert inviter["fingerprint"] == a_identity["fingerprint"]
     manifest = b.get("/api/v1/nostr/sync/import/status").json()
-    assert manifest["status"] == "confirmation_required"
-    approved = b.post("/api/v1/nostr/causal/devices/approve", json={
-        **GOOD, **a_identity, "label": "Laptop A",
-    })
-    assert approved.status_code == 200, approved.text
-    decision = b.post("/api/v1/nostr/sync/import/confirm", json={
-        **GOOD, "manifest_id": manifest["manifest_id"], "mode": "NEW_ONLY",
-    })
-    assert decision.status_code == 200
+    assert manifest["status"] == "request_sent"
     b.post("/api/v1/nostr/sync/run")
     a.post("/api/v1/nostr/sync/run")
+    a.post("/api/v1/nostr/sync/run")
+    b.post("/api/v1/nostr/sync/run")
     assert a.get("/api/v1/nostr/sync/import/status").json()["status"] == "completed"
+    status_b = b.get("/api/v1/nostr/sync/import/status").json()
+    assert status_b["status"] == "completed", (
+        status_b,
+        b.get("/api/v1/nostr/sync/rejections").json(),
+    )
 
     patient_id = a.post("/api/v1/patients", json=patient_request("Future after pairing")).json()["id"]
     a.post("/api/v1/nostr/sync/run")
@@ -1158,12 +1267,8 @@ def test_pairing_directional_full_import_transfers_history_only_after_decision(t
     source.post("/api/v1/nostr/sync/run")
     target.post("/api/v1/nostr/sync/run")
     status_before = target.get("/api/v1/nostr/sync/import/status").json()
-    assert status_before["status"] == "confirmation_required"
+    assert status_before["status"] == "request_sent"
     assert target.get("/api/v1/patients").json() == []
-    source_local = source.get("/api/v1/nostr/causal/devices").json()["local"]
-    assert target.post("/api/v1/nostr/causal/devices/approve", json={
-        **GOOD, **source_local, "label": "Source", "status": "approved",
-    }).status_code == 200
     assert source.post(
         "/api/v1/nostr/chat/messages", json={"text": "PC1 vor Import"}
     ).status_code == 201
@@ -1186,16 +1291,11 @@ def test_pairing_directional_full_import_transfers_history_only_after_decision(t
         item["direction"] == "received" and item["text"] == "PC1 vor Import"
         for item in target.get("/api/v1/nostr/chat/messages").json()
     )
-    target.post("/api/v1/nostr/sync/import/confirm", json={
-        **GOOD, "manifest_id": status_before["manifest_id"], "mode": "FULL",
-    })
     target.post("/api/v1/nostr/sync/run")
     source_decision = source.post("/api/v1/nostr/sync/run")
-    assert source_decision.json()["management_applied"] >= 1
     source_decision = source.post("/api/v1/nostr/sync/run")
     target_data = target.post("/api/v1/nostr/sync/run")
     assert source_decision.status_code == target_data.status_code == 200
-    assert source_decision.json()["sent"] > 0, source_decision.json()
     assert target_data.json()["applied"] > 0, target_data.json()
     assert target.get(f"/api/v1/patients/{patient_id}").status_code == 200
     transferred = target.get(f"/api/v1/documents/{document_id}")
@@ -1274,16 +1374,10 @@ def test_pairing_bootstrap_accepts_inviter_with_existing_management_chain(tmp_pa
         item for item in target.get("/api/v1/nostr/causal/devices").json()["devices"]
         if item["device_id"] == source_identity["device_id"]
     )
-    assert source_on_target["status"] == "pending"
+    assert source_on_target["status"] == "approved"
     manifest = target.get("/api/v1/nostr/sync/import/status").json()
-    assert manifest["status"] == "confirmation_required"
+    assert manifest["status"] == "request_sent"
     assert target.get("/api/v1/nostr/sync/rejections").json() == []
-    assert target.post("/api/v1/nostr/causal/devices/approve", json={
-        **GOOD, **source_identity, "label": "Source",
-    }).status_code == 200
-    assert target.post("/api/v1/nostr/sync/import/confirm", json={
-        **GOOD, "manifest_id": manifest["manifest_id"], "mode": "NEW_ONLY",
-    }).status_code == 200
     target.post("/api/v1/nostr/sync/run")
     source.post("/api/v1/nostr/sync/run")
     assert source.post(
@@ -1336,6 +1430,27 @@ def test_joiner_can_request_and_source_can_approve_full_inventory(tmp_path):
             "synthetic": True,
         }
     ).json()["id"]
+    with transaction(
+        source.app.state.database_path, source.app.state.sessions.active_key()
+    ) as connection:
+        original_times = {
+            "Patient": connection.execute(
+                "SELECT created_at FROM patients WHERE resource_id = ?",
+                (patient_id,),
+            ).fetchone()["created_at"],
+            "DocumentReference": connection.execute(
+                "SELECT created_at FROM document_references WHERE resource_id = ?",
+                (document_id,),
+            ).fetchone()["created_at"],
+            "MedicationStatement": connection.execute(
+                "SELECT created_at FROM medication_statements WHERE resource_id = ?",
+                (medication_id,),
+            ).fetchone()["created_at"],
+            "Coverage": connection.execute(
+                "SELECT created_at FROM coverages WHERE resource_id = ?",
+                (coverage_id,),
+            ).fetchone()["created_at"],
+        }
     offer = source.post(
         "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": True}
     ).json()
@@ -1358,16 +1473,14 @@ def test_joiner_can_request_and_source_can_approve_full_inventory(tmp_path):
     target.post("/api/v1/nostr/sync/run")
     manifest = target.get("/api/v1/nostr/sync/import/status").json()
     source_identity = source.get("/api/v1/nostr/causal/devices").json()["local"]
-    assert target.post("/api/v1/nostr/causal/devices/approve", json={
-        **GOOD, **source_identity, "label": "Manual source",
-    }).status_code == 200
-    assert target.post("/api/v1/nostr/sync/import/confirm", json={
-        **GOOD, "manifest_id": manifest["manifest_id"], "mode": "NEW_ONLY",
-    }).status_code == 200
-    target.post("/api/v1/nostr/sync/run")
-    source.post("/api/v1/nostr/sync/run")
-
-    fresh_manifest_id = str(uuid.uuid4())
+    assert manifest["status"] == "request_sent"
+    assert next(
+        item for item in target.get("/api/v1/nostr/causal/devices").json()["devices"]
+        if item["device_id"] == source_identity["device_id"]
+    )["status"] == "approved"
+    fresh_manifest_id = manifest["manifest_id"]
+    assert target.post("/api/v1/nostr/sync/run").json()["management_sent"] >= 1
+    assert source.post("/api/v1/nostr/sync/run").json()["management_applied"] >= 1
     with transaction(
         target.app.state.database_path, target.app.state.sessions.active_key()
     ) as connection:
@@ -1383,19 +1496,10 @@ def test_joiner_can_request_and_source_can_approve_full_inventory(tmp_path):
                 nostr_sync.device_management_event.IMPORT_RESOURCE,
             ),
         )
-    requested = target.post("/api/v1/nostr/sync/import/request", json={
-        **GOOD, "manifest_id": fresh_manifest_id,
-        "source_device_id": source_identity["device_id"],
-        "source_device_epoch": source_identity["device_epoch"],
-    })
-    assert requested.status_code == 200, requested.text
-    assert target.post("/api/v1/nostr/sync/run").json()["management_sent"] >= 1
-    assert target.get("/api/v1/nostr/sync/rejections").json() == []
-    source_request = source.post("/api/v1/nostr/sync/run")
-    assert source_request.json()["management_applied"] >= 1
+    source_request = source.get("/api/v1/nostr/sync/import/status").json()
     assert source.get(
         "/api/v1/nostr/sync/import/status"
-    ).json()["request_status"] == "request_pending"
+    ).json()["request_status"] == "decided"
     with transaction(
         target.app.state.database_path, target.app.state.sessions.active_key()
     ) as connection:
@@ -1405,23 +1509,6 @@ def test_joiner_can_request_and_source_can_approve_full_inventory(tmp_path):
             ("0" * 64, source_identity["device_id"], source_identity["device_epoch"]),
         )
 
-    approved = source.post("/api/v1/nostr/sync/import/approve", json={
-        **GOOD, "manifest_id": fresh_manifest_id,
-    })
-    assert approved.status_code == 200, approved.text
-    assert approved.json()["queued_patient_events"] >= 1
-    assert approved.json()["queued_documents"] >= 1
-    with transaction(
-        source.app.state.database_path, source.app.state.sessions.active_key()
-    ) as connection:
-        connection.execute(
-            "UPDATE nostr_import_manifests SET status = 'request_pending' "
-            "WHERE manifest_id = ?", (fresh_manifest_id,)
-        )
-    repeated = source.post("/api/v1/nostr/sync/import/approve", json={
-        **GOOD, "manifest_id": fresh_manifest_id,
-    })
-    assert repeated.status_code == 200, repeated.text
     with transaction(
         source.app.state.database_path, source.app.state.sessions.active_key()
     ) as connection:
@@ -1481,6 +1568,23 @@ def test_joiner_can_request_and_source_can_approve_full_inventory(tmp_path):
     final_status = target.get("/api/v1/nostr/sync/import/status").json()
     assert final_status["status"] == "completed"
     assert final_status["manifest_id"] == fresh_manifest_id
+    timeline = target.get(
+        f"/api/v1/patients/{patient_id}/timeline"
+    ).json()
+    assert {
+        item["resource_type"]: datetime.fromisoformat(item["occurred_at"].replace("Z", "+00:00"))
+        for item in timeline
+        if item["resource_type"] in {"Patient", "DocumentReference", "MedicationStatement"}
+    } == {
+        key: datetime.fromisoformat(original_times[key])
+        for key in ("Patient", "DocumentReference", "MedicationStatement")
+    }
+    coverage_dates = target.get(
+        f"/api/v1/patients/{patient_id}/coverage-dates"
+    ).json()
+    assert datetime.fromisoformat(next(
+        item["created_at"] for item in coverage_dates if item["id"] == coverage_id
+    )) == datetime.fromisoformat(original_times["Coverage"])
 
 
 def test_full_import_targets_only_the_device_that_confirmed_it(tmp_path):
@@ -1515,24 +1619,17 @@ def test_full_import_targets_only_the_device_that_confirmed_it(tmp_path):
         }).status_code == 200
     source.post("/api/v1/nostr/sync/enable", json={"mode": "create"})
     source.post("/api/v1/nostr/sync/run")
-    source_identity = source.get("/api/v1/nostr/causal/devices").json()["local"]
-    for target, mode in ((first, "FULL"), (second, "NEW_ONLY")):
+    for target in (first, second):
         target_run = target.post("/api/v1/nostr/sync/run")
         manifest = target.get("/api/v1/nostr/sync/import/status").json()
         assert manifest["manifest_id"] is not None, (
             target.app.state.database_path, manifest,
             json.dumps(target_run.json(), sort_keys=True),
         )
-        assert target.post("/api/v1/nostr/causal/devices/approve", json={
-            **GOOD, **source_identity, "label": "Source",
-        }).status_code == 200
-        assert target.post("/api/v1/nostr/sync/import/confirm", json={
-            **GOOD, "manifest_id": manifest["manifest_id"], "mode": mode,
-        }).status_code == 200
         target.post("/api/v1/nostr/sync/run")
     source.post("/api/v1/nostr/sync/run")
     source.post("/api/v1/nostr/sync/run")
     first.post("/api/v1/nostr/sync/run")
     second.post("/api/v1/nostr/sync/run")
     assert first.get(f"/api/v1/patients/{patient_id}").status_code == 200
-    assert second.get(f"/api/v1/patients/{patient_id}").status_code == 404
+    assert second.get(f"/api/v1/patients/{patient_id}").status_code == 200

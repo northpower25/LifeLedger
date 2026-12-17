@@ -1510,9 +1510,10 @@ def _record_resource(
     patient_id: str | None,
     resource: dict[str, Any],
     provenance: dict[str, Any] | None = None,
-) -> None:
+    created_at: str | None = None,
+) -> str:
     table, _ = TABLES[resource_type]
-    created_at = utc_now()
+    created_at = created_at or utc_now()
     payload = _seal_resource(session.key, table, resource_id, resource, provenance)
     if resource_type == "Patient":
         connection.execute(
@@ -1565,7 +1566,7 @@ def _record_resource(
         RESOURCE_EVENTS[resource_type],
         resource_id,
     )
-
+    return created_at
 
 def _import_identity_matches(
     resource_type: str,
@@ -4491,7 +4492,13 @@ def create_app(
         patient_id = _validate_coverage(resource, coverage_id)
         with transaction(db_path) as connection:
             _authorize(connection, session, "Coverage", "write")
-            _record_resource(connection, session, "Coverage", coverage_id, patient_id, resource)
+            created_at = _record_resource(
+                connection, session, "Coverage", coverage_id, patient_id, resource
+            )
+            nostr_sync.record_fhir_resource_change(
+                connection, session, "Coverage", coverage_id, patient_id,
+                resource, created_at, database_path=db_path,
+            )
         return resource
 
     @app.get(
@@ -4594,7 +4601,8 @@ def create_app(
         with transaction(db_path) as connection:
             _authorize(connection, session, "Coverage", "read")
             row = connection.execute(
-                "SELECT payload FROM coverages WHERE owner_id = ? AND resource_id = ?",
+                "SELECT created_at, payload FROM coverages "
+                "WHERE owner_id = ? AND resource_id = ?",
                 (session.owner_id, coverage_id),
             ).fetchone()
             if row is None:
@@ -4651,6 +4659,15 @@ def create_app(
                 "coverage_status_after": resource["status"],
             })
             _outbox(connection, session.owner_id, session.key, "fhir.updated.v1", coverage_id)
+            row_created = connection.execute(
+                "SELECT created_at FROM coverages "
+                "WHERE owner_id = ? AND resource_id = ?",
+                (session.owner_id, coverage_id),
+            ).fetchone()["created_at"]
+            nostr_sync.record_fhir_resource_change(
+                connection, session, "Coverage", coverage_id, patient_id,
+                resource, row_created, database_path=db_path,
+            )
         return resource
 
     @app.delete(
@@ -4662,7 +4679,8 @@ def create_app(
         with transaction(db_path) as connection:
             _authorize(connection, session, "Coverage", "write")
             row = connection.execute(
-                "SELECT payload FROM coverages WHERE owner_id = ? AND resource_id = ?",
+                "SELECT created_at, payload FROM coverages "
+                "WHERE owner_id = ? AND resource_id = ?",
                 (session.owner_id, coverage_id),
             ).fetchone()
             if row is None:
@@ -4683,6 +4701,12 @@ def create_app(
                     "resource_id": coverage_id,
                 })
                 _outbox(connection, session.owner_id, session.key, "fhir.deleted.v1", coverage_id)
+                nostr_sync.record_fhir_resource_change(
+                    connection, session, "Coverage", coverage_id,
+                    resource["beneficiary"]["reference"].removeprefix("Patient/"),
+                    resource, row["created_at"],
+                    operation="tombstone", database_path=db_path,
+                )
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.post(
@@ -4847,13 +4871,17 @@ def create_app(
         }
         with transaction(db_path) as connection:
             _authorize(connection, session, "MedicationStatement", "write")
-            _record_resource(
+            created_at = _record_resource(
                 connection,
                 session,
                 "MedicationStatement",
                 medication_id,
                 patient_id,
                 resource,
+            )
+            nostr_sync.record_fhir_resource_change(
+                connection, session, "MedicationStatement", medication_id, patient_id,
+                resource, created_at, database_path=db_path,
             )
         return resource
 

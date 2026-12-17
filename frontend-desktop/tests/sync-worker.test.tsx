@@ -100,6 +100,12 @@ test("starts after sync is enabled and reports rejected events", async () => {
   await act(async () => { fireEvent(details, new Event("toggle")); });
   expect(screen.getByText("chat_device_not_approved")).toBeTruthy();
   expect(screen.getByText("lifeledger.test-chat.v2")).toBeTruthy();
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Alte Syncfehler löschen" }));
+  });
+  expect(mocks.api).toHaveBeenCalledWith(
+    "/nostr/sync/rejections", { method: "DELETE" }, "session",
+  );
 });
 
 test("keeps the refresh notice when newer changes arrive during refresh", async () => {

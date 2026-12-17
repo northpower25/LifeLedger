@@ -97,9 +97,8 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
     try {
       setBusy(true);
       setError("");
-      const proof = await securityProof();
       setOffer(await api<PairingOffer>("/nostr/pairing/offer", {
-        method: "POST", body: JSON.stringify({ ...proof, creator: false }),
+        method: "POST", body: JSON.stringify({ creator: false }),
       }, token));
     } catch (cause) {
       const code = String((cause as Error).message);
@@ -229,9 +228,14 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
       setError(de ? "Der Text ist kein gültiger LifeLedger-Pairing-QR." : "The text is not a valid LifeLedger pairing QR.");
       return;
     }
-    if (!window.confirm(de
-      ? `Fingerabdruck ${parsed.fingerprint} und Version ${parsed.app_version} prüfen und dieses eigene Gerät freigeben?`
-      : `Verify fingerprint ${parsed.fingerprint} and version ${parsed.app_version}, then approve this own device?`)) return;
+    const expectedCode = parsed.fingerprint.slice(0, 6).toUpperCase();
+    const enteredCode = window.prompt(de
+      ? `Sechsstelligen Sicherheitscode vom anderen Gerät eingeben (${parsed.app_version}):`
+      : `Enter the six-character security code shown on the other device (${parsed.app_version}):`)?.trim().toUpperCase();
+    if (enteredCode !== expectedCode) {
+      setError(de ? "Der Sicherheitscode stimmt nicht überein." : "The security code does not match.");
+      return;
+    }
     try {
       const invited = await post<{ group_id_hex: string }>("/pairing/invite", {
         ...(await securityProof()),
@@ -304,7 +308,7 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
     <div className="pairing-auth">{reauthFields}</div>
     {step === "show" && <div className="pairing-step">
       <h3>{de ? "Dieses Gerät dem anderen Gerät zeigen" : "Show this device to the other device"}</h3>
-      <p>{de ? "Auf dem bereits gekoppelten Gerät den QR scannen, Fingerabdruck vergleichen und mit MFA freigeben." : "Scan with the already paired device, compare the fingerprint and approve with MFA."}</p>
+      <p>{de ? "Auf dem bereits gekoppelten Gerät den QR scannen und den unten angezeigten sechsstelligen Sicherheitscode vergleichen." : "Scan with the already paired device and compare the six-character security code below."}</p>
       <button type="button" disabled={busy} onClick={() => void createOffer()}>
         {de ? "Pairing-QR erstellen" : "Create pairing QR"}
       </button>
@@ -314,7 +318,8 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
       {offer && <div className="pairing-code">
         <QRCodeSVG value={`lifeledger:${JSON.stringify(offer)}`} size={220}
           title={de ? "LifeLedger Geräte-Pairing" : "LifeLedger device pairing"} />
-        <p>{de ? "Fingerabdruck" : "Fingerprint"}: <code>{offer.fingerprint}</code></p>
+        <p>{de ? "Sicherheitscode" : "Security code"}: <strong><code>{offer.fingerprint.slice(0, 6).toUpperCase()}</code></strong></p>
+        <details><summary>{de ? "Vollständiger Fingerabdruck" : "Full fingerprint"}</summary><code>{offer.fingerprint}</code></details>
         <p>{offer.app_version} · Protokoll {offer.protocol_min}–{offer.protocol_max}</p>
         <p>{de ? "Gültig bis" : "Valid until"} {new Date(offer.expires_at).toLocaleString(locale)}</p>
       </div>}

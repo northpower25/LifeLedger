@@ -21,6 +21,7 @@ EVENT_KEYS = frozenset({
     "version", "stream", "event_id", "resource_id", "device_id", "device_epoch",
     "device_sequence", "parents", "operation", "changes", "synthetic",
 })
+OPTIONAL_EVENT_KEYS = frozenset({"created_at"})
 HEX_KEY = re.compile(r"^[0-9a-f]{64}$")
 HEX_SIGNATURE = re.compile(r"^[0-9a-f]{128}$")
 
@@ -91,10 +92,19 @@ def _validate_changes(changes: Any) -> None:
 
 def canonical_event(event: Any) -> bytes:
     """Validate and serialize v1 using sorted keys and ASCII JSON, without signature."""
-    if not isinstance(event, dict) or set(event) != EVENT_KEYS:
+    if (
+        not isinstance(event, dict)
+        or not set(event).issuperset(EVENT_KEYS)
+        or not set(event).issubset(EVENT_KEYS | OPTIONAL_EVENT_KEYS)
+    ):
         raise ValueError("invalid event fields")
     if type(event["version"]) is not int or event["version"] != 1 or event["stream"] != STREAM:
         raise ValueError("unsupported event format")
+    if "created_at" in event and (
+        not isinstance(event["created_at"], str)
+        or len(event["created_at"]) > 64
+    ):
+        raise ValueError("invalid created_at")
     if event["synthetic"] is not True:
         raise ValueError("synthetic event required")
     if not all(_uuid4(event[key]) for key in ("event_id", "resource_id", "device_epoch")):

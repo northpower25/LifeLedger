@@ -308,21 +308,21 @@ def retry_pending(connection: Any, key: bytes, *, authorize: Policy, project: Pr
 def create_local(
     connection: Any, key: bytes, private_key: Ed25519PrivateKey, device_epoch: str,
     resource_id: str, parents: list[str], operation: str, changes: dict[str, Any], *,
-    authorize: Policy, project: Project,
+    authorize: Policy, project: Project, created_at: str | None = None,
 ) -> dict[str, Any]:
     """Append one explicit user operation and its outbox item in the same transaction."""
     _transaction_required(connection)
     with _savepoint(connection):
         return _create_local(
             connection, key, private_key, device_epoch, resource_id, parents, operation, changes,
-            authorize=authorize, project=project,
+            authorize=authorize, project=project, created_at=created_at,
         )
 
 
 def _create_local(
     connection: Any, key: bytes, private_key: Ed25519PrivateKey, device_epoch: str,
     resource_id: str, parents: list[str], operation: str, changes: dict[str, Any], *,
-    authorize: Policy, project: Project,
+    authorize: Policy, project: Project, created_at: str | None = None,
 ) -> dict[str, Any]:
     device_id = public_device_id(private_key)
     row = connection.execute(
@@ -336,6 +336,8 @@ def _create_local(
         "device_sequence": row[0] + 1, "parents": parents, "operation": operation,
         "changes": changes, "synthetic": True,
     }
+    if created_at is not None:
+        event["created_at"] = created_at
     envelope = sign_event(event, private_key)
     outcome = receive(connection, key, envelope, authorize=authorize, project=project)
     if outcome != "accepted":

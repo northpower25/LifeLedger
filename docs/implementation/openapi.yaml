@@ -2491,6 +2491,50 @@ paths:
                 title: Response Sync Rejections Api V1 Nostr Sync Rejections Get
       security:
       - HTTPBearer: []
+    delete:
+      tags:
+      - NOSTR
+      summary: Clear Sync Rejections
+      operationId: clear_sync_rejections_api_v1_nostr_sync_rejections_delete
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: integer
+                type: object
+                title: Response Clear Sync Rejections Api V1 Nostr Sync Rejections
+                  Delete
+      security:
+      - HTTPBearer: []
+  /api/v1/nostr/causal/devices/hide:
+    post:
+      tags:
+      - NOSTR
+      summary: Hide Revoked Device
+      operationId: hide_revoked_device_api_v1_nostr_causal_devices_hide_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CausalDeviceRevoke'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties:
+                  type: string
+                type: object
+                title: Response Hide Revoked Device Api V1 Nostr Causal Devices Hide
+                  Post
+        '400': *id001
+      security:
+      - HTTPBearer: []
   /api/v1/nostr/sync/conflicts:
     get:
       tags:
