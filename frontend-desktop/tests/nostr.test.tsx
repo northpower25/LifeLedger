@@ -203,13 +203,15 @@ test("pairing QR invitation uses short security code without nsec export", async
     if (path === "/nostr/sync/enable") return { enabled: true };
     return original(path, options);
   });
-  vi.spyOn(window, "prompt").mockReturnValue("CCCCCC");
   fireEvent.click(await screen.findByRole("button", { name: "Neues eigenes Gerät koppeln" }));
   fireEvent.click(await screen.findByRole("button", {
     name: /Ein weiteres Gerät zu diesem Sync hinzufügen/,
   }));
   fireEvent.change(await screen.findByLabelText("QR-Inhalt (manueller Fallback)"), {
     target: { value: JSON.stringify(offer) },
+  });
+  fireEvent.change(screen.getByLabelText("Sicherheitscode des QR-Geräts (6 Zeichen)"), {
+    target: { value: "CCCCCC" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Gerät prüfen und einladen" }));
   await waitFor(() => {

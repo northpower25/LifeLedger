@@ -41,10 +41,11 @@ aber den Gesamtworkflow als fehlgeschlagen markieren.
    nicht funktionierende entfernen (Änderungen erfordern Authentifizierung).
 4. Den Pairing-Dialog öffnen und den QR-Code beziehungsweise signierten
    QR-Inhalt von Rechner B scannen.
-5. Den sechsstelligen Sicherheitscode vom Bildschirm B eingeben und die
-   Einladung mit einem frischen MFA-Nachweis bestätigen. Der nsec wird nicht
-   übertragen. Das reine Erzeugen des öffentlichen QR-Codes benötigt keine
-   zusätzliche MFA-Wiederholung.
+5. Der Dialog zeigt jetzt zwei Bereiche: den sechsstelligen Code dieses Geräts
+   und ein Eingabefeld für den sechsstelligen Code des QR-Geräts. Den Code vom
+   Bildschirm B in A eintragen und die Einladung mit einem frischen
+   MFA-Nachweis bestätigen. Der nsec wird nicht übertragen. Das reine Erzeugen
+   des öffentlichen QR-Codes benötigt keine zusätzliche MFA-Wiederholung.
 
 **Rechner B**
 
@@ -53,7 +54,8 @@ aber den Gesamtworkflow als fehlgeschlagen markieren.
    lokale NOSTR- und gerätespezifische Ed25519-Schlüssel erzeugt.
 3. Den QR-Code Rechner A vorhalten oder dessen Inhalt übertragen.
 4. Unter *Eingegangene Einladungen* die Einladung von Rechner A annehmen. Die
-   App übernimmt die feste Gruppen-ID.
+   App übernimmt die feste Gruppen-ID. Vorher bleibt der eigene sechsstellige
+   Sicherheitscode sichtbar, damit Rechner A ihn eingeben kann.
 5. Die Einladung einmal mit MFA annehmen. Das Quellgerät wird aus dem
    signierten QR-/Einladungsweg automatisch als eigenes Gerät freigegeben; ein
    erneuter 64-stelliger Fingerabdruckeintrag ist nicht nötig.

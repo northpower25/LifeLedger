@@ -25,6 +25,7 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
   const de = locale === "de";
   const [offer, setOffer] = useState<PairingOffer | null>(null);
   const [scanned, setScanned] = useState("");
+  const [peerCode, setPeerCode] = useState("");
   const [invites, setInvites] = useState<PendingInvite[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -52,6 +53,9 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
         if (status.identity_configured && status.sync.enabled) {
           setPurpose("invite");
           setStep("scan");
+          void api<PairingOffer>("/nostr/pairing/offer", {
+            method: "POST", body: JSON.stringify({ creator: false }),
+          }, token).then(setOffer).catch(() => undefined);
         } else if (status.identity_configured) {
           setPurpose("choose");
         }
@@ -229,9 +233,7 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
       return;
     }
     const expectedCode = parsed.fingerprint.slice(0, 6).toUpperCase();
-    const enteredCode = window.prompt(de
-      ? `Sechsstelligen Sicherheitscode vom anderen Gerät eingeben (${parsed.app_version}):`
-      : `Enter the six-character security code shown on the other device (${parsed.app_version}):`)?.trim().toUpperCase();
+    const enteredCode = peerCode.trim().toUpperCase();
     if (enteredCode !== expectedCode) {
       setError(de ? "Der Sicherheitscode stimmt nicht überein." : "The security code does not match.");
       return;
@@ -273,7 +275,11 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
           <strong>{de ? "Dieses neue Gerät an einen bestehenden Sync koppeln" : "Connect this new device to an existing sync"}</strong>
           <span>{de ? "Dieses Gerät zeigt seinen QR; ein bereits gekoppeltes Gerät scannt ihn." : "This device shows its QR; an already paired device scans it."}</span>
         </button>
-        {identityReady && <button type="button" onClick={() => { setPurpose("invite"); setStep("scan"); }}>
+        {identityReady && <button type="button" onClick={() => {
+          setPurpose("invite");
+          setStep("scan");
+          void createOffer();
+        }}>
           <strong>{de ? "Ein weiteres Gerät zu diesem Sync hinzufügen" : "Add another device to this sync"}</strong>
           <span>{de ? "Dieses Gerät scannt den QR des neuen Geräts." : "This device scans the new device QR."}</span>
         </button>}
@@ -323,10 +329,21 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
         <p>{offer.app_version} · Protokoll {offer.protocol_min}–{offer.protocol_max}</p>
         <p>{de ? "Gültig bis" : "Valid until"} {new Date(offer.expires_at).toLocaleString(locale)}</p>
       </div>}
+      {offer && <p className="success-note">{de
+        ? `Code auf diesem Gerät: ${offer.fingerprint.slice(0, 6).toUpperCase()}. Auf dem scannenden Gerät den Code dieses QR-Geräts eingeben.`
+        : `Code on this device: ${offer.fingerprint.slice(0, 6).toUpperCase()}. Enter this QR-device code on the scanning device.`}</p>}
       <button type="button" className="secondary" onClick={() => setStep("incoming")}>{de ? "Weiter: Einladung prüfen" : "Next: check invitation"}</button>
     </div>}
     {step === "scan" && <div className="pairing-step">
       <h3>{de ? "QR des anderen eigenen Geräts scannen" : "Scan the other own device QR"}</h3>
+      {offer && <div className="pairing-code">
+        <p>{de ? "Sicherheitscode dieses Geräts" : "This device security code"}:
+          {" "}<strong><code>{offer.fingerprint.slice(0, 6).toUpperCase()}</code></strong>
+        </p>
+        <small>{de
+          ? "Diesen Code am anderen Gerät für den QR-/Gerätevergleich anzeigen."
+          : "Show this code on the other device for QR/device verification."}</small>
+      </div>}
       <label>{de ? "Kamera auswählen" : "Select camera"}
         <select value={cameraSelection} onChange={(event) => {
           stopCamera();
@@ -350,7 +367,16 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
       <label>{de ? "QR-Inhalt (manueller Fallback)" : "QR content (manual fallback)"}
         <textarea value={scanned} rows={4} onChange={(event) => setScanned(event.target.value)} />
       </label>
-      <button type="button" disabled={busy || !scanned} onClick={() => void inviteScanned()}>
+      <label>{de ? "Sicherheitscode des QR-Geräts (6 Zeichen)" : "QR device security code (6 characters)"}
+        <input
+          value={peerCode}
+          maxLength={6}
+          pattern="[A-Za-z0-9]{6}"
+          autoComplete="off"
+          onChange={(event) => setPeerCode(event.target.value.toUpperCase())}
+        />
+      </label>
+      <button type="button" disabled={busy || !scanned || peerCode.length !== 6} onClick={() => void inviteScanned()}>
         {de ? "Gerät prüfen und einladen" : "Verify and invite device"}
       </button>
       {sentInvite && <p className="success-note">{de
@@ -362,6 +388,9 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
       <p>{de
         ? "Die Einladung bleibt bestehen, bis sie angenommen oder abgelehnt wird; eine frühere QR-Ablaufzeit löscht sie nicht. Die neueste Einladung steht zuerst."
         : "The invitation remains until accepted or declined; QR expiry does not remove it. The newest invitation appears first."}</p>
+      {offer && <p><strong>{de ? "Sicherheitscode dieses Geräts" : "This device security code"}:</strong>{" "}
+        <code>{offer.fingerprint.slice(0, 6).toUpperCase()}</code>
+      </p>}
       {invites.length === 0 && <p>{de ? "Noch keine Einladung. Das vorhandene Gerät muss jetzt den QR dieses Geräts scannen." : "No invitation yet. The existing device must now scan this device's QR."}</p>}
       <ul>{invites.map((invite) => <li key={invite.group_id_hex}>
         <code>{invite.welcomer_npub}</code> · <code>{invite.group_id_hex}</code>
