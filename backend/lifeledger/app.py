@@ -1516,13 +1516,38 @@ def _check_session(connection: sqlite.Connection, session: Session) -> None:
             "SELECT device_id, device_epoch FROM causal_local_device WHERE owner_id = ?",
             (session.owner_id,),
         ).fetchone()
-        if local and connection.execute(
-            "SELECT 1 FROM causal_authorization_tombstones "
-            "WHERE owner_id = ? AND device_id = ? AND device_epoch = ? "
-            "AND status = 'REVOKED'",
-            (session.owner_id, local["device_id"], local["device_epoch"]),
-        ).fetchone():
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "device_authorization_revoked")
+        if local:
+            if connection.execute(
+                "SELECT 1 FROM causal_authorization_tombstones "
+                "WHERE owner_id = ? AND device_id = ? AND device_epoch = ? "
+                "AND status = 'REVOKED'",
+                (session.owner_id, local["device_id"], local["device_epoch"]),
+            ).fetchone():
+                raise HTTPException(
+                    status.HTTP_403_FORBIDDEN, "device_authorization_revoked"
+                )
+            approval = connection.execute(
+                "SELECT status FROM causal_device_approvals "
+                "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
+                (session.owner_id, local["device_id"], local["device_epoch"]),
+            ).fetchone()
+            if approval is not None and approval["status"] != "approved":
+                raise HTTPException(
+                    status.HTTP_403_FORBIDDEN, "device_authorization_revoked"
+                )
+
+
+def _check_pairing_session(
+    connection: sqlite.Connection, session: Session
+) -> None:
+    owner = _owner_row(connection)
+    if (
+        not session.active
+        or session.expires_at <= datetime.now(timezone.utc)
+        or owner is None
+        or owner["owner_id"] != session.owner_id
+    ):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "session_expired")
 
 
 def _record_resource(
@@ -6494,6 +6519,7 @@ def create_app(
         open_resource=_open_resource,
         audit=_audit,
         check_session=_check_session,
+        check_pairing_session=_check_pairing_session,
         authorize_resource=_authorize,
         verify_session_reauthentication=verify_session_reauthentication,
         transaction=transaction,

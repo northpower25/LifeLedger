@@ -2260,6 +2260,7 @@ export default function App() {
     setCoverages([]);
     setCoverageDates([]);
     setSelectedPatient("");
+    newPatient();
     setTimeline([]);
     setSelectedDocument(undefined);
     setBackupHistory(null);
@@ -2779,7 +2780,7 @@ export default function App() {
               <button disabled={windowsBusy}>{windowsBusy ? text("windowsWorking") : text("registerWindowsHello")}</button>
             </form>
       )}
-      {token && !windowsSetupPending && (
+      {token && trustGate === "authorized" && !windowsSetupPending && (
         <>
           {workspace === "settings" && (
             <div className="settings-workspace">

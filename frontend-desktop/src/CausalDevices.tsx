@@ -50,6 +50,13 @@ export function CausalDevices({
     setCapabilities(current);
   }, [token]);
   useEffect(() => { void refresh().catch((cause) => setError(String((cause as Error).message))); }, [refresh]);
+  useEffect(() => {
+    const timer = window.setInterval(
+      () => void refresh().catch((cause) => setError(String((cause as Error).message))),
+      5_000,
+    );
+    return () => window.clearInterval(timer);
+  }, [refresh]);
 
   async function perform(path: string, values: Record<string, string> = {}) {
     setBusy(true);

@@ -117,13 +117,19 @@ werden bei diesem Resume-Lauf ab dem ältesten Fehler erneut ausgewertet.
 - Wird eine lokale Geräte-Revocation im laufenden Sync empfangen, meldet der
   Backendlauf den Zustand `REVOKED` bereits mit dem Ergebnis dieses Durchlaufs
   an die Oberfläche. Die Patientendaten, Timeline und Dokumentvorschauen
-  werden dann sofort geleert und gesperrt; ein Neustart ist nicht erforderlich.
+  werden dann sofort geleert und der gesamte sensible Workspace wird aus dem
+  Renderbaum entfernt; ein Neustart ist nicht erforderlich. Auch das Formular
+  der Patientengrunddaten wird dabei geleert.
 - Ein wiedergefundenes, widerrufenes Gerät kann im Sperrbildschirm mit
   *Gerät mit neuer Epoche erneut koppeln* eine neue Geräte-Epoch erzeugen. Die
   alte, signierte Epoch bleibt als Sicherheitsnachweis erhalten. Der neue QR
   kann erneut mit dem ursprünglichen Sync gekoppelt oder von einem anderen
   NOSTR/Marmot-Sync gescannt werden. Dabei wird die neue Gruppen-ID nur für
   eine ausdrücklich bestätigte Pairing-Sitzung übernommen.
+  Die neue lokale Epoch bleibt während QR-Erzeugung und Einladungsannahme
+  `pending`; normale Daten-, Status- und Sync-Endpunkte bleiben in dieser
+  Zwischenzeit gesperrt. Erst die erfolgreiche Annahme setzt die neue Epoch
+  serverseitig auf `approved` und öffnet den Workspace wieder.
   Nach der Rotation wird der Folge-QR im selben Klick erzeugt; der noch alte
   React-Zustand darf diesen ausdrücklich autorisierten Folgeaufruf nicht wieder
   als widerrufen sperren. Ohne vorherige Rotation bleibt die QR-Erzeugung für
@@ -136,6 +142,10 @@ werden bei diesem Resume-Lauf ab dem ältesten Fehler erneut ausgewertet.
   `management_sequence_invalid`-Lücke erzeugen. Nach `completed` werden die
   Patientendaten der geöffneten Kopplung unmittelbar neu geladen; ein
   Client-Neustart ist nicht erforderlich.
+  Kommen Capability oder Manifest vor dem Enrollment an, wird der Abrufstand
+  nicht darüber hinausgeschoben. Ältere signierte Management-Ereignisse unter
+  einem frischen, QR-verankerten Enrollment werden als veraltet ignoriert,
+  statt eine neue Sequenzlücke zu erzeugen.
 - Unter *Lokalen Client zurücksetzen* kann eine authentifizierte Nutzerin das
   Gerät zunächst vom aktiven Sync selbst widerrufen und anschließend die
   lokale Datenbank, Dokumente, Identität und Sync-Konfiguration löschen. Schlägt

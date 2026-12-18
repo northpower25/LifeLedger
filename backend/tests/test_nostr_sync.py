@@ -1053,6 +1053,76 @@ def test_pairing_offer_invite_accept_bootstraps_only_pending_authority(tmp_path)
     assert b.post("/api/v1/nostr/sync/run").status_code == 200
 
 
+def test_pairing_bootstrap_defers_capability_until_fresh_enrollment_arrives(
+    tmp_path,
+):
+    a, b = make_device(tmp_path, "bootstrap-a"), make_device(
+        tmp_path, "bootstrap-b"
+    )
+    a.post("/api/v1/nostr/identity/create", json=GOOD)
+    b.post("/api/v1/nostr/identity/create", json=GOOD)
+    a.post("/api/v1/nostr/causal/identity", json=GOOD)
+    b.post("/api/v1/nostr/causal/identity", json=GOOD)
+    source_offer = a.post(
+        "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": True}
+    ).json()
+    joiner_offer = b.post(
+        "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": False}
+    ).json()
+    assert a.post("/api/v1/nostr/pairing/invite", json={
+        **GOOD, "offer": joiner_offer,
+        "fingerprint": joiner_offer["fingerprint"],
+        "label": "Laptop B",
+    }).status_code == 200
+    invitation = b.get("/api/v1/nostr/pairing/invites").json()["invites"][0]
+    assert b.post("/api/v1/nostr/pairing/accept", json={
+        **GOOD,
+        "group_id_hex": source_offer["group_id_hex"],
+        "expected_welcomer": invitation["welcomer_npub"],
+        "verification_code": invitation["verification_code"],
+    }).status_code == 200
+    a.post("/api/v1/nostr/sync/enable", json={"mode": "create"})
+    b.post("/api/v1/nostr/sync/enable", json={
+        "mode": "join", "group_id_hex": source_offer["group_id_hex"],
+    })
+    a.post("/api/v1/nostr/sync/run")
+
+    bus_path = Path(os.environ["FAKE_MARMOT_BUS"])
+    lines = [json.loads(line) for line in bus_path.read_text().splitlines()]
+    held_enrollment = None
+    visible = []
+    for line in reversed(lines):
+        if held_enrollment is None and "plaintext" in line:
+            try:
+                kind = json.loads(line["plaintext"])["event"]["kind"]
+            except (KeyError, TypeError, ValueError):
+                kind = None
+            if kind == nostr_sync.device_management_event.ENROLLMENT:
+                held_enrollment = line
+                continue
+        visible.append(line)
+    assert held_enrollment is not None
+    bus_path.write_text(
+        "".join(json.dumps(line) + "\n" for line in reversed(visible))
+    )
+
+    deferred = b.post("/api/v1/nostr/sync/run")
+    assert deferred.status_code == 200, deferred.text
+    assert deferred.json()["rejected"] == 0
+    assert b.get("/api/v1/nostr/sync/rejections").json() == []
+    with transaction(
+        b.app.state.database_path, b.app.state.sessions.active_key()
+    ) as connection:
+        assert int(nostr_sync._state_get(connection, "sync_cursor") or 0) < 5
+
+    with bus_path.open("a") as handle:
+        handle.write(json.dumps(held_enrollment) + "\n")
+    recovered = b.post("/api/v1/nostr/sync/run")
+    assert recovered.status_code == 200, recovered.text
+    assert recovered.json()["rejected"] == 0
+    assert b.get("/api/v1/nostr/sync/rejections").json() == []
+
+
 def test_received_revocation_persists_marker_and_only_then_allows_wipe(tmp_path):
     owner, revoked = make_device(tmp_path, "owner"), make_device(tmp_path, "revoked")
     assert owner.post("/api/v1/nostr/identity/create", json=GOOD).status_code == 200
@@ -1172,8 +1242,10 @@ def test_revoked_device_can_issue_fresh_pairing_epoch_after_explicit_rotation(tm
     assert rotated.status_code == 200, rotated.text
     assert rotated.json()["device_id"] != local["device_id"]
     assert rotated.json()["device_epoch"] != local["device_epoch"]
-    status = device.get("/api/v1/nostr/status").json()
-    assert status["sync"]["authorization"] == "AUTHORIZED"
+    assert device.get("/api/v1/nostr/status").status_code == 403
+    assert device.get(
+        "/api/v1/nostr/causal/management-gate"
+    ).json()["status"] == "REVOKED"
     with transaction(
         device.app.state.database_path, device.app.state.sessions.active_key()
     ) as connection:
@@ -1208,6 +1280,9 @@ def test_revoked_device_can_issue_fresh_pairing_epoch_after_explicit_rotation(tm
     assert device.get(
         "/api/v1/nostr/status"
     ).json()["sync"]["group_id"] == alternate_group
+    assert device.get(
+        "/api/v1/nostr/status"
+    ).json()["sync"]["authorization"] == "AUTHORIZED"
 
 
 def test_pairing_offer_creates_both_local_identities_in_one_reauthentication(tmp_path):

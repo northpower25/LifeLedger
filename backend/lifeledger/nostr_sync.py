@@ -281,6 +281,8 @@ def ensure_tables(connection: Any) -> None:
 
 
 def management_gate(connection: Any, owner_id: str) -> str:
+    if _state_get(connection, "pairing_rotation_pending") == "1":
+        return "REVOKED"
     local = connection.execute(
         "SELECT device_id, device_epoch FROM causal_local_device WHERE owner_id = ?",
         (owner_id,),
@@ -1296,7 +1298,15 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
     ) -> dict[str, Any]:
         no_store(response)
         with transaction(db_path) as connection:
-            deps.check_session(connection, session)
+            deps.check_pairing_session(connection, session)
+            ensure_tables(connection)
+            if (
+                management_gate(connection, session.owner_id) == "REVOKED"
+                and _state_get(connection, "pairing_rotation_pending") != "1"
+            ):
+                raise HTTPException(
+                    status.HTTP_403_FORBIDDEN, "device_authorization_revoked"
+                )
         identity, npub = ensure_pairing_identities(session)
         group = None
         if request.creator:
@@ -1374,9 +1384,9 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 connection.execute(
                     "INSERT INTO causal_device_approvals"
                     "(owner_id, device_id, device_epoch, label, status, created_at, "
-                    "approved_at, capabilities) VALUES (?, ?, ?, ?, 'approved', ?, ?, ?)",
+                    "approved_at, capabilities) VALUES (?, ?, ?, ?, 'pending', ?, '', ?)",
                     (session.owner_id, identity.device_id, identity.device_epoch,
-                     "Re-paired local device", _now(), _now(),
+                     "Re-paired local device", _now(),
                      json.dumps({**local_manifest(), "observed_at": _now()})),
                 )
                 deps.audit(
@@ -1545,7 +1555,8 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
     @app.get("/api/v1/nostr/pairing/invites", tags=["NOSTR"])
     def pairing_invites(session: SessionDependency, response: Response) -> dict[str, Any]:
         no_store(response)
-        authorize(session)
+        with transaction(db_path) as connection:
+            deps.check_pairing_session(connection, session)
         result = host("sync.pending_invites")
         invitations = result.get("invites") if isinstance(result, dict) else None
         if not isinstance(invitations, list):
@@ -1600,7 +1611,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
 
     @app.post("/api/v1/nostr/pairing/accept", tags=["NOSTR"])
     def pairing_accept(request: PairingAccept, session: SessionDependency) -> dict[str, Any]:
-        reauth(session, request)
+        reauth_revoked(session, request)
         if not hmac.compare_digest(
             pairing_verification_code(request.expected_welcomer),
             request.verification_code,
@@ -1612,12 +1623,20 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             raise HTTPException(status.HTTP_409_CONFLICT, "pairing_in_progress")
         try:
             with transaction(db_path) as connection:
-                deps.check_session(connection, session)
+                deps.check_pairing_session(connection, session)
                 ensure_tables(connection)
                 persisted = _state_get(connection, "sync_group")
                 rotation_pending = (
                     _state_get(connection, "pairing_rotation_pending") == "1"
                 )
+                if (
+                    management_gate(connection, session.owner_id) == "REVOKED"
+                    and not rotation_pending
+                ):
+                    raise HTTPException(
+                        status.HTTP_403_FORBIDDEN,
+                        "device_authorization_revoked",
+                    )
                 if (
                     persisted
                     and persisted != request.group_id_hex
@@ -1651,6 +1670,18 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 _state_set(connection, "pairing_bootstrap_pending", "1")
                 if rotation_pending:
                     _state_set(connection, "pairing_rotation_pending", "0")
+                    local = connection.execute(
+                        "SELECT device_id, device_epoch FROM causal_local_device "
+                        "WHERE owner_id = ?", (session.owner_id,)
+                    ).fetchone()
+                    if local is not None:
+                        connection.execute(
+                            "UPDATE causal_device_approvals "
+                            "SET status = 'approved', approved_at = ?, revoked_at = NULL "
+                            "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
+                            (_now(), session.owner_id, local["device_id"],
+                             local["device_epoch"]),
+                        )
                 queue_management(connection, session, device_management_event.CAPABILITY, {
                     **local_manifest(), "observed_at": _now(),
                 })
@@ -3172,6 +3203,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 (session.owner_id, event["device_id"], event["device_epoch"]),
             ).fetchone()
             bootstrap = False
+            first_enrollment = False
             if authority is None or authority["status"] != "approved" or authority["revoked_at"]:
                 marker = _state_get(
                     connection, "pairing_welcomer_account_id_hex"
@@ -3203,6 +3235,8 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     }
                     and event["kind"] == device_management_event.ENROLLMENT
                     and local is not None
+                    and event["payload"].get("target_device_id") == local["device_id"]
+                    and event["payload"].get("target_device_epoch") == local["device_epoch"]
                 )
                 if not inviter_pending and not first_enrollment:
                     raise PermissionError("management_device_not_approved")
@@ -3211,9 +3245,28 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
                     (session.owner_id, event["device_id"], event["device_epoch"]),
                 ).fetchone()
-                if first_enrollment and existing_chain:
-                    raise PermissionError("management_bootstrap_replay")
                 bootstrap = first_enrollment
+            elif (
+                _state_get(connection, "pairing_bootstrap_pending") == "1"
+                and event["kind"] == device_management_event.ENROLLMENT
+                and marmot_sender in {
+                    value for value in (
+                        _state_get(connection, "pairing_welcomer_account_id_hex"),
+                        _state_get(connection, "pairing_welcomer_npub"),
+                    ) if value is not None
+                }
+            ):
+                local = connection.execute(
+                    "SELECT device_id, device_epoch FROM causal_local_device "
+                    "WHERE owner_id = ?", (session.owner_id,)
+                ).fetchone()
+                if (
+                    local
+                    and event["payload"].get("target_device_id") == local["device_id"]
+                    and event["payload"].get("target_device_epoch") == local["device_epoch"]
+                ):
+                    first_enrollment = True
+                    bootstrap = True
             payload = event["payload"]
             authorized_manifest = False
             if event["kind"] == device_management_event.IMPORT_RESOURCE:
@@ -3254,6 +3307,27 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
                 (session.owner_id, event["device_id"], event["device_epoch"]),
             ).fetchone()
+            anchor_device = _state_get(
+                connection, "pairing_bootstrap_anchor_device"
+            )
+            anchor_epoch = _state_get(
+                connection, "pairing_bootstrap_anchor_epoch"
+            )
+            anchor_sequence = _state_get(
+                connection, "pairing_bootstrap_anchor_sequence"
+            )
+            if (
+                anchor_sequence
+                and anchor_device == event["device_id"]
+                and anchor_epoch == event["device_epoch"]
+                and event["sequence"] < int(anchor_sequence)
+            ):
+                connection.execute(
+                    "INSERT OR IGNORE INTO nostr_management_seen"
+                    "(event_id, event_hash, received_at) VALUES (?, ?, ?)",
+                    (event["event_id"], digest, _now()),
+                )
+                return "ignored"
             resume_anchor = False
             if (
                 event["kind"] == device_management_event.ENROLLMENT
@@ -3280,7 +3354,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 )
             if (
                 resume_anchor
-                or bootstrap and chain is None
+                or bootstrap
                 or authorized_manifest
             ):
                 expected_sequence = event["sequence"]
@@ -3327,6 +3401,18 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                      enrollment_approved_at),
                 )
                 if bootstrap:
+                    _state_set(
+                        connection, "pairing_bootstrap_anchor_device",
+                        event["device_id"],
+                    )
+                    _state_set(
+                        connection, "pairing_bootstrap_anchor_epoch",
+                        event["device_epoch"],
+                    )
+                    _state_set(
+                        connection, "pairing_bootstrap_anchor_sequence",
+                        str(event["sequence"]),
+                    )
                     _state_set(connection, "pairing_rotation_pending", "0")
                     _state_set(connection, "pairing_bootstrap_pending", "0")
                     _state_set(connection, "pairing_inviter_device_id", event["device_id"])
@@ -3966,22 +4052,27 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     _state_get(connection, "pairing_bootstrap_pending") == "1"
                 )
             if bootstrap_ordering:
-                def bootstrap_priority(message: dict[str, Any]) -> int:
+                def bootstrap_priority(
+                    message: dict[str, Any],
+                ) -> tuple[str, str, int, int]:
                     try:
                         candidate = json.loads(message["plaintext"])
-                        kind = candidate.get("event", {}).get("kind")
+                        payload = candidate.get("event", {})
                     except (KeyError, TypeError, ValueError):
-                        return 2
-                    return 0 if kind == device_management_event.ENROLLMENT else 1
+                        return ("", "", 2**63 - 1, 2**63 - 1)
+                    return (
+                        str(payload.get("device_id") or ""),
+                        str(payload.get("device_epoch") or ""),
+                        int(payload.get("sequence") or 2**63 - 1),
+                        int(message.get("insert_order", 0)),
+                    )
 
                 polled = sorted(
                     polled,
-                    key=lambda message: (
-                        bootstrap_priority(message),
-                        int(message.get("insert_order", 0)),
-                    ),
+                    key=bootstrap_priority,
                 )
             newest = cursor
+            deferred_before_order: int | None = None
             for message in polled:
                 message_order = int(message.get("insert_order", 0))
                 newest = max(newest, message_order)
@@ -3992,6 +4083,28 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 try:
                     text = message["plaintext"]
                     event = json.loads(text)
+                    management_event = (
+                        isinstance(event, dict)
+                        and isinstance(event.get("event"), dict)
+                        and event["event"].get("kind") in device_management_event.KINDS
+                    )
+                    with transaction(db_path) as connection:
+                        bootstrap_pending = (
+                            _state_get(connection, "pairing_bootstrap_pending")
+                            == "1"
+                        )
+                    if (
+                        bootstrap_pending
+                        and management_event
+                        and event["event"].get("kind")
+                        != device_management_event.ENROLLMENT
+                    ):
+                        deferred_before_order = (
+                            message_order
+                            if deferred_before_order is None
+                            else min(deferred_before_order, message_order)
+                        )
+                        continue
                     if event_already_applied(session, event_id_of(event)):
                         clear_rejection_for_event(session, event_id_of(event))
                         summary["ignored"] += 1
@@ -4062,11 +4175,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                                 ):
                                     authorized_import_event = True
                                     break
-                    if (
-                        isinstance(event, dict)
-                        and isinstance(event.get("event"), dict)
-                        and event["event"].get("kind") in device_management_event.KINDS
-                    ):
+                    if management_event:
                         if len(text.encode()) > 32_768:
                             raise ValueError("too_large")
                         outcome = apply_management(
@@ -4273,6 +4382,8 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             summary["applied"] += apply_pending_import_resources(session)
             if finish_import_manifests(session):
                 summary["ignored"] += 1
+            if deferred_before_order is not None:
+                newest = min(newest, deferred_before_order - 1)
             with transaction(db_path) as connection:
                 _state_set(connection, "sync_cursor", str(newest))
                 _state_set(connection, "sync_last_run", _now())
