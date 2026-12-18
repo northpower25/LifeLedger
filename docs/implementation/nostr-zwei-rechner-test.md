@@ -124,12 +124,18 @@ werden bei diesem Resume-Lauf ab dem ältesten Fehler erneut ausgewertet.
   kann erneut mit dem ursprünglichen Sync gekoppelt oder von einem anderen
   NOSTR/Marmot-Sync gescannt werden. Dabei wird die neue Gruppen-ID nur für
   eine ausdrücklich bestätigte Pairing-Sitzung übernommen.
+  Nach der Rotation wird der Folge-QR im selben Klick erzeugt; der noch alte
+  React-Zustand darf diesen ausdrücklich autorisierten Folgeaufruf nicht wieder
+  als widerrufen sperren. Ohne vorherige Rotation bleibt die QR-Erzeugung für
+  die widerrufene Epoch weiterhin blockiert.
 - Der initiale Austausch wird direkt nach Annahme beziehungsweise Einladung
-  mehrfach angestoßen. Dadurch muss der Client nach erfolgreicher Kopplung
-  nicht erst neu gestartet werden, damit Importstatus und neue Daten sichtbar
-  werden. Das tatsächliche Daten-Rendering bleibt weiterhin bewusst durch
-  *Ansicht aktualisieren* geschützt, damit nicht gespeicherte Formularwerte
-  nicht verloren gehen.
+  bis zum Zustand `completed` angestoßen. Der Bootstrap-Empfänger sortiert
+  ausschließlich für diesen kurzen Zustand ein signiertes Enrollment vor
+  Capability und Import-Manifest. Dadurch können Nostr-Lieferungen in anderer
+  Reihenfolge weder `management_device_not_approved` noch eine
+  `management_sequence_invalid`-Lücke erzeugen. Nach `completed` werden die
+  Patientendaten der geöffneten Kopplung unmittelbar neu geladen; ein
+  Client-Neustart ist nicht erforderlich.
 - Unter *Lokalen Client zurücksetzen* kann eine authentifizierte Nutzerin das
   Gerät zunächst vom aktiven Sync selbst widerrufen und anschließend die
   lokale Datenbank, Dokumente, Identität und Sync-Konfiguration löschen. Schlägt

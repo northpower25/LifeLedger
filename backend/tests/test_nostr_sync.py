@@ -991,8 +991,36 @@ def test_pairing_offer_invite_accept_bootstraps_only_pending_authority(tmp_path)
     })
     assert enabled_b.status_code == 200 and enabled_b.json()["manifest_id"] is None
     assert a.post("/api/v1/nostr/sync/run").status_code == 200
+    bus_path = Path(os.environ["FAKE_MARMOT_BUS"])
+    lines = [json.loads(line) for line in bus_path.read_text().splitlines()]
+    management = []
+    other = []
+    for line in lines:
+        try:
+            kind = json.loads(line["plaintext"])["event"]["kind"]
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+            other.append(line)
+            continue
+        if kind in {
+            nostr_sync.device_management_event.ENROLLMENT,
+            nostr_sync.device_management_event.CAPABILITY,
+            nostr_sync.device_management_event.IMPORT_MANIFEST,
+        }:
+            management.append((kind, line))
+        else:
+            other.append(line)
+    by_kind = {kind: line for kind, line in management[-3:]}
+    reordered = [
+        by_kind[nostr_sync.device_management_event.CAPABILITY],
+        by_kind[nostr_sync.device_management_event.IMPORT_MANIFEST],
+        by_kind[nostr_sync.device_management_event.ENROLLMENT],
+    ]
+    bus_path.write_text(
+        "".join(json.dumps(line) + "\n" for line in [*other, *reordered])
+    )
     bootstrap = b.post("/api/v1/nostr/sync/run")
     assert bootstrap.status_code == 200
+    assert bootstrap.json()["rejected"] == 0
     inviter = next(
         item for item in b.get("/api/v1/nostr/causal/devices").json()["devices"]
         if item["device_id"] == a_identity["device_id"]

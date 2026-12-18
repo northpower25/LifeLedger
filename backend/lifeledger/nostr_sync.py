@@ -3961,6 +3961,26 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     )
                 summary["sent"] += 1
             polled = host("sync.poll", {"group_id_hex": group, "after": cursor})["messages"]
+            with transaction(db_path) as connection:
+                bootstrap_ordering = (
+                    _state_get(connection, "pairing_bootstrap_pending") == "1"
+                )
+            if bootstrap_ordering:
+                def bootstrap_priority(message: dict[str, Any]) -> int:
+                    try:
+                        candidate = json.loads(message["plaintext"])
+                        kind = candidate.get("event", {}).get("kind")
+                    except (KeyError, TypeError, ValueError):
+                        return 2
+                    return 0 if kind == device_management_event.ENROLLMENT else 1
+
+                polled = sorted(
+                    polled,
+                    key=lambda message: (
+                        bootstrap_priority(message),
+                        int(message.get("insert_order", 0)),
+                    ),
+                )
             newest = cursor
             for message in polled:
                 message_order = int(message.get("insert_order", 0))
@@ -4267,6 +4287,9 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 ).fetchone()["n"]
                 summary["authorization"] = management_gate(
                     connection, session.owner_id
+                )
+                summary["import_status"] = _state_get(
+                    connection, "sync_import_status"
                 )
         except HTTPException as exc:
             with transaction(db_path) as connection:

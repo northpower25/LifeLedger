@@ -2570,6 +2570,10 @@ export default function App() {
               onPaired={async () => {
                 await verifyTrustBeforeData(token);
               }}
+              onInitialImportCompleted={async () => {
+                await refreshPatients(token);
+                await Promise.all([refreshTimeline(), refreshCoverages()]);
+              }}
             />
           </div>
         </dialog>}
@@ -2789,7 +2793,13 @@ export default function App() {
 
               <details className="settings-group">
                 <summary>{text("nostrSettings")}</summary>
-                <NostrSettings locale={locale} token={token} onSyncApplied={() => setManualSyncChanges((value) => value + 1)} securityProof={securityProof} reauthFields={(
+                <NostrSettings locale={locale} token={token}
+                  onSyncApplied={() => setManualSyncChanges((value) => value + 1)}
+                  onInitialImportCompleted={async () => {
+                    await refreshPatients(token);
+                    await Promise.all([refreshTimeline(), refreshCoverages()]);
+                  }}
+                  securityProof={securityProof} reauthFields={(
                   <>
                     {sessionMethod !== "windows" && (
                       <label>{text(sessionMethod === "recovery" ? "recoveryLogin" : "currentPassword")}<PasswordInput normalize value={securityPassword}

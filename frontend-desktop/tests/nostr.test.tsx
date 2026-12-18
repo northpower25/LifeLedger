@@ -66,7 +66,13 @@ function setup(configured: boolean, syncEnabled = false, onSyncApplied = () => {
     ], leftover_chats: 0 };
     if (path === "/nostr/identity/reveal") return { npub: "npub1full", nsec: "nsec1secret" };
     if (path === "/nostr/chat/messages") return [];
-    if (path === "/nostr/sync/run") return { applied: 1, rejected: 0 };
+    if (path === "/nostr/sync/run") return {
+      applied: 1,
+      rejected: 0,
+      management_applied: 0,
+      authorization: "AUTHORIZED",
+      import_status: "completed",
+    };
     if (path === "/nostr/relays/check") {
       current = [{ ...relays[0], status: "connected", latency_ms: 42 }];
       return current;
@@ -243,15 +249,23 @@ test("requires the inviting device code before accepting an invitation", async (
     if (path === "/nostr/pairing/accept") {
       return { group_id_hex: pendingInvites[0].group_id_hex };
     }
+    if (path === "/nostr/sync/run") return {
+      applied: 0,
+      management_applied: 1,
+      authorization: "AUTHORIZED",
+      import_status: "completed",
+    };
     return {};
   });
   const proof = vi.fn(async () => ({ password: "pw", code: "123456" }));
+  const initialImportCompleted = vi.fn(async () => {});
   render(<DevicePairing
     locale="de"
     token="t"
     securityProof={proof}
     reauthFields={null}
     onPaired={async () => {}}
+    onInitialImportCompleted={initialImportCompleted}
   />);
   fireEvent.click(await screen.findByRole("button", {
     name: /Dieses neue Gerät an einen bestehenden Sync koppeln/,
@@ -272,6 +286,7 @@ test("requires the inviting device code before accepting an invitation", async (
       verification_code: "A1B2C3",
       expected_welcomer: "npub1inviter",
     });
+    expect(initialImportCompleted).toHaveBeenCalledOnce();
   });
 });
 
@@ -289,6 +304,50 @@ test("revoking another device asks for confirmation and fresh proof", async () =
   });
   expect(proof).toHaveBeenCalled();
   confirm.mockRestore();
+});
+
+test("creates a QR immediately after rotating a revoked pairing epoch", async () => {
+  let offerAttempts = 0;
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/nostr/status") return {
+      ...status(true),
+      sync: { ...status(true).sync, enabled: true },
+    };
+    if (path === "/nostr/pairing/invites") return { invites: [] };
+    if (path === "/nostr/pairing/rotate") return {
+      device_id: "c".repeat(64),
+      device_epoch: "00000000-0000-4000-8000-000000000003",
+    };
+    if (path === "/nostr/pairing/offer") {
+      offerAttempts += 1;
+      if (offerAttempts === 1) throw new Error("device_authorization_revoked");
+      return {
+        version: 1, nonce: "a".repeat(32), npub: "npub1rotated",
+        verification_code: "ABC123", group_id_hex: null,
+        device_id: "c".repeat(64),
+        device_epoch: "00000000-0000-4000-8000-000000000003",
+        fingerprint: "d".repeat(64), app_version: "0.1.2",
+        protocol_min: 1, protocol_max: 1,
+        created_at: "2026-12-18T10:00:00+00:00",
+        expires_at: "2026-12-18T10:10:00+00:00",
+        signature: "e".repeat(128),
+      };
+    }
+    return {};
+  });
+  render(<DevicePairing
+    locale="de"
+    token="t"
+    securityProof={async () => ({ password: "pw", code: "123456" })}
+    reauthFields={null}
+    onPaired={async () => {}}
+  />);
+  fireEvent.click(await screen.findByRole("button", {
+    name: "Neue Geräte-Epoche erstellen und erneut koppeln",
+  }));
+  await waitFor(() => expect(offerAttempts).toBe(2));
+  expect(screen.queryByText("device_authorization_revoked")).toBeNull();
+  expect(screen.getAllByText("ABC123").length).toBeGreaterThan(0);
 });
 
 test("identity creation explains the key pair before requiring proof", async () => {

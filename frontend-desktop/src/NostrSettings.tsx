@@ -66,12 +66,16 @@ function Modal({ title, onClose, children }: {
   </dialog>;
 }
 
-export function NostrSettings({ locale, token, securityProof, reauthFields, onSyncApplied }: {
+export function NostrSettings({
+  locale, token, securityProof, reauthFields, onSyncApplied,
+  onInitialImportCompleted,
+}: {
   locale: Locale;
   token: string;
   securityProof: () => Promise<Record<string, unknown>>;
   reauthFields: ReactNode;
   onSyncApplied: () => void;
+  onInitialImportCompleted?: () => Promise<void>;
 }) {
   const de = locale === "de";
   const [status, setStatus] = useState<Status | null>(null);
@@ -411,6 +415,7 @@ export function NostrSettings({ locale, token, securityProof, reauthFields, onSy
           await refresh();
           onSyncApplied();
         }}
+        onInitialImportCompleted={onInitialImportCompleted}
       />
     </Modal>}
   </div>;

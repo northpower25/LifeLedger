@@ -17,12 +17,15 @@ type PendingInvite = {
   first_seen_at?: string; last_seen_at?: string;
 };
 
-export function DevicePairing({ locale, token, securityProof, reauthFields, onPaired }: {
+export function DevicePairing({
+  locale, token, securityProof, reauthFields, onPaired, onInitialImportCompleted,
+}: {
   locale: Locale;
   token: string;
   securityProof: () => Promise<Record<string, unknown>>;
   reauthFields: ReactNode;
   onPaired: () => Promise<void>;
+  onInitialImportCompleted?: () => Promise<void>;
 }) {
   const de = locale === "de";
   const [offer, setOffer] = useState<PairingOffer | null>(null);
@@ -107,7 +110,13 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
     }
   }
 
-  async function createOffer() {
+  async function createOffer(afterRotation = false) {
+    if (rotateRequired && !afterRotation) {
+      setError(de
+        ? "Die alte Geräte-Epoch ist widerrufen. Bitte zuerst eine neue Geräte-Epoche erstellen."
+        : "The old device epoch is revoked. Create a new device epoch first.");
+      return;
+    }
     try {
       setBusy(true);
       setError("");
@@ -132,7 +141,7 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
       }, token);
       setRotateRequired(false);
       setIdentityReady(true);
-      await createOffer();
+      await createOffer(true);
       await onPaired();
     } catch (cause) {
       setError(String((cause as Error).message));
@@ -161,21 +170,20 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
   }
 
   async function settlePairingSync() {
-    let idleRuns = 0;
-    for (let attempt = 0; attempt < 6; attempt += 1) {
+    for (let attempt = 0; attempt < 30; attempt += 1) {
       try {
         const result = await api<{
           applied: number; management_applied: number; authorization?: string;
+          import_status?: string | null;
         }>("/nostr/sync/run", { method: "POST" }, token);
         await onPaired();
         if (
           result.authorization === "AUTHORIZED"
-          && (result.applied > 0 || result.management_applied > 0)
+          && result.import_status === "completed"
         ) {
+          await onInitialImportCompleted?.();
           break;
         }
-        idleRuns = (result.applied || result.management_applied) ? 0 : idleRuns + 1;
-        if (idleRuns >= 2) break;
       } catch (cause) {
         const code = String((cause as Error).message);
         if (code !== "sync_in_progress") throw cause;
@@ -350,7 +358,7 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
     {step === "show" && <div className="pairing-step">
       <h3>{de ? "Dieses Gerät dem anderen Gerät zeigen" : "Show this device to the other device"}</h3>
       <p>{de ? "Auf dem bereits gekoppelten Gerät den QR scannen und den unten angezeigten sechsstelligen Sicherheitscode vergleichen." : "Scan with the already paired device and compare the six-character security code below."}</p>
-      <button type="button" disabled={busy} onClick={() => void createOffer()}>
+      <button type="button" disabled={busy || rotateRequired} onClick={() => void createOffer()}>
         {de ? "Pairing-QR erstellen" : "Create pairing QR"}
       </button>
       {rotateRequired && <button type="button" className="danger-button" disabled={busy} onClick={() => void rotateDevice()}>
