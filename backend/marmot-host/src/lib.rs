@@ -426,6 +426,27 @@ impl Host {
                     {
                         Ok(result) => return Ok(json!(result)),
                         Err(error) => {
+                            if error.to_string().contains(
+                                "the group's last change has not reached every relay yet"
+                            ) {
+                                if args
+                                    .get("accept_undelivered")
+                                    .and_then(Value::as_bool)
+                                    .unwrap_or(false)
+                                {
+                                    self.runtime
+                                        .acknowledge_group_commit_undelivered(
+                                            &account.label, &group_id,
+                                        )
+                                        .await?;
+                                    last_error = Some(error);
+                                    continue;
+                                }
+                                return Err(HostError::new(
+                                    "pairing_invite_relay_undelivered",
+                                    error.to_string(),
+                                ));
+                            }
                             last_error = Some(error);
                             if attempt < 5 {
                                 tokio::time::sleep(Duration::from_secs(2)).await;

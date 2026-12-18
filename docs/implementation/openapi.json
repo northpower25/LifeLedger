@@ -9281,6 +9281,11 @@
             "const": "approved",
             "title": "Approval",
             "default": "approved"
+          },
+          "accept_undelivered": {
+            "type": "boolean",
+            "title": "Accept Undelivered",
+            "default": false
           }
         },
         "additionalProperties": false,

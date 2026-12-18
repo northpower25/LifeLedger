@@ -81,6 +81,10 @@ def handle(cmd: str, args: dict):
         requested = args.get("group_id_hex")
         return {"group_id_hex": group if found and requested == group else None}
     if cmd == "sync.invite_member":
+        if os.environ.get("FAKE_MARMOT_GROUP_UNDELIVERED") == "1":
+            if not args.get("accept_undelivered"):
+                raise_error("pairing_invite_relay_undelivered")
+            os.environ["FAKE_MARMOT_GROUP_UNDELIVERED"] = "0"
         member = next(
             (
                 json.loads(path.read_text())

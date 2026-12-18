@@ -1323,6 +1323,51 @@ def test_pairing_invite_waits_for_joiner_key_package_publication(tmp_path):
     }).status_code == 200
 
 
+def test_pairing_invite_can_confirm_undelivered_group_change(
+    tmp_path, monkeypatch
+):
+    inviter, joiner = make_device(tmp_path, "lagging-inviter"), make_device(
+        tmp_path, "lagging-joiner"
+    )
+    inviter.post("/api/v1/nostr/identity/create", json=GOOD)
+    inviter.post("/api/v1/nostr/causal/identity", json=GOOD)
+    joiner_offer = joiner.post(
+        "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": False}
+    ).json()
+    body = {
+        **GOOD,
+        "offer": joiner_offer,
+        "fingerprint": joiner_offer["fingerprint"],
+        "label": "Laptop B",
+        "approval": "approved",
+    }
+    original_call = inviter.app.state.marmot_bridge.call
+    undelivered = True
+
+    def simulate_undelivered(command, arguments=None, **kwargs):
+        nonlocal undelivered
+        if command == "sync.invite_member":
+            if undelivered and not arguments.get("accept_undelivered"):
+                raise MarmotHostError(
+                    "pairing_invite_relay_undelivered",
+                    "the group's last change has not reached every relay yet",
+                )
+            undelivered = False
+        return original_call(command, arguments, **kwargs)
+
+    monkeypatch.setattr(
+        inviter.app.state.marmot_bridge, "call", simulate_undelivered
+    )
+    refused = inviter.post("/api/v1/nostr/pairing/invite", json=body)
+    assert refused.status_code == 409
+    assert refused.json()["detail"] == "pairing_invite_relay_undelivered"
+    accepted = inviter.post(
+        "/api/v1/nostr/pairing/invite",
+        json={**body, "accept_undelivered": True},
+    )
+    assert accepted.status_code == 200, accepted.text
+
+
 def test_diagnostics_toggle_logs_host_calls_without_secrets(tmp_path):
     client = make_device(tmp_path, "diagnostics")
     enabled = client.post("/api/v1/nostr/diagnostics/settings", json={

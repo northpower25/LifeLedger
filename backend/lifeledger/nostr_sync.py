@@ -810,6 +810,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         fingerprint: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
         label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
         approval: Literal["approved"] = "approved"
+        accept_undelivered: bool = False
 
     class PairingAccept(ReauthBase):
         group_id_hex: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
@@ -1507,6 +1508,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             group_id = result["group_id_hex"]
             invited = host("sync.invite_member", {
                 "group_id_hex": group_id, "member_npub": offer.npub,
+                "accept_undelivered": request.accept_undelivered,
             })
             if invited.get("operation") is None:
                 raise HTTPException(

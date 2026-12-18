@@ -292,13 +292,42 @@ export function DevicePairing({
       return;
     }
     try {
-      const invited = await post<{ group_id_hex: string }>("/pairing/invite", {
-        ...(await securityProof()),
-        offer: parsed,
-        fingerprint: parsed.fingerprint,
-        label: de ? "LifeLedger Gerät" : "LifeLedger device",
-        approval: "approved",
-      });
+      let proof = await securityProof();
+      let invited: { group_id_hex: string } | null = null;
+      try {
+        invited = await api<{ group_id_hex: string }>("/nostr/pairing/invite", {
+          method: "POST",
+          body: JSON.stringify({
+            ...proof,
+            offer: parsed,
+            fingerprint: parsed.fingerprint,
+            label: de ? "LifeLedger Gerät" : "LifeLedger device",
+            approval: "approved",
+          }),
+        }, token);
+      } catch (cause) {
+        const code = String((cause as Error).message);
+        if (code !== "pairing_invite_relay_undelivered") throw cause;
+        const acceptedRisk = window.confirm(de
+          ? "Die letzte Änderung dieser Gruppe wurde noch nicht von jedem Relay bestätigt. Mit diesem einmaligen Versuch dennoch koppeln? Geräte, die nur diesen verzögerten Relay lesen, können die neue Mitgliedschaft vorübergehend nicht sehen."
+          : "The group's latest change was not confirmed by every relay. Continue this one pairing attempt anyway? Devices reading only the delayed relay may temporarily miss the new membership.");
+        if (!acceptedRisk) return;
+        proof = await securityProof();
+        invited = await api<{ group_id_hex: string }>("/nostr/pairing/invite", {
+          method: "POST",
+          body: JSON.stringify({
+            ...proof,
+            offer: parsed,
+            fingerprint: parsed.fingerprint,
+            label: de ? "LifeLedger Gerät" : "LifeLedger device",
+            approval: "approved",
+            accept_undelivered: true,
+          }),
+        }, token);
+      }
+      if (invited) {
+        await onPaired();
+      }
       if (invited) {
         await api("/nostr/sync/enable", {
           method: "POST",

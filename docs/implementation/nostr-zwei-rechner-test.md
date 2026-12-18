@@ -176,6 +176,15 @@ Dokumentpayloads, Patientendaten, Dokumenttitel oder Recovery-Geheimnisse.
 Logging ist standardmäßig deaktiviert und darf nur für die gezielte Diagnose
 vorübergehend aktiviert werden.
 
+Ist die letzte Gruppenänderung seit mehr als zwei Minuten noch nicht bei jedem
+konfigurierten Relay bestätigt, blockiert Marmot weitere Gruppenänderungen mit
+`GroupCommitUndelivered`. LifeLedger verwandelt das in
+`pairing_invite_relay_undelivered` und bietet am scannenden Gerät einen zweiten,
+ausdrücklich bestätigten Einladungsversuch an. Nur dieser Versuch bestätigt den
+MDK-Risiko-Gate-Eintrag und wird anschließend einmalig wiederholt. Andere
+Fehler, insbesondere Offline-, KeyPackage-, Authentifizierungs- oder
+Kompatibilitätsfehler, werden dadurch nicht umgangen.
+
 Beim Dokumentimport darf eine vom Benutzer eingetippte oder aus der Auswahl
 übernommene Endung nicht vom erkannten Inhalt abweichen. Eine falsche
 `.pdf`-/`.png`-/`.txt`-Endung wird deshalb client- und serverseitig durch die

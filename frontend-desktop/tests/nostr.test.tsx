@@ -272,6 +272,56 @@ test("pairing QR invitation uses short security code without nsec export", async
   expect(onSyncApplied).toHaveBeenCalled();
 });
 
+test("confirms a one-off pairing retry when one relay lags", async () => {
+  setup(true);
+  const original = mocks.api.getMockImplementation()!;
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  const offer = {
+    version: 1, nonce: "a".repeat(32), npub: "npub1lagging",
+    verification_code: "B2C3D4", group_id_hex: null,
+    device_id: "e".repeat(64),
+    device_epoch: "00000000-0000-4000-8000-000000000004",
+    fingerprint: "f".repeat(64), app_version: "0.1.2",
+    protocol_min: 1, protocol_max: 1,
+    created_at: "2026-12-18T18:00:00+00:00",
+    expires_at: "2026-12-18T18:10:00+00:00",
+    signature: "1".repeat(128),
+  };
+  let attempts = 0;
+  mocks.api.mockImplementation(async (path: string, options?: RequestInit) => {
+    if (path === "/nostr/pairing/invite") {
+      attempts += 1;
+      if (attempts === 1) throw new Error(
+        "pairing_invite_relay_undelivered",
+      );
+      return { group_id_hex: "ab".repeat(16) };
+    }
+    return original(path, options);
+  });
+  fireEvent.click(await screen.findByRole("button", {
+    name: "Neues eigenes Gerät koppeln",
+  }));
+  fireEvent.click(await screen.findByRole("button", {
+    name: /Ein weiteres Gerät zu diesem Sync hinzufügen/,
+  }));
+  fireEvent.change(await screen.findByLabelText("QR-Inhalt (manueller Fallback)"), {
+    target: { value: JSON.stringify(offer) },
+  });
+  fireEvent.change(screen.getByLabelText(
+    "Sicherheitscode des QR-Geräts (6 Zeichen)",
+  ), { target: { value: "B2C3D4" } });
+  fireEvent.click(screen.getByRole("button", {
+    name: "Gerät prüfen und einladen",
+  }));
+  await waitFor(() => expect(attempts).toBe(2));
+  expect(confirm).toHaveBeenCalled();
+  const retry = mocks.api.mock.calls.filter(
+    ([path]) => path === "/nostr/pairing/invite",
+  )[1];
+  expect(JSON.parse(retry[1].body).accept_undelivered).toBe(true);
+  confirm.mockRestore();
+});
+
 test("requires the inviting device code before accepting an invitation", async () => {
   const pendingInvites = [{
     group_id_hex: "ab".repeat(16),
