@@ -154,6 +154,28 @@ werden bei diesem Resume-Lauf ab dem ältesten Fehler erneut ausgewertet.
   verwendet werden. Bei einem bereits widerrufenen Gerät ist der Reset
   ebenfalls über den Sperrbildschirm möglich.
 
+## Diagnoseprotokoll
+
+Im Bereich *NOSTR / Marmot → Diagnoseprotokoll* kann ein detailliertes
+JSONL-Protokoll nach frischer Sicherheitsprüfung aktiviert oder deaktiviert
+werden. Die App zeigt den lokalen Pfad und die aktuelle Größe an. Die Datei wird
+bei etwa 2 MiB rotiert; eine vorherige Generation bleibt als `.1` erhalten.
+
+Protokolliert werden insbesondere:
+
+- Marmot-Host-Start, Befehle, Dauer und stabile Fehlercodes;
+- KeyPackage-Veröffentlichung, Einladung, Wiederaufnahme und Annahme;
+- Sync-Start, gesendete/übernommene Ereignisanzahl, Importstatus und
+  Management-Autorisierung;
+- Cursor, Sequenz- und Nachrichtenpositionen sowie abgelehnte Ereignisarten.
+
+Nicht protokolliert werden QR-Inhalte, Pairing-Sicherheitscodes, Passwörter,
+Tokens, Passkey-/Windows-Hello-Proofs, nsec/NIP-49-Daten, Nachrichten- oder
+Dokumentpayloads, Patientendaten, Dokumenttitel oder Recovery-Geheimnisse.
+Öffentliche lange Geräte-/Gruppenkennungen werden redigiert oder gekürzt. Das
+Logging ist standardmäßig deaktiviert und darf nur für die gezielte Diagnose
+vorübergehend aktiviert werden.
+
 Beim Dokumentimport darf eine vom Benutzer eingetippte oder aus der Auswahl
 übernommene Endung nicht vom erkannten Inhalt abweichen. Eine falsche
 `.pdf`-/`.png`-/`.txt`-Endung wird deshalb client- und serverseitig durch die

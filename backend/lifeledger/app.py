@@ -886,6 +886,9 @@ def _complete_revoked_wipe(
         Path(f"{identity_path}.lock"),
         Path(f"{db_path}.causal-device"),
         Path(f"{db_path}.causal-device.lock"),
+        Path(f"{db_path}.marmot.debug.jsonl"),
+        Path(f"{db_path}.marmot.debug.jsonl.1"),
+        Path(f"{db_path}.marmot.debug-enabled"),
         Path(f"{db_path}.setup"),
         bootstrap_path(Path(f"{db_path}.setup")),
         Path(f"{db_path}.recovery"),
@@ -2896,13 +2899,25 @@ def create_app(
         verify_session_reauthentication(session, request, identity)
         publish_revocation = app.state.publish_local_revocation
         try:
+            app.state.marmot_bridge.diagnostics.write(
+                "client.reset.requested",
+                revocation_pending=True,
+            )
             publish_revocation(session)
         except HTTPException as exc:
+            app.state.marmot_bridge.diagnostics.write(
+                "client.reset.publish_failed",
+                code=str(exc.detail),
+            )
             raise HTTPException(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
                 "local_revocation_publish_failed",
             ) from exc
         with database_state_lock:
+            app.state.marmot_bridge.diagnostics.write(
+                "client.reset.wiping",
+                revocation_published=True,
+            )
             app.state.marmot_bridge.stop()
             _complete_revoked_wipe(db_path, identity_path, blobs_dir)
             revocation_marker_path.unlink(missing_ok=True)

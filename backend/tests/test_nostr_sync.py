@@ -1297,6 +1297,55 @@ def test_pairing_offer_creates_both_local_identities_in_one_reauthentication(tmp
     assert status["identity_configured"] is True
     assert devices["local"]["device_id"] == offered.json()["device_id"]
     assert devices["local"]["device_epoch"] == offered.json()["device_epoch"]
+    state = json.loads(
+        client.app.state.marmot_bridge._home.joinpath(
+            "identity.json"
+        ).read_text()
+    )
+    assert state["key_package_published"] is True
+
+
+def test_pairing_invite_waits_for_joiner_key_package_publication(tmp_path):
+    inviter, joiner = make_device(tmp_path, "invite-key-inviter"), make_device(
+        tmp_path, "invite-key-joiner"
+    )
+    inviter.post("/api/v1/nostr/identity/create", json=GOOD)
+    inviter.post("/api/v1/nostr/causal/identity", json=GOOD)
+    joiner_offer = joiner.post(
+        "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": False}
+    ).json()
+    assert inviter.post("/api/v1/nostr/pairing/invite", json={
+        **GOOD,
+        "offer": joiner_offer,
+        "fingerprint": joiner_offer["fingerprint"],
+        "label": "Laptop B",
+        "approval": "approved",
+    }).status_code == 200
+
+
+def test_diagnostics_toggle_logs_host_calls_without_secrets(tmp_path):
+    client = make_device(tmp_path, "diagnostics")
+    enabled = client.post("/api/v1/nostr/diagnostics/settings", json={
+        **GOOD, "enabled": True,
+    })
+    assert enabled.status_code == 200, enabled.text
+    secret = "nsec1" + "x" * 40
+    client.app.state.marmot_bridge.diagnostics.write(
+        "diagnostics.test",
+        payload=secret,
+        password="synthetic-password",
+        group_id_hex="ab" * 16,
+    )
+    status = client.get("/api/v1/nostr/diagnostics").json()
+    assert status["enabled"] is True
+    contents = Path(status["path"]).read_text(encoding="utf-8")
+    assert secret not in contents
+    assert "synthetic-password" not in contents
+    assert "diagnostics.test" in contents
+    assert client.post("/api/v1/nostr/diagnostics/settings", json={
+        **GOOD, "enabled": False,
+    }).status_code == 200
+    assert client.get("/api/v1/nostr/diagnostics").json()["enabled"] is False
 
 
 def test_pairing_accepts_real_marmot_group_id_and_declines_stale_invites(tmp_path):

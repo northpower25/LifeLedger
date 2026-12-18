@@ -415,24 +415,35 @@ impl Host {
                     }));
                 }
                 self.runtime.publish_key_package(&account.label).await?;
-                let first = self
-                    .runtime
-                    .invite_members(&account.label, &group_id, &[member.clone()])
-                    .await;
-                let result = if let Err(error) = &first {
-                    tokio::time::sleep(Duration::from_secs(2)).await;
-                    self.runtime.invite_members(
-                        &account.label, &group_id, &[member]
-                    ).await.map_err(|retry| {
-                        HostError::new(
-                            "pairing_invite_failed",
-                            format!("initial: {error}; retry: {retry}"),
+                let mut last_error = None;
+                for attempt in 1..=5 {
+                    match self
+                        .runtime
+                        .invite_members(
+                            &account.label, &group_id, &[member.clone()]
                         )
-                    })?
-                } else {
-                    first?
-                };
-                Ok(json!(result))
+                        .await
+                    {
+                        Ok(result) => return Ok(json!(result)),
+                        Err(error) => {
+                            last_error = Some(error);
+                            if attempt < 5 {
+                                tokio::time::sleep(Duration::from_secs(2)).await;
+                            }
+                        }
+                    }
+                }
+                Err(HostError::new(
+                    "pairing_invite_failed",
+                    last_error
+                        .map(|error| error.to_string())
+                        .unwrap_or_else(|| "invite failed without detail".to_owned()),
+                ))
+            }
+            "sync.publish_key_package" => {
+                let account = self.account()?;
+                self.runtime.publish_key_package(&account.label).await?;
+                Ok(json!({"published": true}))
             }
             "sync.pending_invites" => {
                 let account = self.account()?;

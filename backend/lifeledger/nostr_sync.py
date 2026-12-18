@@ -14,6 +14,7 @@ import base64
 import os
 import re
 import threading
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -758,6 +759,9 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         enabled: bool
         max_mib: Annotated[int, Field(ge=1, le=MAX_DOCUMENT_MAX_MIB)]
 
+    class DiagnosticSettings(ReauthBase):
+        enabled: bool
+
     class ChatMessage(BaseModel):
         model_config = ConfigDict(extra="forbid")
         text: Annotated[str, StringConstraints(min_length=1, max_length=MAX_CHAT_BYTES)]
@@ -846,6 +850,9 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             http = status.HTTP_503_SERVICE_UNAVAILABLE if code.startswith("marmot_host") else status.HTTP_409_CONFLICT
             raise HTTPException(http, code) from exc
 
+    def diagnostic(event: str, **fields: Any) -> None:
+        bridge.diagnostics.write(event, **fields)
+
     def audit(session: Any, event: str, details: dict[str, Any] | None = None) -> None:
         with transaction(db_path) as connection:
             deps.audit(connection, session.owner_id, session.key, event, details or {})
@@ -926,6 +933,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             npub = host("identity.create", {"relays": active_relays()})["npub"]
             cached_npub(session, npub)
             audit(session, "NOSTR_IDENTITY_CREATED")
+        host("sync.publish_key_package")
         return identity, npub
 
     def queue_management(
@@ -1343,6 +1351,16 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         with transaction(db_path) as connection:
             _state_set(connection, "pairing_active_offer_nonce", payload["nonce"])
             _state_set(connection, "pairing_active_offer_expires_at", payload["expires_at"])
+        diagnostic(
+            "pairing.offer.created",
+            creator=request.creator,
+            group_id_hex=group,
+            device_id=identity.device_id,
+            device_epoch=identity.device_epoch,
+            protocol_min=payload["protocol_min"],
+            protocol_max=payload["protocol_max"],
+            offer_version=payload["version"],
+        )
         return payload
 
     @app.post("/api/v1/nostr/pairing/rotate", tags=["NOSTR"])
@@ -1450,6 +1468,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
 
     @app.post("/api/v1/nostr/pairing/invite", tags=["NOSTR"])
     def pairing_invite(request: PairingInvite, session: SessionDependency) -> dict[str, Any]:
+        diagnostic("pairing.invite.requested")
         reauth(session, request)
         ensure_pairing_identities(session)
         try:
@@ -1493,7 +1512,21 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 raise HTTPException(
                     status.HTTP_409_CONFLICT, "pairing_invite_unavailable"
                 )
-        except BaseException:
+            diagnostic(
+                "pairing.invite.host_succeeded",
+                group_id_hex=group_id,
+                target_device_id=offer.device_id,
+                target_device_epoch=offer.device_epoch,
+                resumed=bool(invited.get("resumed")),
+            )
+        except BaseException as exc:
+            diagnostic(
+                "pairing.invite.host_failed",
+                group_id_hex=group_id,
+                target_device_id=offer.device_id,
+                code=exc.detail if isinstance(exc, HTTPException) else type(exc).__name__,
+                message=str(getattr(exc, "message", exc)),
+            )
             with transaction(db_path) as connection:
                 connection.execute(
                     "DELETE FROM nostr_pairing_offers_seen WHERE nonce = ?",
@@ -1545,6 +1578,13 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 "device_id": offer.device_id, "group_id_hex": group_id,
                 "marmot_resumed": bool(invited.get("resumed")),
             })
+            diagnostic(
+                "pairing.invite.persisted",
+                group_id_hex=group_id,
+                target_device_id=offer.device_id,
+                manifest_id=manifest_id,
+                resumed=bool(invited.get("resumed")),
+            )
         return {
             "group_id_hex": group_id,
             "device_status": request.approval,
@@ -1611,6 +1651,11 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
 
     @app.post("/api/v1/nostr/pairing/accept", tags=["NOSTR"])
     def pairing_accept(request: PairingAccept, session: SessionDependency) -> dict[str, Any]:
+        diagnostic(
+            "pairing.accept.requested",
+            group_id_hex=request.group_id_hex,
+            welcomer=request.expected_welcomer,
+        )
         reauth_revoked(session, request)
         if not hmac.compare_digest(
             pairing_verification_code(request.expected_welcomer),
@@ -1696,6 +1741,12 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     (_now(), session.owner_id, request.group_id_hex,
                      result["welcomer_account_id_hex"]),
                 )
+            diagnostic(
+                "pairing.accept.completed",
+                group_id_hex=request.group_id_hex,
+                welcomer=request.expected_welcomer,
+                bootstrap_pending=True,
+            )
             return {
                 "group_id_hex": request.group_id_hex,
                 "welcomer": result["welcomer_npub"],
@@ -2063,6 +2114,32 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 "enabled": request.enabled, "max_mib": request.max_mib,
             })
         return {"enabled": True, "max_mib": request.max_mib}
+
+    @app.get("/api/v1/nostr/diagnostics", tags=["NOSTR"])
+    def diagnostic_status(session: SessionDependency) -> dict[str, Any]:
+        with transaction(db_path) as connection:
+            deps.check_pairing_session(connection, session)
+        path = bridge.diagnostics.path
+        return {
+            "enabled": bridge.diagnostics.enabled(),
+            "path": str(path),
+            "size": path.stat().st_size if path.exists() else 0,
+        }
+
+    @app.post("/api/v1/nostr/diagnostics/settings", tags=["NOSTR"])
+    def diagnostic_settings(
+        request: DiagnosticSettings, session: SessionDependency
+    ) -> dict[str, Any]:
+        reauth_revoked(session, request)
+        bridge.diagnostics.set_enabled(request.enabled)
+        bridge.diagnostics.write(
+            "diagnostics.setting.changed",
+            enabled=request.enabled,
+        )
+        return {
+            "enabled": request.enabled,
+            "path": str(bridge.diagnostics.path),
+        }
 
     @app.post("/api/v1/nostr/identity/create", tags=["NOSTR"])
     def identity_create(request: IdentityCreate, session: SessionDependency, response: Response) -> dict[str, Any]:
@@ -2867,6 +2944,16 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             not isinstance(event_id, str) or len(event_id) > 64
         ):
             event_id = None
+        reason = rejection_reason(cause)
+        diagnostic(
+            "sync.event.rejected",
+            group_id_hex=group,
+            message_order=message_order,
+            reason=reason,
+            event_kind=kind,
+            event_id=event_id,
+            exception_type=type(cause).__name__,
+        )
         with transaction(db_path) as connection:
             ensure_tables(connection)
             connection.execute(
@@ -2874,7 +2961,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 "(owner_id, group_id, insert_order, recorded_at, reason, event_kind, event_id) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (session.owner_id, group, message_order, _now(),
-                 rejection_reason(cause), kind, event_id),
+                 reason, kind, event_id),
             )
 
     def clear_rejection(session: Any, group: str, message_order: int) -> None:
@@ -3463,6 +3550,14 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     )
             elif event["kind"] == device_management_event.REVOCATION:
                 now = _now()
+                diagnostic(
+                    "pairing.revocation.applied",
+                    source_device_id=event["device_id"],
+                    source_device_epoch=event["device_epoch"],
+                    target_device_id=event["payload"]["target_device_id"],
+                    target_device_epoch=event["payload"]["target_device_epoch"],
+                    sequence=event["sequence"],
+                )
                 connection.execute(
                     "INSERT INTO causal_device_approvals"
                     "(owner_id, device_id, device_epoch, label, status, created_at, approved_at, "
@@ -3789,9 +3884,20 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             deps.audit(connection, session.owner_id, session.key, "NOSTR_DEVICE_MANAGEMENT_APPLIED", {
                 "event_id": event["event_id"], "kind": event["kind"],
             })
+            diagnostic(
+                "sync.management.applied",
+                event_kind=event["kind"],
+                event_id=event["event_id"],
+                device_id=event["device_id"],
+                device_epoch=event["device_epoch"],
+                sequence=event["sequence"],
+            )
         return "accepted"
 
     def _sync_once(session: Any) -> dict[str, Any]:
+        correlation_id = uuid.uuid4().hex
+        started_at = time.monotonic()
+        diagnostic("sync.run.started", correlation_id=correlation_id)
         with transaction(db_path) as connection:
             ensure_tables(connection)
             if _state_get(connection, "sync_enabled") != "1":
@@ -4406,6 +4512,18 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             with transaction(db_path) as connection:
                 _state_set(connection, "sync_last_error", str(exc.detail))
             raise
+        diagnostic(
+            "sync.run.completed",
+            correlation_id=correlation_id,
+            duration_ms=round((time.monotonic() - started_at) * 1000),
+            applied=summary["applied"],
+            sent=summary["sent"],
+            rejected=summary["rejected"],
+            management_applied=summary["management_applied"],
+            management_sent=summary["management_sent"],
+            authorization=summary.get("authorization"),
+            import_status=summary.get("import_status"),
+        )
         return summary
 
     def publish_local_revocation(session: Any) -> bool:

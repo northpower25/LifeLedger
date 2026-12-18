@@ -108,7 +108,7 @@ test("explains unavailable sync without showing host-dependent actions", async (
   expect((await screen.findByRole("alert")).textContent).toContain("nicht vorhanden");
   expect(screen.queryByRole("button", { name: "Jetzt synchronisieren" })).toBeNull();
   expect(mocks.api.mock.calls.map(([path]) => path)).toEqual([
-    "/nostr/status", "/nostr/relays", "/nostr/capabilities",
+    "/nostr/status", "/nostr/relays", "/nostr/diagnostics", "/nostr/capabilities",
     "/nostr/sync/import/status",
   ]);
 });
@@ -187,6 +187,42 @@ test("configures encrypted Nostr document size after fresh authentication", asyn
     });
   });
   expect(proof).toHaveBeenCalledOnce();
+});
+
+test("toggles detailed diagnostics without exposing secrets", async () => {
+  let enabled = false;
+  const proof = vi.fn(async () => ({ password: "pw", code: "123456" }));
+  mocks.api.mockImplementation(async (path: string, options?: RequestInit) => {
+    if (path === "/nostr/status") return status(true);
+    if (path === "/nostr/relays") return [];
+    if (path === "/nostr/capabilities") return { local: null, peers: [] };
+    if (path === "/nostr/causal/devices") return { local: null, devices: [] };
+    if (path === "/nostr/chat/messages") return [];
+    if (path === "/nostr/sync/import/status") return null;
+    if (path === "/nostr/diagnostics") return {
+      enabled, path: "C:/Users/Test/AppData/Local/lifeledger/debug.jsonl", size: 128,
+    };
+    if (path === "/nostr/diagnostics/settings") {
+      enabled = JSON.parse(String(options?.body)).enabled;
+      return { enabled };
+    }
+    return {};
+  });
+  render(<NostrSettings
+    locale="de" token="t" securityProof={proof}
+    reauthFields={null} onSyncApplied={() => {}}
+  />);
+  fireEvent.click(await screen.findByText("Diagnoseprotokoll"));
+  fireEvent.click(screen.getByRole("checkbox", {
+    name: "Detailliertes Nostr-/Pairing-Diagnoseprotokoll aktivieren",
+  }));
+  await waitFor(() => expect(enabled).toBe(true));
+  const request = mocks.api.mock.calls.find(
+    ([path]) => path === "/nostr/diagnostics/settings",
+  );
+  expect(JSON.parse(request![1].body)).toEqual({
+    password: "pw", code: "123456", enabled: true,
+  });
 });
 
 test("pairing QR invitation uses short security code without nsec export", async () => {

@@ -73,7 +73,17 @@ export function DevicePairing({
           setPurpose("choose");
         }
       })
-      .catch(() => undefined);
+      .catch(() => {
+        void api<{ status: string }>("/nostr/causal/management-gate", {}, token)
+          .then((gate) => {
+            if (gate.status === "REVOKED") {
+              setPurpose("join");
+              setStep("show");
+              setRotateRequired(true);
+            }
+          })
+          .catch(() => undefined);
+      });
     void refreshInvites().catch(() => undefined);
     const timer = window.setInterval(() => void refreshInvites().catch(() => undefined), 5000);
     return () => {

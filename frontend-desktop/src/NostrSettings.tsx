@@ -96,6 +96,9 @@ export function NostrSettings({
   const [exported, setExported] = useState("");
   const [transferPassphrase, setTransferPassphrase] = useState("");
   const [importText, setImportText] = useState("");
+  const [diagnostics, setDiagnostics] = useState<{
+    enabled: boolean; path: string; size: number;
+  } | null>(null);
 
   const refresh = useCallback(async () => {
     try {
@@ -103,6 +106,21 @@ export function NostrSettings({
       const relayList = await api<Relay[]>("/nostr/relays", {}, token);
       setStatus(current);
       setRelays(relayList);
+      const diagnostic = await api<{
+        enabled?: boolean; path?: string; size?: number;
+      }>("/nostr/diagnostics", {}, token).catch(() => null);
+      if (
+        diagnostic &&
+        typeof diagnostic.enabled === "boolean"
+        && typeof diagnostic.path === "string"
+        && typeof diagnostic.size === "number"
+      ) {
+        setDiagnostics({
+          enabled: diagnostic.enabled,
+          path: diagnostic.path,
+          size: diagnostic.size,
+        });
+      }
       setDocumentMaxMib(current.documents?.max_mib ?? 4);
       const peer = await api<Capabilities>("/nostr/capabilities", {}, token).catch(() => null);
       setCapabilities(peer);
@@ -403,6 +421,39 @@ export function NostrSettings({
         setImportText("");
         setTransferPassphrase("");
       })}>{de ? "Recovery-Schlüssel importieren" : "Import recovery key"}</button>
+    </details>
+
+    <details className="settings-group">
+      <summary>{de ? "Diagnoseprotokoll" : "Diagnostic log"}</summary>
+      <p>{de
+        ? "Das optionale JSONL-Protokoll enthält nur technische Zustände, Zeitpunkte, reduzierte IDs, Kommandonamen und Fehlercodes. Es enthält keine Passwörter, Schlüssel, QR-Inhalte, Patientendaten oder Dokumentinhalt."
+        : "The optional JSONL log contains only technical states, timestamps, reduced IDs, command names and error codes. It never contains passwords, keys, QR contents, patient data or document contents."}</p>
+      {diagnostics && <>
+        <p><strong>{de ? "Status" : "Status"}:</strong>{" "}
+          {diagnostics.enabled
+            ? (de ? "Aktiv" : "Enabled")
+            : (de ? "Deaktiviert" : "Disabled")}
+          {" · "}{diagnostics.size.toLocaleString(locale)} B
+        </p>
+        <p><code>{diagnostics.path}</code></p>
+        <label>
+          <input type="checkbox" checked={diagnostics.enabled}
+            disabled={busy}
+            onChange={(event) => {
+              const next = event.currentTarget.checked;
+              void run(async () => {
+                const proof = await securityProof();
+                await post("/diagnostics/settings", {
+                  ...proof, enabled: next,
+                });
+                setDiagnostics(await api(
+                  "/nostr/diagnostics", {}, token,
+                ));
+              });
+            }} />
+          {de ? "Detailliertes Nostr-/Pairing-Diagnoseprotokoll aktivieren" : "Enable detailed Nostr/pairing diagnostics"}
+        </label>
+      </>}
     </details>
 
     {pairingOpen && <Modal title={de ? "Eigenes Gerät koppeln" : "Pair own device"} onClose={() => setPairingOpen(false)}>

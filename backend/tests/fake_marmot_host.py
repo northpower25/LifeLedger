@@ -72,11 +72,26 @@ def handle(cmd: str, args: dict):
         with bus.open("a") as handle_:
             handle_.write(json.dumps({"group": group}) + "\n")
         return {"group_id_hex": group, "created": True}
+    if cmd == "sync.publish_key_package":
+        state["key_package_published"] = True
+        state_path().write_text(json.dumps(state))
+        return {"published": True}
     if cmd == "sync.find_group":
         found = any("group" in m for m in messages())
         requested = args.get("group_id_hex")
         return {"group_id_hex": group if found and requested == group else None}
     if cmd == "sync.invite_member":
+        member = next(
+            (
+                json.loads(path.read_text())
+                for path in Path(bus.parent).glob("**/identity.json")
+                if path.is_file()
+                and json.loads(path.read_text()).get("npub") == args["member_npub"]
+            ),
+            None,
+        )
+        if member is None or not member.get("key_package_published"):
+            raise_error("pairing_invitee_not_ready")
         if any(
             item.get("invite")
             and item["group_id_hex"] == args["group_id_hex"]

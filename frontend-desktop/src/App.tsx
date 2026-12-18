@@ -2535,6 +2535,19 @@ export default function App() {
           </button>}
         </section>
       )}
+      {token && trustGate === "unchecked" && (
+        <section className="card narrow" role="status">
+          <h2>{locale === "de"
+            ? "Gerätezugriff wird geprüft"
+            : "Checking device access"}</h2>
+          <p>{locale === "de"
+            ? "Die lokale Gerätefreigabe und der Nostr/Marmot-Status werden geprüft. Sensible Daten bleiben bis zum Abschluss gesperrt."
+            : "Local device authorization and Nostr/Marmot state are being checked. Sensitive data remains locked until complete."}</p>
+          <button type="button" onClick={() => void verifyTrustBeforeData(token)}>
+            {locale === "de" ? "Prüfung erneut starten" : "Restart check"}
+          </button>
+        </section>
+      )}
         {token && pairingRecoveryOpen && <dialog open className="wizard-dialog pairing-dialog">
           <header className="dialog-header">
             <div>
