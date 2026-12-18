@@ -859,6 +859,10 @@ class ResetRevokedDevice(BaseModel):
     confirmation: Literal["ERASE_REVOKED_DEVICE"]
 
 
+class ResetLocalDevice(SecurityReauthRequest):
+    confirmation: Literal["RESET_LOCAL_CLIENT"]
+
+
 def _write_wipe_marker(path: Path, marker: dict[str, Any]) -> None:
     temporary = Path(f"{path}.wipe")
     with temporary.open("w", encoding="utf-8") as target:
@@ -2852,6 +2856,31 @@ def create_app(
             _complete_revoked_wipe(db_path, identity_path, blobs_dir)
             marker["wipe_complete"] = True
             _write_wipe_marker(marker_path, marker)
+            sessions.clear()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.post(
+        "/api/v1/system/reset-local-device",
+        status_code=status.HTTP_204_NO_CONTENT,
+        tags=["System"],
+    )
+    def reset_local_device(
+        request: ResetLocalDevice, session: SessionDependency
+    ) -> Response:
+        identity = IdentityStore(identity_path, session.owner_id)
+        verify_session_reauthentication(session, request, identity)
+        publish_revocation = app.state.publish_local_revocation
+        try:
+            publish_revocation(session)
+        except HTTPException as exc:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "local_revocation_publish_failed",
+            ) from exc
+        with database_state_lock:
+            app.state.marmot_bridge.stop()
+            _complete_revoked_wipe(db_path, identity_path, blobs_dir)
+            revocation_marker_path.unlink(missing_ok=True)
             sessions.clear()
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 

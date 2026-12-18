@@ -2,8 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import type { Locale } from "./i18n";
 
-type SyncStatus = { host_available: boolean; sync: { enabled: boolean; rejected: number } };
-type SyncResult = { applied: number; rejected_total: number };
+type SyncStatus = {
+  host_available: boolean;
+  sync: { enabled: boolean; rejected: number; authorization?: string };
+};
+type SyncResult = {
+  applied: number; rejected_total: number; authorization?: string;
+};
 type SyncRejection = {
   group_id: string; insert_order: number; recorded_at: string; reason: string;
   event_kind: string | null; event_id: string | null;
@@ -37,7 +42,10 @@ export function SyncWorker({ token, locale, refresh, manualChanges = 0, onAuthor
         const status = await api<SyncStatus>("/nostr/status", {}, token);
         if (!active) return;
         setRejected(status.sync.rejected);
-        if (status.sync.enabled && !status.host_available) {
+        if (status.sync.authorization === "REVOKED") {
+          onAuthorizationFailure?.("device_authorization_revoked");
+          setError("device_authorization_revoked");
+        } else if (status.sync.enabled && !status.host_available) {
           setError("marmot_host_unavailable");
         } else if (status.sync.enabled) {
           const result = await api<SyncResult>("/nostr/sync/run", { method: "POST" }, token);
@@ -47,6 +55,11 @@ export function SyncWorker({ token, locale, refresh, manualChanges = 0, onAuthor
             setChanges(true);
           }
           setRejected(result.rejected_total);
+          if (result.authorization === "REVOKED") {
+            onAuthorizationFailure?.("device_authorization_revoked");
+            setError("device_authorization_revoked");
+            return;
+          }
           setError("");
         } else {
           setError("");

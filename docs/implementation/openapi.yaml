@@ -210,6 +210,24 @@ paths:
         '400': *id001
       security:
       - HTTPBearer: []
+  /api/v1/system/reset-local-device:
+    post:
+      tags:
+      - System
+      summary: Reset Local Device
+      operationId: reset_local_device_api_v1_system_reset_local_device_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetLocalDevice'
+        required: true
+      responses:
+        '204':
+          description: Successful Response
+        '400': *id001
+      security:
+      - HTTPBearer: []
   /api/v1/owner/windows/register/challenge:
     post:
       tags:
@@ -5619,6 +5637,67 @@ components:
       additionalProperties: false
       type: object
       title: RemoveCredentialRequest
+    ResetLocalDevice:
+      properties:
+        password:
+          anyOf:
+          - type: string
+            maxLength: 256
+            minLength: 14
+          - type: 'null'
+          title: Password
+        windows_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Windows Challenge
+        windows_signature:
+          anyOf:
+          - type: string
+            maxLength: 1024
+            minLength: 256
+          - type: 'null'
+          title: Windows Signature
+        passkey_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Passkey Credential Id
+        passkey_challenge:
+          anyOf:
+          - type: string
+            maxLength: 512
+            minLength: 32
+          - type: 'null'
+          title: Passkey Challenge
+        passkey_response:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Passkey Response
+        totp_credential_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Totp Credential Id
+        code:
+          anyOf:
+          - type: string
+            pattern: ^\d{6}$
+          - type: 'null'
+          title: Code
+        confirmation:
+          type: string
+          const: RESET_LOCAL_CLIENT
+          title: Confirmation
+      additionalProperties: false
+      type: object
+      required:
+      - confirmation
+      title: ResetLocalDevice
     ResetRevokedDevice:
       properties:
         confirmation:

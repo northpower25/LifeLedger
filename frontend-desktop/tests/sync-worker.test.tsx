@@ -59,6 +59,33 @@ test("reports an active-session revocation to the parent without a reload", asyn
   expect(screen.getByRole("alert").textContent).toContain("device_authorization_revoked");
 });
 
+test("locks immediately when a successful sync run applies revocation", async () => {
+  const onAuthorizationFailure = vi.fn();
+  mocks.api.mockImplementation(async (path: string) => {
+    if (path === "/nostr/status") return {
+      host_available: true,
+      sync: { enabled: true, rejected: 0, authorization: "AUTHORIZED" },
+    };
+    return {
+      applied: 1,
+      rejected_total: 0,
+      authorization: "REVOKED",
+      management_applied: 1,
+    };
+  });
+  render(<SyncWorker
+    token="session" locale="de" refresh={async () => {}}
+    onAuthorizationFailure={onAuthorizationFailure}
+  />);
+  await act(async () => {});
+  expect(onAuthorizationFailure).toHaveBeenCalledWith(
+    "device_authorization_revoked",
+  );
+  expect(screen.getByRole("alert").textContent).toContain(
+    "device_authorization_revoked",
+  );
+});
+
 test("does not overlap sync runs and ignores results after logout", async () => {
   vi.useFakeTimers();
   let complete: ((result: object) => void) | undefined;

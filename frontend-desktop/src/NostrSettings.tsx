@@ -407,7 +407,10 @@ export function NostrSettings({ locale, token, securityProof, reauthFields, onSy
         token={token}
         securityProof={securityProof}
         reauthFields={reauthFields}
-        onPaired={refresh}
+        onPaired={async () => {
+          await refresh();
+          onSyncApplied();
+        }}
       />
     </Modal>}
   </div>;

@@ -1,4 +1,5 @@
 import json
+import hashlib
 import os
 import sys
 import uuid
@@ -20,6 +21,7 @@ import lifeledger.identity_store as identity_module
 import lifeledger.nostr_sync as nostr_sync
 from lifeledger.app import create_app
 from lifeledger.database import initialize, transaction
+from lifeledger.marmot_bridge import MarmotHostError
 from test_api import patient_request, PASSWORD
 
 FAKE_HOST = Path(__file__).with_name("fake_marmot_host.py")
@@ -1041,6 +1043,7 @@ def test_received_revocation_persists_marker_and_only_then_allows_wipe(tmp_path)
     assert owner.post("/api/v1/nostr/sync/run").status_code == 200
     received = revoked.post("/api/v1/nostr/sync/run")
     assert received.status_code == 200
+    assert received.json()["authorization"] == "REVOKED"
     assert revoked.get(
         "/api/v1/nostr/causal/management-gate"
     ).json()["status"] == "REVOKED"
@@ -1056,6 +1059,63 @@ def test_received_revocation_persists_marker_and_only_then_allows_wipe(tmp_path)
     assert not Path(revoked.app.state.database_path).exists()
     assert not Path(f"{revoked.app.state.database_path}.blobs").exists()
     assert not Path(f"{revoked.app.state.database_path}.marmot").exists()
+
+
+def test_local_client_reset_publishes_revocation_before_wipe(tmp_path):
+    owner, local = make_device(tmp_path, "reset-owner"), make_device(
+        tmp_path, "reset-local"
+    )
+    owner.post("/api/v1/nostr/identity/create", json=GOOD)
+    local_identity = enable_causal_devices(owner, local)[1]
+    assert owner.post(
+        "/api/v1/nostr/sync/enable", json={"mode": "create"}
+    ).status_code == 200
+    group_id = owner.get("/api/v1/nostr/status").json()["sync"]["group_id"]
+    assert local.post("/api/v1/nostr/sync/enable", json={
+        "mode": "join", "group_id_hex": group_id,
+    }).status_code == 200
+    local.post("/api/v1/nostr/sync/run")
+
+    reset = local.post("/api/v1/system/reset-local-device", json={
+        **GOOD, "confirmation": "RESET_LOCAL_CLIENT",
+    })
+    assert reset.status_code == 204, reset.text
+    assert not Path(local.app.state.database_path).exists()
+    assert not Path(f"{local.app.state.database_path}.marmot").exists()
+
+    assert owner.post("/api/v1/nostr/sync/run").status_code == 200
+    owner_device = next(
+        item for item in owner.get(
+            "/api/v1/nostr/causal/devices"
+        ).json()["devices"]
+        if item["device_id"] == local_identity["device_id"]
+    )
+    assert owner_device["status"] == "revoked"
+
+
+def test_local_client_reset_keeps_data_when_revocation_cannot_publish(
+    tmp_path, monkeypatch
+):
+    local = make_device(tmp_path, "reset-publish-failure")
+    local.post("/api/v1/nostr/identity/create", json=GOOD)
+    local.post("/api/v1/nostr/causal/identity", json=GOOD)
+    assert local.post(
+        "/api/v1/nostr/sync/enable", json={"mode": "create"}
+    ).status_code == 200
+    original_call = local.app.state.marmot_bridge.call
+
+    def fail_send(command, arguments=None, **kwargs):
+        if command == "sync.send":
+            raise MarmotHostError("sync_publish_failed", "simulated failure")
+        return original_call(command, arguments, **kwargs)
+
+    monkeypatch.setattr(local.app.state.marmot_bridge, "call", fail_send)
+    response = local.post("/api/v1/system/reset-local-device", json={
+        **GOOD, "confirmation": "RESET_LOCAL_CLIENT",
+    })
+    assert response.status_code == 503
+    assert response.json()["detail"] == "local_revocation_publish_failed"
+    assert Path(local.app.state.database_path).exists()
 
 
 def test_revoked_device_can_issue_fresh_pairing_epoch_after_explicit_rotation(tmp_path):
@@ -1084,10 +1144,42 @@ def test_revoked_device_can_issue_fresh_pairing_epoch_after_explicit_rotation(tm
     assert rotated.status_code == 200, rotated.text
     assert rotated.json()["device_id"] != local["device_id"]
     assert rotated.json()["device_epoch"] != local["device_epoch"]
+    status = device.get("/api/v1/nostr/status").json()
+    assert status["sync"]["authorization"] == "AUTHORIZED"
+    with transaction(
+        device.app.state.database_path, device.app.state.sessions.active_key()
+    ) as connection:
+        assert nostr_sync._state_get(
+            connection, "pairing_rotation_pending"
+        ) == "1"
     offer = device.post("/api/v1/nostr/pairing/offer", json={
         **GOOD, "creator": False,
     })
     assert offer.status_code == 200
+    owner_offer = owner.post(
+        "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": True}
+    ).json()
+    alternate_group = "cd" * 16
+    with Path(os.environ["FAKE_MARMOT_BUS"]).open("a") as handle:
+        handle.write(json.dumps({
+            "invite": True,
+            "group_id_hex": alternate_group,
+            "member_npub": offer.json()["npub"],
+            "welcomer_account_id_hex": hashlib.sha256(
+                owner_offer["npub"].encode()
+            ).hexdigest(),
+            "welcomer_npub": owner_offer["npub"],
+        }) + "\n")
+    accepted = device.post("/api/v1/nostr/pairing/accept", json={
+        **GOOD,
+        "group_id_hex": alternate_group,
+        "expected_welcomer": owner_offer["npub"],
+        "verification_code": owner_offer["verification_code"],
+    })
+    assert accepted.status_code == 200, accepted.text
+    assert device.get(
+        "/api/v1/nostr/status"
+    ).json()["sync"]["group_id"] == alternate_group
 
 
 def test_pairing_offer_creates_both_local_identities_in_one_reauthentication(tmp_path):

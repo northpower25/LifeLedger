@@ -112,6 +112,32 @@ wurden und deshalb auf dem neuen Gerät nicht entschlüsselbar waren, nicht den
 Pairing-Abschluss blockieren. Frühere, für dieses Gerät abgelehnte Nachrichten
 werden bei diesem Resume-Lauf ab dem ältesten Fehler erneut ausgewertet.
 
+## Widerruf, Wiederaufnahme und lokaler Reset
+
+- Wird eine lokale Geräte-Revocation im laufenden Sync empfangen, meldet der
+  Backendlauf den Zustand `REVOKED` bereits mit dem Ergebnis dieses Durchlaufs
+  an die Oberfläche. Die Patientendaten, Timeline und Dokumentvorschauen
+  werden dann sofort geleert und gesperrt; ein Neustart ist nicht erforderlich.
+- Ein wiedergefundenes, widerrufenes Gerät kann im Sperrbildschirm mit
+  *Gerät mit neuer Epoche erneut koppeln* eine neue Geräte-Epoch erzeugen. Die
+  alte, signierte Epoch bleibt als Sicherheitsnachweis erhalten. Der neue QR
+  kann erneut mit dem ursprünglichen Sync gekoppelt oder von einem anderen
+  NOSTR/Marmot-Sync gescannt werden. Dabei wird die neue Gruppen-ID nur für
+  eine ausdrücklich bestätigte Pairing-Sitzung übernommen.
+- Der initiale Austausch wird direkt nach Annahme beziehungsweise Einladung
+  mehrfach angestoßen. Dadurch muss der Client nach erfolgreicher Kopplung
+  nicht erst neu gestartet werden, damit Importstatus und neue Daten sichtbar
+  werden. Das tatsächliche Daten-Rendering bleibt weiterhin bewusst durch
+  *Ansicht aktualisieren* geschützt, damit nicht gespeicherte Formularwerte
+  nicht verloren gehen.
+- Unter *Lokalen Client zurücksetzen* kann eine authentifizierte Nutzerin das
+  Gerät zunächst vom aktiven Sync selbst widerrufen und anschließend die
+  lokale Datenbank, Dokumente, Identität und Sync-Konfiguration löschen. Schlägt
+  die Revocation-Veröffentlichung eines aktiven Syncs fehl, wird nichts
+  gelöscht; die Schaltfläche kann nach Wiederherstellung des Netzwerks erneut
+  verwendet werden. Bei einem bereits widerrufenen Gerät ist der Reset
+  ebenfalls über den Sperrbildschirm möglich.
+
 Beim Dokumentimport darf eine vom Benutzer eingetippte oder aus der Auswahl
 übernommene Endung nicht vom erkannten Inhalt abweichen. Eine falsche
 `.pdf`-/`.png`-/`.txt`-Endung wird deshalb client- und serverseitig durch die

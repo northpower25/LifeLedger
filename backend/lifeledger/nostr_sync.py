@@ -1387,6 +1387,9 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                         "device_epoch": identity.device_epoch,
                     }
                 )
+                _state_set(connection, "pairing_rotation_pending", "1")
+                _state_set(connection, "sync_import_status", "awaiting_remote_manifest")
+                _state_set(connection, "sync_import_manifest_id", "")
             except BaseException:
                 old_path.unlink(missing_ok=True)
                 if archived_path.exists():
@@ -1612,7 +1615,14 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 deps.check_session(connection, session)
                 ensure_tables(connection)
                 persisted = _state_get(connection, "sync_group")
-                if persisted and persisted != request.group_id_hex:
+                rotation_pending = (
+                    _state_get(connection, "pairing_rotation_pending") == "1"
+                )
+                if (
+                    persisted
+                    and persisted != request.group_id_hex
+                    and not rotation_pending
+                ):
                     raise HTTPException(status.HTTP_409_CONFLICT, "sync_group_mismatch")
             result = host("sync.accept_invite", {
                 "group_id_hex": request.group_id_hex,
@@ -1621,7 +1631,11 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             with transaction(db_path) as connection:
                 ensure_tables(connection)
                 persisted = _state_get(connection, "sync_group")
-                if persisted and persisted != request.group_id_hex:
+                if (
+                    persisted
+                    and persisted != request.group_id_hex
+                    and not rotation_pending
+                ):
                     raise HTTPException(status.HTTP_409_CONFLICT, "sync_group_changed")
                 _state_set(connection, "sync_group", request.group_id_hex)
                 _state_set(connection, "sync_mode", "join")
@@ -1635,6 +1649,8 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     result["welcomer_account_id_hex"],
                 )
                 _state_set(connection, "pairing_bootstrap_pending", "1")
+                if rotation_pending:
+                    _state_set(connection, "pairing_rotation_pending", "0")
                 queue_management(connection, session, device_management_event.CAPABILITY, {
                     **local_manifest(), "observed_at": _now(),
                 })
@@ -3311,6 +3327,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                      enrollment_approved_at),
                 )
                 if bootstrap:
+                    _state_set(connection, "pairing_rotation_pending", "0")
                     _state_set(connection, "pairing_bootstrap_pending", "0")
                     _state_set(connection, "pairing_inviter_device_id", event["device_id"])
                     _state_set(connection, "pairing_inviter_device_epoch", event["device_epoch"])
@@ -3351,6 +3368,13 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     _state_set(connection, "sync_import_manifest_id", manifest_id)
                     _state_set(connection, "sync_import_status", "request_sent")
                     _state_set(connection, "sync_import_mode", "FULL")
+                elif resume_anchor:
+                    _state_set(connection, "pairing_rotation_pending", "0")
+                    queue_management(
+                        connection, session, device_management_event.CAPABILITY, {
+                            **local_manifest(), "observed_at": _now(),
+                        }
+                    )
             elif event["kind"] == device_management_event.REVOCATION:
                 now = _now()
                 connection.execute(
@@ -3716,6 +3740,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         summary = {
             "sent": 0, "applied": 0, "conflicts": 0, "ignored": 0, "rejected": 0,
             "rejected_total": 0, "management_sent": 0, "management_applied": 0,
+            "authorization": "AUTHORIZED",
         }
 
         def import_targets(connection: Any, item_type: str, item_id: str) -> list[tuple[str, str]]:
@@ -4240,11 +4265,44 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     "SELECT COUNT(*) AS n FROM nostr_sync_rejections WHERE owner_id = ?",
                     (session.owner_id,),
                 ).fetchone()["n"]
+                summary["authorization"] = management_gate(
+                    connection, session.owner_id
+                )
         except HTTPException as exc:
             with transaction(db_path) as connection:
                 _state_set(connection, "sync_last_error", str(exc.detail))
             raise
         return summary
+
+    def publish_local_revocation(session: Any) -> bool:
+        with transaction(db_path) as connection:
+            ensure_tables(connection)
+            deps.check_session(connection, session)
+            local = connection.execute(
+                "SELECT device_id, device_epoch FROM causal_local_device "
+                "WHERE owner_id = ?", (session.owner_id,)
+            ).fetchone()
+            group = _state_get(connection, "sync_group")
+            if local is None or group is None:
+                return False
+            if management_gate(connection, session.owner_id) != "AUTHORIZED":
+                return False
+            queue_management(
+                connection, session, device_management_event.REVOCATION, {
+                    "target_device_id": local["device_id"],
+                    "target_device_epoch": local["device_epoch"],
+                    "reason": "local_factory_reset",
+                },
+            )
+        result = _sync_once(session)
+        if result["management_sent"] < 1:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "local_revocation_publish_failed",
+            )
+        return True
+
+    app.state.publish_local_revocation = publish_local_revocation
 
     @app.get("/api/v1/nostr/sync/conflicts", tags=["NOSTR"])
     def sync_conflicts(session: SessionDependency, response: Response) -> list[dict[str, Any]]:

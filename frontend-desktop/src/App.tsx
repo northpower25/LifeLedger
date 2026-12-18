@@ -5,6 +5,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { QRCodeSVG } from "qrcode.react";
 import { api, FhirResource } from "./api";
+import { DevicePairing } from "./DevicePairing";
 import { backupAge, backupFilename, backupOverdue, BackupEntry } from "./backup";
 import { createDocumentPreview, DocumentAttachment, DocumentPreview, documentContentType, documentTitleForContentType, getDocumentAttachment, releaseDocumentPreview } from "./documents";
 import { Locale, message } from "./i18n";
@@ -291,6 +292,7 @@ export default function App() {
   const [trustGate, setTrustGate] = useState<"unchecked" | "authorized" | "blocked">("unchecked");
   const [trustError, setTrustError] = useState("");
   const [deviceRevoked, setDeviceRevoked] = useState(false);
+  const [pairingRecoveryOpen, setPairingRecoveryOpen] = useState(false);
   const [patientName, setPatientName] = useState("");
   const [patientPreviousNames, setPatientPreviousNames] = useState("");
   const [patientBirthDate, setPatientBirthDate] = useState("1985-03-10");
@@ -2185,6 +2187,33 @@ export default function App() {
     }
   }
 
+  async function resetLocalDevice() {
+    if (!window.confirm(locale === "de"
+      ? "Diesen LifeLedger-Client vollständig zurücksetzen? Das Gerät wird zuerst im aktiven Nostr/Marmot-Sync gesperrt. Danach werden lokale Daten, Dokumente, Schlüssel und Konfigurationen gelöscht. Dieser Vorgang kann nicht rückgängig gemacht werden."
+      : "Reset this LifeLedger client completely? The device is revoked from the active Nostr/Marmot sync first, then local data, documents, keys and configuration are deleted. This cannot be undone.")) return;
+    setResettingDatabase(true);
+    try {
+      await api("/system/reset-local-device", {
+        method: "POST",
+        body: JSON.stringify({
+          ...(await securityProof()),
+          confirmation: "RESET_LOCAL_CLIENT",
+        }),
+      }, token);
+      clearLocalSession();
+      setRecoveryStatus(locale === "de"
+        ? "Lokaler Client wurde gesperrt und vollständig zurückgesetzt. LifeLedger ist jetzt für eine neue Einrichtung bereit."
+        : "Local client revoked and reset. LifeLedger is ready for a new setup.");
+      setOwnerStatus(await api<OwnerStatus>("/owner/status"));
+    } catch (cause) {
+      setError(locale === "de"
+        ? `Lokaler Reset fehlgeschlagen (${String((cause as Error).message)}).`
+        : `Local reset failed (${String((cause as Error).message)}).`);
+    } finally {
+      setResettingDatabase(false);
+    }
+  }
+
   function clearLocalSession() {
     setToken("");
     setSessionExpiresAt(null);
@@ -2495,11 +2524,55 @@ export default function App() {
           <button type="button" onClick={() => void verifyTrustBeforeData(token)}>
             {locale === "de" ? "Geräteprüfung erneut versuchen" : "Retry device verification"}
           </button>
+          {deviceRevoked && <button type="button" onClick={() => setPairingRecoveryOpen(true)}>
+            {locale === "de"
+              ? "Gerät mit neuer Epoche erneut koppeln"
+              : "Pair device again with a new epoch"}
+          </button>}
           {deviceRevoked && <button type="button" className="danger" onClick={() => void eraseRevokedDevice()}>
             {locale === "de" ? "Lokale Daten des widerrufenen Geräts unbrauchbar machen" : "Destroy data of revoked device"}
           </button>}
         </section>
       )}
+        {token && pairingRecoveryOpen && <dialog open className="wizard-dialog pairing-dialog">
+          <header className="dialog-header">
+            <div>
+              <p className="eyebrow">LifeLedger Sync</p>
+              <h2>{locale === "de" ? "Gerät neu koppeln" : "Pair device again"}</h2>
+            </div>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label={locale === "de" ? "Schließen" : "Close"}
+              onClick={() => setPairingRecoveryOpen(false)}
+            >×</button>
+          </header>
+          <div className="dialog-body">
+            <DevicePairing
+              locale={locale}
+              token={token}
+              securityProof={securityProof}
+              reauthFields={<>
+                {sessionMethod !== "windows" && <label>
+                  {text(sessionMethod === "recovery" ? "recoveryLogin" : "currentPassword")}
+                  <PasswordInput normalize value={securityPassword}
+                    onChange={setSecurityPassword}
+                    errorMessage={text("passwordLengthError")} />
+                </label>}
+                {(ownerStatus?.mfa_policy === "totp"
+                  || ownerStatus?.mfa_policy === "passkey_totp"
+                  || (ownerStatus?.mfa_policy === "passkey_totp_any" && loginSecondFactor === "totp")) &&
+                  <label>{text("freshTotp")}
+                    <input inputMode="numeric" pattern="[0-9]{6}" value={securityCode}
+                      onChange={(event) => setSecurityCode(event.target.value)} />
+                  </label>}
+              </>}
+              onPaired={async () => {
+                await verifyTrustBeforeData(token);
+              }}
+            />
+          </div>
+        </dialog>}
       {!token && trustError && <p className="warning recoverable-warning" role="status">{trustError}</p>}
       {token && authenticationAuditWarning && <p className="warning" role="alert">{text("authenticationAuditWarning")}</p>}
       {token && trustGate === "authorized" && <SyncWorker token={token} locale={locale} manualChanges={manualSyncChanges} refresh={async () => {
@@ -2730,6 +2803,16 @@ export default function App() {
                     )}
                   </>
                 )} />
+              </details>
+              <details className="settings-group">
+                <summary>{locale === "de" ? "Lokalen Client zurücksetzen" : "Reset local client"}</summary>
+                <p className="warning">{locale === "de"
+                  ? "Meldet dieses Gerät am aktiven Sync ab und löscht anschließend lokal Datenbank, Dokumente, Identität und Sync-Konfiguration. Falls die Sperrnachricht nicht veröffentlicht werden kann, bleibt der Reset unverändert gesperrt und löscht nichts."
+                  : "Revokes this device from the active sync, then deletes the local database, documents, identity and sync configuration. If the revocation cannot be published, the reset is blocked and nothing is deleted."}</p>
+                <button type="button" className="danger" disabled={resettingDatabase}
+                  onClick={() => void resetLocalDevice()}>
+                  {locale === "de" ? "Client gesperrt zurücksetzen" : "Revoke and reset client"}
+                </button>
               </details>
 
               <details className="settings-group">

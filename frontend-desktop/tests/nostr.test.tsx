@@ -184,7 +184,8 @@ test("configures encrypted Nostr document size after fresh authentication", asyn
 });
 
 test("pairing QR invitation uses short security code without nsec export", async () => {
-  setup(true);
+  const onSyncApplied = vi.fn();
+  setup(true, false, onSyncApplied);
   const original = mocks.api.getMockImplementation()!;
   const offer = {
     version: 1, nonce: "a".repeat(32), npub: "npub1other",
@@ -226,6 +227,7 @@ test("pairing QR invitation uses short security code without nsec export", async
     expect(body.fingerprint).toBe(offer.fingerprint);
     expect(JSON.stringify(body)).not.toContain("nsec");
   });
+  expect(onSyncApplied).toHaveBeenCalled();
 });
 
 test("requires the inviting device code before accepting an invitation", async () => {

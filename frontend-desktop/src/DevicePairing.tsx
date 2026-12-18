@@ -58,7 +58,14 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
           setStep("scan");
           void api<PairingOffer>("/nostr/pairing/offer", {
             method: "POST", body: JSON.stringify({ creator: false }),
-          }, token).then(setOffer).catch(() => undefined);
+          }, token).then(setOffer).catch((cause) => {
+            const code = String((cause as Error).message);
+            if (code === "device_epoch_revoked" || code === "device_authorization_revoked") {
+              setPurpose("join");
+              setStep("show");
+              setRotateRequired(true);
+            }
+          });
         } else if (status.identity_configured) {
           setPurpose("choose");
         }
@@ -126,6 +133,7 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
       setRotateRequired(false);
       setIdentityReady(true);
       await createOffer();
+      await onPaired();
     } catch (cause) {
       setError(String((cause as Error).message));
     } finally {
@@ -149,6 +157,30 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
       setError(String((cause as Error).message));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function settlePairingSync() {
+    let idleRuns = 0;
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      try {
+        const result = await api<{
+          applied: number; management_applied: number; authorization?: string;
+        }>("/nostr/sync/run", { method: "POST" }, token);
+        await onPaired();
+        if (
+          result.authorization === "AUTHORIZED"
+          && (result.applied > 0 || result.management_applied > 0)
+        ) {
+          break;
+        }
+        idleRuns = (result.applied || result.management_applied) ? 0 : idleRuns + 1;
+        if (idleRuns >= 2) break;
+      } catch (cause) {
+        const code = String((cause as Error).message);
+        if (code !== "sync_in_progress") throw cause;
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 500));
     }
   }
 
@@ -254,7 +286,7 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
           method: "POST",
           body: JSON.stringify({ mode: "create", group_id_hex: invited.group_id_hex }),
         }, token);
-        await onPaired();
+        await settlePairingSync();
         setSentInvite(true);
         setStep("scan");
       }
@@ -419,6 +451,7 @@ export function DevicePairing({ locale, token, securityProof, reauthFields, onPa
             method: "POST",
             body: JSON.stringify({ mode: "join", group_id_hex: invite.group_id_hex }),
           }, token);
+          await settlePairingSync();
           await refreshInvites();
           setInviterCode("");
         })()}>{de ? "Einladung annehmen" : "Accept invitation"}</button>
