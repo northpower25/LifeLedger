@@ -520,6 +520,15 @@ export default function App() {
   }, [token]);
 
   useEffect(() => {
+    if (!token || trustGate !== "blocked" || !deviceRevoked) return;
+    const timer = window.setInterval(
+      () => void verifyTrustBeforeData(token),
+      15_000,
+    );
+    return () => window.clearInterval(timer);
+  }, [token, trustGate, deviceRevoked]);
+
+  useEffect(() => {
     if (!token) return;
     const expired = async () => {
       clearLocalSession();
@@ -824,20 +833,31 @@ export default function App() {
   async function verifyTrustBeforeData(sessionToken: string) {
     setTrustGate("unchecked");
     setTrustError("");
+    let revokedDetected = false;
     try {
+      const gate = await api<{ status?: string }>(
+        "/nostr/causal/management-gate", {}, sessionToken,
+      ).catch(() => null);
+      if (gate?.status === "REVOKED") {
+        revokedDetected = true;
+        setDeviceRevoked(true);
+        await api<{ authorization?: string }>(
+          "/nostr/sync/run", { method: "POST" }, sessionToken,
+        )
+          .then((result) => {
+            if (result.authorization !== "AUTHORIZED") {
+              setTrustGate("blocked");
+              setTrustError(locale === "de"
+                ? "Dieses Gerät ist widerrufen. Der Eventbus wird auf eine noch nicht zugestellte Wiederfreigabe geprüft."
+                : "This device is revoked. The event bus is checked for a pending restoration.");
+              throw new Error("device_authorization_revoked");
+            }
+          });
+      }
       const syncStatus = await api<{
         sync?: { enabled: boolean; import_status: string | null };
       }>("/nostr/status", {}, sessionToken);
       if (syncStatus.sync?.enabled) {
-        const gate = await api<{ status: string }>("/nostr/causal/management-gate", {}, sessionToken);
-        if (gate.status === "REVOKED") {
-          setDeviceRevoked(true);
-          setTrustGate("blocked");
-          setTrustError(locale === "de"
-            ? "Dieses Gerät ist widerrufen. Gesundheitsdaten werden nicht angezeigt. Bitte Recovery oder eine neue leere Datenbank verwenden."
-            : "This device is revoked. Health data remains hidden. Start recovery or create a new empty database.");
-          return false;
-        }
         if (syncStatus.sync.import_status !== "confirmation_required") {
           await api("/nostr/sync/run", { method: "POST" }, sessionToken);
         }
@@ -849,9 +869,15 @@ export default function App() {
       return true;
     } catch (cause) {
       setTrustGate("blocked");
+      setDeviceRevoked(
+        String((cause as Error).message).includes("device_authorization_revoked")
+        || revokedDetected
+      );
       setTrustError(locale === "de"
-        ? `Geräteberechtigung konnte nicht online bestätigt werden (${String((cause as Error).message)}). Daten bleiben gesperrt; bitte Synchronisation erneut prüfen.`
-        : `Device authorization could not be verified online (${String((cause as Error).message)}). Data remains locked; retry synchronization.`);
+        ? revokedDetected
+          ? "Dieses Gerät ist widerrufen. Die Gesundheitsdaten bleiben lokal gesperrt. Du kannst auf eine Wiederfreigabe warten, dich erneut koppeln oder den lokalen Client zurücksetzen."
+          : `Geräteberechtigung konnte nicht online bestätigt werden (${String((cause as Error).message)}). Daten bleiben gesperrt.`
+        : `Device authorization could not be verified (${String((cause as Error).message)}). Data remains locked.`);
       return false;
     }
   }

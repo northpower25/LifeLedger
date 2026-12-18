@@ -890,7 +890,9 @@ def test_revocation_replicates_and_incompatible_capability_fails_closed(tmp_path
         [(item["reason"], item["event_kind"])
          for item in b.get("/api/v1/nostr/sync/rejections").json()], chains,
     )
-    assert b.post("/api/v1/nostr/sync/run").status_code == 403
+    recovery_poll = b.post("/api/v1/nostr/sync/run")
+    assert recovery_poll.status_code == 200
+    assert recovery_poll.json()["authorization"] == "REVOKED"
 
     compatible = a.get("/api/v1/nostr/capabilities").json()
     assert compatible["local"]["app_version"]
@@ -1157,6 +1159,62 @@ def test_received_revocation_persists_marker_and_only_then_allows_wipe(tmp_path)
     assert not Path(revoked.app.state.database_path).exists()
     assert not Path(f"{revoked.app.state.database_path}.blobs").exists()
     assert not Path(f"{revoked.app.state.database_path}.marmot").exists()
+
+
+def test_revoked_device_restores_when_owner_revokes_the_revocation(tmp_path):
+    owner, revoked = make_device(tmp_path, "restore-owner"), make_device(
+        tmp_path, "restore-target"
+    )
+    owner.post("/api/v1/nostr/identity/create", json=GOOD)
+    identities = enable_causal_devices(owner, revoked)
+    target = identities[1]
+    owner.post("/api/v1/nostr/sync/enable", json={"mode": "create"})
+    group_id = owner.get("/api/v1/nostr/status").json()["sync"]["group_id"]
+    revoked.post("/api/v1/nostr/sync/enable", json={
+        "mode": "join", "group_id_hex": group_id,
+    })
+    assert owner.post("/api/v1/nostr/causal/devices/revoke", json={
+        **GOOD, "device_id": target["device_id"],
+        "device_epoch": target["device_epoch"],
+    }).status_code == 200
+    owner.post("/api/v1/nostr/sync/run")
+    assert revoked.post(
+        "/api/v1/nostr/sync/run"
+    ).json()["authorization"] == "REVOKED"
+    assert revoked.get("/api/v1/patients").status_code == 403
+
+    restored = owner.post("/api/v1/nostr/causal/devices/restore", json={
+        **GOOD, "device_id": target["device_id"],
+        "device_epoch": target["device_epoch"],
+    })
+    assert restored.status_code == 200, restored.text
+    assert owner.post("/api/v1/nostr/sync/run").status_code == 200
+    received = revoked.post("/api/v1/nostr/sync/run")
+    assert received.status_code == 200, received.text
+    assert received.json()["authorization"] == "AUTHORIZED"
+    assert received.json()["management_applied"] == 1
+    assert revoked.get("/api/v1/patients").status_code == 200
+    assert not Path(
+        f"{revoked.app.state.database_path}.revocation.json"
+    ).exists()
+
+
+def test_unrecognized_transport_container_is_ignored_not_rejected(tmp_path):
+    client = make_device(tmp_path, "transport-only")
+    client.post("/api/v1/nostr/identity/create", json=GOOD)
+    enable_causal_devices(client)
+    enable_sync(client)
+    bus = Path(os.environ["FAKE_MARMOT_BUS"])
+    with bus.open("a") as handle:
+        handle.write(json.dumps({
+            "from": "transport",
+            "plaintext": json.dumps({"transport_state": "internal"}),
+        }) + "\n")
+    result = client.post("/api/v1/nostr/sync/run")
+    assert result.status_code == 200, result.text
+    assert result.json()["rejected"] == 0
+    assert result.json()["ignored"] == 1
+    assert client.get("/api/v1/nostr/sync/rejections").json() == []
 
 
 def test_local_client_reset_publishes_revocation_before_wipe(tmp_path):

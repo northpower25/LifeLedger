@@ -134,6 +134,13 @@ werden bei diesem Resume-Lauf ab dem ältesten Fehler erneut ausgewertet.
   React-Zustand darf diesen ausdrücklich autorisierten Folgeaufruf nicht wieder
   als widerrufen sperren. Ohne vorherige Rotation bleibt die QR-Erzeugung für
   die widerrufene Epoch weiterhin blockiert.
+- Alternativ kann ein weiterhin gekoppeltes Gerät auf der Geräteliste ein
+  widerrufenes Gerät mit derselben Geräte-Epoch wieder freigeben. Das erzeugt
+  ein signiertes `lifeledger.device.restored.v1`. Das gesperrte Zielgerät darf
+  im Recovery-Modus ausschließlich solche Wiederfreigaben lesen, nicht senden
+  oder Patientendaten anwenden. Nach erfolgreichem Empfang werden Tombstone und
+  lokaler Revocation-Marker entfernt; die vorhandenen verschlüsselten lokalen
+  Daten bleiben erhalten und der normale Workspace öffnet wieder.
 - Der initiale Austausch wird direkt nach Annahme beziehungsweise Einladung
   bis zum Zustand `completed` angestoßen. Der Bootstrap-Empfänger sortiert
   ausschließlich für diesen kurzen Zustand ein signiertes Enrollment vor

@@ -167,6 +167,16 @@ export function CausalDevices({
           }
         }}>⛓</button>}
       {!isLocal && device.status === "revoked" &&
+        <button type="button" className="icon-button" title={de ? "Gerät wieder freigeben" : "Restore device approval"} aria-label={de ? "Entkoppeltes Gerät wieder freigeben" : "Restore revoked device approval"} disabled={busy} onClick={() => {
+          if (window.confirm(de
+            ? "Dieses Gerät und diese Geräte-Epoch wieder freigeben? Das Gerät erhält erst nach erfolgreicher Zustellung wieder Zugriff."
+            : "Restore this device and epoch? Access returns only after successful delivery.")) {
+            void perform("devices/restore", {
+              device_id: device.device_id, device_epoch: device.device_epoch,
+            });
+          }
+        }}>↻</button>}
+      {!isLocal && device.status === "revoked" &&
         <button type="button" className="icon-button" title={de ? "Aus Liste ausblenden" : "Hide from list"} aria-label={de ? "Entkoppeltes Gerät ausblenden" : "Hide revoked device"} disabled={busy} onClick={() => {
           if (window.confirm(de ? "Dieses entkoppelte Gerät nur aus der Geräteliste ausblenden? Die Widerrufsinformation bleibt erhalten." : "Hide this revoked device from the list only? Revocation data remains retained.")) {
             void perform("devices/hide", {

@@ -750,6 +750,10 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         device_epoch: Annotated[str, StringConstraints(min_length=36, max_length=36)]
         label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
 
+    class CausalDeviceRestore(ReauthBase):
+        device_id: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+        device_epoch: Annotated[str, StringConstraints(min_length=36, max_length=36)]
+
     class SyncEnable(BaseModel):
         model_config = ConfigDict(extra="forbid")
         mode: Annotated[str, StringConstraints(pattern=r"^(create|join)$")]
@@ -1593,6 +1597,38 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             "manifest_id": manifest_id,
             "invite": invited,
         }
+
+    @app.post("/api/v1/nostr/causal/devices/restore", tags=["NOSTR"])
+    def causal_device_restore(
+        request: CausalDeviceRestore, session: SessionDependency
+    ) -> dict[str, str]:
+        reauth(session, request)
+        with transaction(db_path) as connection:
+            ensure_tables(connection)
+            deps.check_session(connection, session)
+            row = connection.execute(
+                "SELECT status, revoked_at FROM causal_device_approvals "
+                "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
+                (session.owner_id, request.device_id, request.device_epoch),
+            ).fetchone()
+            if row is None or row["status"] != "revoked":
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "device_not_revoked"
+                )
+            envelope = queue_management(
+                connection, session, device_management_event.RESTORATION, {
+                    "target_device_id": request.device_id,
+                    "target_device_epoch": request.device_epoch,
+                    "reason": "owner_restored",
+                },
+            )
+            diagnostic(
+                "pairing.restore.queued",
+                target_device_id=request.device_id,
+                target_device_epoch=request.device_epoch,
+                sequence=envelope["event"]["sequence"],
+            )
+        return {"status": "restore_queued"}
 
     @app.get("/api/v1/nostr/pairing/invites", tags=["NOSTR"])
     def pairing_invites(session: SessionDependency, response: Response) -> dict[str, Any]:
@@ -2795,7 +2831,8 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
 
     @app.post("/api/v1/nostr/sync/run", tags=["NOSTR"])
     def sync_run(session: SessionDependency) -> dict[str, Any]:
-        authorize(session)
+        with transaction(db_path) as connection:
+            deps.check_pairing_session(connection, session)
         if not run_lock.acquire(blocking=False):
             raise HTTPException(status.HTTP_409_CONFLICT, "sync_in_progress")
         try:
@@ -3591,6 +3628,35 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                         db_path, session.owner_id, local["device_id"],
                         local["device_epoch"], event["event_id"], digest, now,
                     )
+            elif event["kind"] == device_management_event.RESTORATION:
+                local = connection.execute(
+                    "SELECT device_id, device_epoch FROM causal_local_device "
+                    "WHERE owner_id = ?", (session.owner_id,)
+                ).fetchone()
+                connection.execute(
+                    "UPDATE causal_device_approvals SET status = 'approved', "
+                    "revoked_at = NULL, approved_at = ? WHERE owner_id = ? "
+                    "AND device_id = ? AND device_epoch = ?",
+                    (event["created_at"], session.owner_id,
+                     payload["target_device_id"], payload["target_device_epoch"]),
+                )
+                connection.execute(
+                    "DELETE FROM causal_authorization_tombstones "
+                    "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
+                    (session.owner_id, payload["target_device_id"],
+                     payload["target_device_epoch"]),
+                )
+                if (
+                    local
+                    and local["device_id"] == payload["target_device_id"]
+                    and local["device_epoch"] == payload["target_device_epoch"]
+                ):
+                    revocation_marker_path(db_path).unlink(missing_ok=True)
+                    diagnostic(
+                        "pairing.restore.applied_local",
+                        target_device_id=payload["target_device_id"],
+                        target_device_epoch=payload["target_device_epoch"],
+                    )
             elif event["kind"] == device_management_event.CAPABILITY:
                 connection.execute(
                     "UPDATE causal_device_approvals SET capabilities = ?, last_seen_at = ? "
@@ -3904,33 +3970,93 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             ensure_tables(connection)
             if _state_get(connection, "sync_enabled") != "1":
                 raise HTTPException(status.HTTP_409_CONFLICT, "sync_not_enabled")
-            if management_gate(connection, session.owner_id) != "AUTHORIZED":
-                raise HTTPException(status.HTTP_403_FORBIDDEN, "device_authorization_revoked")
-            import_ready = _state_get(connection, "sync_import_status") in {
-                "queued", "completed"
+            authorization = management_gate(connection, session.owner_id)
+            if authorization != "AUTHORIZED":
+                group = _state_get(connection, "sync_group")
+                cursor = int(_state_get(connection, "sync_cursor") or 0)
+                if group is None:
+                    raise HTTPException(
+                        status.HTTP_403_FORBIDDEN,
+                        "device_authorization_revoked",
+                    )
+                recovery_group = group
+                recovery_cursor = cursor
+                recovery_only = True
+            else:
+                recovery_only = False
+            if not recovery_only:
+                import_ready = _state_get(connection, "sync_import_status") in {
+                    "queued", "completed"
+                }
+                compatible_active_devices(connection, session.owner_id)
+                group = _state_get(connection, "sync_group")
+                cursor = int(_state_get(connection, "sync_cursor") or 0)
+                pairing_replay_from = _state_get(connection, "pairing_replay_from")
+                if pairing_replay_from:
+                    cursor = min(cursor, int(pairing_replay_from))
+                consumed_pairing_replay = bool(pairing_replay_from)
+                if _state_get(connection, "pairing_bootstrap_pending") == "1":
+                    replay_from = _state_get(connection, "pairing_bootstrap_replay_from")
+                    if replay_from is None:
+                        first_rejection = connection.execute(
+                            "SELECT MIN(insert_order) AS n FROM nostr_sync_rejections "
+                            "WHERE owner_id = ? AND group_id = ?",
+                            (session.owner_id, group),
+                        ).fetchone()["n"]
+                        if first_rejection:
+                            replay_from = str(first_rejection - 1)
+                            _state_set(
+                                connection, "pairing_bootstrap_replay_from", replay_from
+                            )
+                    if replay_from:
+                        cursor = min(cursor, int(replay_from))
+        if recovery_only:
+            messages = host(
+                "sync.poll",
+                {"group_id_hex": recovery_group, "after": recovery_cursor},
+            )["messages"]
+            newest = recovery_cursor
+            applied = 0
+            for message in messages:
+                message_order = int(message.get("insert_order", 0))
+                newest = max(newest, message_order)
+                if message.get("direction") == "sent":
+                    continue
+                try:
+                    envelope = json.loads(message["plaintext"])
+                    if (
+                        not isinstance(envelope, dict)
+                        or envelope.get("event", {}).get("kind")
+                        != device_management_event.RESTORATION
+                    ):
+                        continue
+                    if apply_management(
+                        session, envelope,
+                        marmot_sender=str(message.get("sender") or ""),
+                    ) == "accepted":
+                        applied += 1
+                except (ValueError, KeyError, TypeError, PermissionError):
+                    continue
+            with transaction(db_path) as recovery_connection:
+                _state_set(recovery_connection, "sync_cursor", str(newest))
+                restored = management_gate(
+                    recovery_connection, session.owner_id
+                )
+                import_status = _state_get(
+                    recovery_connection, "sync_import_status"
+                )
+            return {
+                "sent": 0,
+                "applied": 0,
+                "conflicts": 0,
+                "ignored": len(messages) - applied,
+                "rejected": 0,
+                "rejected_total": 0,
+                "management_sent": 0,
+                "management_applied": applied,
+                "authorization": restored,
+                "import_status": import_status,
             }
-            compatible_active_devices(connection, session.owner_id)
-            group = _state_get(connection, "sync_group")
-            cursor = int(_state_get(connection, "sync_cursor") or 0)
-            pairing_replay_from = _state_get(connection, "pairing_replay_from")
-            if pairing_replay_from:
-                cursor = min(cursor, int(pairing_replay_from))
-            consumed_pairing_replay = bool(pairing_replay_from)
-            if _state_get(connection, "pairing_bootstrap_pending") == "1":
-                replay_from = _state_get(connection, "pairing_bootstrap_replay_from")
-                if replay_from is None:
-                    first_rejection = connection.execute(
-                        "SELECT MIN(insert_order) AS n FROM nostr_sync_rejections "
-                        "WHERE owner_id = ? AND group_id = ?",
-                        (session.owner_id, group),
-                    ).fetchone()["n"]
-                    if first_rejection:
-                        replay_from = str(first_rejection - 1)
-                        _state_set(
-                            connection, "pairing_bootstrap_replay_from", replay_from
-                        )
-                if replay_from:
-                    cursor = min(cursor, int(replay_from))
         summary = {
             "sent": 0, "applied": 0, "conflicts": 0, "ignored": 0, "rejected": 0,
             "rejected_total": 0, "management_sent": 0, "management_applied": 0,
@@ -3974,6 +4100,23 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                         "UPDATE nostr_management_outbox SET sent_at = ? WHERE event_id = ?",
                         (_now(), row["event_id"]),
                     )
+                    sent_event = envelope.get("event", {})
+                    if (
+                        sent_event.get("kind")
+                        == device_management_event.RESTORATION
+                    ):
+                        sent_payload = sent_event["payload"]
+                        connection.execute(
+                            "UPDATE causal_device_approvals "
+                            "SET status = 'approved', revoked_at = NULL, "
+                            "approved_at = ? WHERE owner_id = ? "
+                            "AND device_id = ? AND device_epoch = ?",
+                            (
+                                _now(), session.owner_id,
+                                sent_payload["target_device_id"],
+                                sent_payload["target_device_epoch"],
+                            ),
+                        )
                 summary["management_sent"] += 1
             with transaction(db_path) as connection:
                 pending_removals = connection.execute(
@@ -4191,6 +4334,22 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 try:
                     text = message["plaintext"]
                     event = json.loads(text)
+                    if (
+                        not isinstance(event, dict)
+                        or (
+                            "kind" not in event
+                            and "v" not in event
+                            and "event" not in event
+                            and "payload" not in event
+                        )
+                    ):
+                        diagnostic(
+                            "sync.event.ignored_unrecognized",
+                            message_order=message_order,
+                            keys=sorted(event) if isinstance(event, dict) else [],
+                        )
+                        summary["ignored"] += 1
+                        continue
                     management_event = (
                         isinstance(event, dict)
                         and isinstance(event.get("event"), dict)

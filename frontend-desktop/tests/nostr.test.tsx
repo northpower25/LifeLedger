@@ -392,6 +392,50 @@ test("revoking another device asks for confirmation and fresh proof", async () =
   confirm.mockRestore();
 });
 
+test("restores a revoked device from the connected device list", async () => {
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  const proof = setup(true);
+  const original = mocks.api.getMockImplementation()!;
+  mocks.api.mockImplementation(async (path: string, options?: RequestInit) => {
+    if (path === "/nostr/causal/devices") return {
+      local: {
+        device_id: "a".repeat(64),
+        device_epoch: "00000000-0000-4000-8000-000000000001",
+        fingerprint: "f".repeat(64),
+      },
+      devices: [{
+        device_id: "b".repeat(64),
+        device_epoch: "00000000-0000-4000-8000-000000000002",
+        fingerprint: "e".repeat(64),
+        label: "Zweiter Rechner",
+        status: "revoked",
+        created_at: "2026-01-01T00:00:00Z",
+        approved_at: "2026-01-01T00:00:00Z",
+        revoked_at: "2026-01-02T00:00:00Z",
+        last_seen_at: "2026-01-02T00:00:00Z",
+        capabilities: null,
+      }],
+    };
+    return original(path, options);
+  });
+  fireEvent.click(await screen.findByRole("button", {
+    name: "Entkoppeltes Gerät wieder freigeben",
+  }));
+  await waitFor(() => {
+    const request = mocks.api.mock.calls.find(
+      ([path]) => path === "/nostr/causal/devices/restore",
+    );
+    expect(request).toBeTruthy();
+    expect(JSON.parse(request![1].body)).toMatchObject({
+      password: "pw", code: "123456",
+      device_id: "b".repeat(64),
+      device_epoch: "00000000-0000-4000-8000-000000000002",
+    });
+  });
+  expect(proof).toHaveBeenCalled();
+  confirm.mockRestore();
+});
+
 test("creates a QR immediately after rotating a revoked pairing epoch", async () => {
   let offerAttempts = 0;
   mocks.api.mockImplementation(async (path: string) => {

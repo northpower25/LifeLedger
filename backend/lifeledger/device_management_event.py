@@ -17,13 +17,14 @@ HASH = re.compile(r"^[0-9a-f]{64}$")
 SIGNATURE = re.compile(r"^[0-9a-f]{128}$")
 ENROLLMENT = "lifeledger.device.enrolled.v1"
 REVOCATION = "lifeledger.device.revoked.v1"
+RESTORATION = "lifeledger.device.restored.v1"
 CAPABILITY = "lifeledger.device.capabilities.v1"
 IMPORT_MANIFEST = "lifeledger.sync.import-manifest.v1"
 IMPORT_DECISION = "lifeledger.sync.import-decision.v1"
 IMPORT_REQUEST = "lifeledger.sync.import-request.v1"
 IMPORT_RESOURCE = "lifeledger.sync.import-resource.v1"
 KINDS = {
-    ENROLLMENT, REVOCATION, CAPABILITY, IMPORT_MANIFEST, IMPORT_DECISION,
+    ENROLLMENT, REVOCATION, RESTORATION, CAPABILITY, IMPORT_MANIFEST, IMPORT_DECISION,
     IMPORT_REQUEST, IMPORT_RESOURCE,
 }
 FIELDS = {
@@ -79,7 +80,7 @@ def canonical(event: Any) -> bytes:
             )
         ):
             raise ValueError("invalid enrollment payload")
-    elif kind == REVOCATION:
+    elif kind in {REVOCATION, RESTORATION}:
         if set(payload) != {"target_device_id", "target_device_epoch", "reason"}:
             raise ValueError("invalid revocation payload")
         if (
