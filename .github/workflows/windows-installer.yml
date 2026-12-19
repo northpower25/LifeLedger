@@ -42,9 +42,6 @@ jobs:
           export PATH="/c/Strawberry/perl/bin:/c/Program Files/NASM:$PATH"
           perl -e 'use Locale::Maketext::Simple; print "Native Perl ready\n"'
           ./backend/marmot-host/build.sh marmot-mdk test
-          mkdir -p frontend-desktop/src-tauri/binaries/lifeledger-api
-          cp marmot-mdk/target/release/lifeledger-marmot-host.exe \
-            frontend-desktop/src-tauri/binaries/lifeledger-api/
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
@@ -67,6 +64,12 @@ jobs:
           python backend/scripts/test_sqlcipher_large_database.py --size-mib 8
       - name: Build Windows API sidecar
         run: ./backend/scripts/build_windows_sidecar.ps1
+      - name: Stage Marmot host after sidecar build
+        if: inputs.include_marmot
+        shell: bash
+        run: |
+          cp marmot-mdk/target/release/lifeledger-marmot-host.exe \
+            frontend-desktop/src-tauri/binaries/lifeledger-api/
       - name: Test packaged sidecar TLS and process identity
         run: |
           $env:LIFELEDGER_TEST_SIDECAR = "$PWD/frontend-desktop/src-tauri/binaries/lifeledger-api/lifeledger-api.exe"
