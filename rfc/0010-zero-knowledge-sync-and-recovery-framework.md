@@ -6,7 +6,6 @@
 Depends On: RFC-0002 Platform Core Architecture  
 Depends On: RFC-0003 Identity & Consent Framework  
 Depends On: RFC-0005 Event Bus Architecture  
-Depends On: RFC-0008 Family & Delegation Model
 
 Blocks:
 - Local + Zero Knowledge Sync
@@ -44,6 +43,41 @@ können.
 Zero-Knowledge-Sync ist eine optionale Erweiterung.
 
 Der lokale Betrieb bleibt vollständig funktionsfähig und benötigt keinen Cloud-Dienst. Dies folgt den Plattformprinzipien der Roadmaps und Deployment-Szenarien.
+
+## Phase-1-Geltungsbereich
+
+Dieses RFC beschreibt in der ersten Umsetzungsphase ausschließlich:
+
+```text
+Device Pairing
+Device Revocation
+Device Recovery
+Device Sync
+Device History
+```
+
+für mehrere eigene Geräte desselben Besitzers. Windows Desktop/Laptop,
+Android, iPhone, Tablet und Web Client sind gleichberechtigte Zielgeräte.
+
+Familienrollen, Delegationen, Betreuer-, Pflege-, Arzt-, Notfall- und sonstige
+Drittzugriffe sind nicht Bestandteil dieses RFC. Diese `Sharing`-Fälle werden
+separat in [RFC-0020](0020-health-data-sharing-and-delegation.md) behandelt,
+nachdem ein stabiler Multi-Device-Betrieb nachgewiesen ist.
+
+`Device Trust` bedeutet ausschließlich, dass ein Gerät als eigenes Gerät
+desselben Owners zugelassen wurde. Device Trust erzeugt keinen Consent,
+keine Familienrolle und keine Capability gegenüber einer anderen Person.
+
+Der Pairing-Ablauf dient nur der Gerätevertrauensbildung. Der Benutzer
+konfiguriert dabei weder Rollen noch Delegationen, Capabilities oder
+Datenbereiche. Für eigene Geräte gilt eine einheitliche Owner-Berechtigung;
+eine spätere Ressourcengranularität ist Teil von Sharing und nicht des
+Pairing-Modells.
+
+Beim Initialimport werden ausschließlich zwei Entscheidungen angeboten:
+vollständiger Bestand oder nur neue Daten ab jetzt. Neue Dokumente werden
+nach aktiviertem Device Trust automatisch synchronisiert; historische
+Dokumente gehören ausschließlich zum gewählten Vollimport.
 
 ### NOSTR-/Marmot-Transport (Entwurf)
 
@@ -652,14 +686,29 @@ Keine Dateinamen oder Klartext-Hashes
 
 ## 23. Consent Integration
 
-Synchronisation erzeugt keine Sonderrechte.
+Synchronisation erzeugt keinen Consent. Device Pairing erzeugt nur Device
+Trust für eigene Geräte.
 
 ---
 
-Pflichtpfad:
+Pflichtpfad für eigene Geräte:
 
 ```text
-Identity
+Owner
+
+↓
+
+Device Trust
+
+↓
+
+Owner Data Access
+```
+
+Spätere Freigaben an Dritte verwenden einen getrennten Pflichtpfad:
+
+```text
+Owner
 
 ↓
 
@@ -667,22 +716,26 @@ Consent
 
 ↓
 
-Capability
+Third-Party Capability
 
 ↓
 
-Data Access
+Delegated Data Access
 ```
 
 ---
 
-## 24. Family Modell Integration
+## 24. Externe Sharing-Integration
 
-Gemäß RFC-0008.
+Dieses RFC synchronisiert keine Familien-, Betreuer- oder Arztfreigaben.
+Externe Freigaben folgen künftig [RFC-0020](0020-health-data-sharing-and-delegation.md)
+und bauen auf einem vorhandenen, stabilen Multi-Device-System auf.
 
 ---
 
-Freigaben werden synchronisiert.
+Falls ein späteres RFC Sharing-Events definiert, dürfen sie nur als eigene,
+separat autorisierte Vertragsfamilie transportiert werden. Device Sync darf
+diese Events weder erzeugen noch implizit in Device Trust umwandeln.
 
 ---
 
@@ -809,7 +862,7 @@ Cloud Pflicht
 ### Phase 1
 
 ```text
-Single User Sync
+Own-Device Sync for one owner
 ```
 
 ---
@@ -818,6 +871,7 @@ Single User Sync
 
 ```text
 Family Sync
+nach RFC-0020
 ```
 
 ---

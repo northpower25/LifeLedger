@@ -28,6 +28,7 @@ Current platform proposals include:
 - [RFC-0017: Event Schemas & Messaging Contracts](0017-event-schemas-and-messaging-contracts.md)
 - [RFC-0018: Identity & Consent APIs](0018-identity-and-consent-apis.md)
 - [RFC-0019: Plugin APIs & SDK Contracts](0019-plugin-apis-and-sdk-contracts.md)
+- [RFC-0020: Health Data Sharing & Delegation](0020-health-data-sharing-and-delegation.md)
 - [RFC-0021: Kausale Versionierung und Zeitnachweise](0021-causal-versioning-and-time-evidence.md)
 
 The RFCs remain drafts, not accepted architecture or evidence of implemented
