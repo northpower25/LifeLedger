@@ -1688,7 +1688,8 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             _state_set(connection, "sync_group", group_id)
             _state_set(connection, "sync_mode", "create")
             existing = connection.execute(
-                "SELECT 1 FROM causal_device_approvals WHERE owner_id = ? "
+                "SELECT status, hidden_at FROM causal_device_approvals "
+                "WHERE owner_id = ? "
                 "AND device_id = ? AND device_epoch = ?",
                 (session.owner_id, offer.device_id, offer.device_epoch),
             ).fetchone()
@@ -1700,6 +1701,30 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     (session.owner_id, offer.device_id, offer.device_epoch,
                      request.label, request.approval, _now(),
                      _now() if request.approval == "approved" else ""),
+                )
+            else:
+                connection.execute(
+                    "UPDATE causal_device_approvals "
+                    "SET label = ?, status = ?, approved_at = ?, "
+                    "revoked_at = NULL, hidden_at = NULL "
+                    "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
+                    (
+                        request.label,
+                        request.approval,
+                        _now() if request.approval == "approved" else "",
+                        session.owner_id,
+                        offer.device_id,
+                        offer.device_epoch,
+                    ),
+                )
+                connection.execute(
+                    "DELETE FROM causal_authorization_tombstones "
+                    "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
+                    (
+                        session.owner_id,
+                        offer.device_id,
+                        offer.device_epoch,
+                    ),
                 )
             _state_set(
                 connection,

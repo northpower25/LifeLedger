@@ -1651,6 +1651,129 @@ def test_pairing_resumes_when_marmot_already_has_member(tmp_path):
     assert recovered.json()["rejected"] == 0
 
 
+def test_pairing_reinvites_existing_epoch_reapproves_and_replays(tmp_path):
+    existing = make_device(tmp_path, "reinvite-existing")
+    joining = make_device(tmp_path, "reinvite-joining")
+    existing.post("/api/v1/nostr/identity/create", json=GOOD)
+    existing.post("/api/v1/nostr/causal/identity", json=GOOD)
+    joining.post("/api/v1/nostr/causal/identity", json=GOOD)
+    existing_offer = existing.post(
+        "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": True}
+    ).json()
+    joining_offer = joining.post(
+        "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": False}
+    ).json()
+    invited = existing.post("/api/v1/nostr/pairing/invite", json={
+        **GOOD,
+        "offer": joining_offer,
+        "fingerprint": joining_offer["fingerprint"],
+        "label": "Joining",
+    })
+    assert invited.status_code == 200, invited.text
+    invitation = joining.get(
+        "/api/v1/nostr/pairing/invites"
+    ).json()["invites"][0]
+    assert joining.post("/api/v1/nostr/pairing/accept", json={
+        **GOOD,
+        "group_id_hex": existing_offer["group_id_hex"],
+        "expected_welcomer": invitation["welcomer_npub"],
+        "verification_code": invitation["verification_code"],
+    }).status_code == 200
+    with transaction(
+        existing.app.state.database_path,
+        existing.app.state.sessions.active_key(),
+    ) as connection:
+        owner_id = connection.execute(
+            "SELECT owner_id FROM causal_local_device"
+        ).fetchone()["owner_id"]
+        now = nostr_sync._now()
+        connection.execute(
+            "UPDATE causal_device_approvals "
+            "SET status = 'revoked', revoked_at = ?, hidden_at = ? "
+            "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
+            (
+                now,
+                now,
+                owner_id,
+                joining_offer["device_id"],
+                joining_offer["device_epoch"],
+            ),
+        )
+        connection.execute(
+            "INSERT OR REPLACE INTO causal_authorization_tombstones"
+            "(owner_id, device_id, device_epoch, status, event_id, revoked_at) "
+            "VALUES (?, ?, ?, 'REVOKED', ?, ?)",
+            (
+                owner_id,
+                joining_offer["device_id"],
+                joining_offer["device_epoch"],
+                str(uuid.uuid4()),
+                now,
+            ),
+        )
+        connection.execute(
+            "INSERT OR IGNORE INTO nostr_sync_rejections"
+            "(owner_id, group_id, insert_order, recorded_at, reason, event_kind, event_id) "
+            "VALUES (?, ?, 612, ?, 'management_device_not_approved', ?, ?)",
+            (
+                owner_id,
+                existing_offer["group_id_hex"],
+                now,
+                nostr_sync.device_management_event.CAPABILITY,
+                str(uuid.uuid4()),
+            ),
+        )
+
+    repeated_offer = joining.post(
+        "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": False}
+    ).json()
+    reinvited = existing.post("/api/v1/nostr/pairing/invite", json={
+        **GOOD,
+        "offer": repeated_offer,
+        "fingerprint": repeated_offer["fingerprint"],
+        "label": "Joining reconnected",
+    })
+    assert reinvited.status_code == 200, reinvited.text
+    assert reinvited.json()["invite"]["resumed"] is True
+    with transaction(
+        existing.app.state.database_path,
+        existing.app.state.sessions.active_key(),
+    ) as connection:
+        row = connection.execute(
+            "SELECT label, status, revoked_at, hidden_at "
+            "FROM causal_device_approvals "
+            "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
+            (
+                owner_id,
+                joining_offer["device_id"],
+                joining_offer["device_epoch"],
+            ),
+        ).fetchone()
+        assert row["label"] == "Joining reconnected"
+        assert row["status"] == "approved"
+        assert row["revoked_at"] is None
+        assert row["hidden_at"] is None
+        assert connection.execute(
+            "SELECT 1 FROM causal_authorization_tombstones "
+            "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
+            (
+                owner_id,
+                joining_offer["device_id"],
+                joining_offer["device_epoch"],
+            ),
+        ).fetchone() is None
+        assert nostr_sync._state_get(
+            connection, "pairing_replay_from"
+        ) == "611"
+    visible = existing.get("/api/v1/nostr/causal/devices").json()["devices"]
+    assert any(
+        item["device_id"] == joining_offer["device_id"]
+        and item["device_epoch"] == joining_offer["device_epoch"]
+        and item["status"] == "approved"
+        for item in visible
+    )
+
+
 def test_rotated_epoch_exposes_resumed_invite_without_new_marmot_leaf(tmp_path):
     existing = make_device(tmp_path, "resume-epoch-existing")
     joining = make_device(tmp_path, "resume-epoch-joining")

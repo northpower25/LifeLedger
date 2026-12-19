@@ -114,7 +114,12 @@ Enrollment, Capability und Import-Manifest. So können Nachrichten, die vor dem
 Marmot-Welcome versendet wurden und deshalb auf dem neuen Gerät nicht
 entschlüsselbar waren, nicht den Pairing-Abschluss blockieren. Frühere, für
 dieses Gerät abgelehnte Nachrichten werden bei diesem Resume-Lauf ab dem
-ältesten Fehler erneut ausgewertet.
+ältesten Fehler erneut ausgewertet. Eine bereits bekannte Geräte-ID und Epoch
+wird durch den neuen, signierten QR-/MFA-Pairing-Vorgang ausdrücklich
+reaktiviert: Ein alter `revoked`-Status, ein Tombstone und eine reine
+Listen-Ausblendung werden gelöscht. Damit erscheint das Gerät auf dem Scanner
+wieder in *Verbundene Geräte*, und direkt danach eintreffende Capability- und
+Import-Entscheidungsereignisse werden nicht als nicht freigegeben abgelehnt.
 
 ## Widerruf, Wiederaufnahme und lokaler Reset
 
