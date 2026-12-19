@@ -7,6 +7,42 @@ Marmot/Nostr-Gerätekopplung, den kausalen Patientensync, Dokumenttransport,
 Sitzungsablauf, Versionsaushandlung, Gerätehistorie, Mesh-Weitergabe und
 QR-Kopplung.
 
+## Verbindliche Phase-1-Abgrenzung
+
+Phase 1 beschreibt den sicheren Multi-Device-Betrieb für **einen einzigen
+Besitzer** und ausschließlich dessen eigene Geräte. Typische Ziele sind:
+
+```text
+Windows Desktop
+Windows Laptop
+Android Smartphone
+iPhone
+Tablet
+Web Client
+```
+
+Nicht Bestandteil dieses Modells sind Familienmitglieder, Ärzte,
+Pflegekräfte, Betreuer, Notfallkontakte oder sonstige Delegationen. Diese
+Fälle sind `Sharing` und werden später in einem eigenen Freigabe- und
+Delegationsmodell beschrieben.
+
+Die beiden Begriffe sind architektonisch strikt zu trennen:
+
+```text
+Device Trust
+= vertrauenswürdiges Gerät desselben Besitzers
+
+Sharing
+= Datenfreigabe an andere Personen
+```
+
+Pairing baut ausschließlich `Device Trust` auf. Es erzeugt weder Consent noch
+eine externe Delegation, Rollen, Capabilities oder Datenbereiche. Innerhalb
+von Phase 1 gilt: Ein freigegebenes eigenes Gerät ist grundsätzlich
+gleichberechtigt für den Datenbestand des Owners. Ressourcengranularität,
+personenspezifische Zuständigkeiten und Teilfreigaben werden dem späteren
+Sharing-Modell vorbehalten.
+
 ## Kurzbewertung
 
 Die Punkte 1–11 sind nicht alle in einer transparenten, vollständig
@@ -21,9 +57,9 @@ weitergereicht.
 | Punkt | Prinzipiell umsetzbar | Sichere Umsetzung / Grenze |
 |---|---|---|
 | 1 | Ja, aber nicht als transparente Master-Key-Kopie | Pairing-Handshake mit sichtbarer Bestätigung, kurzlebigem Secret und gerätespezifischen Delegationen. Keinen `nsec` dauerhaft hinterlegen oder automatisch weitergeben. |
-| 2 | Ja | Beim Entkoppeln Marmot-Mitgliedschaft, kausale Gerätefreigabe, Dokumentberechtigung und delegierte Signierrechte gemeinsam widerrufen. Bei einem geteilten `nsec` kann ein entkoppeltes Gerät weiterhin die Nostr-Identität kontrollieren. |
-| 3 | Ja | Zuerst ein signiertes Manifest mit Datenarten, Anzahl, Größe und Zeitraum zeigen. Initialexport nur nach MFA, separater Bestätigung und erfolgreicher Gerätefreigabe. Keine automatische Übernahme aller Historien aus einer beliebigen Marmot-Gruppe. |
-| 4 | Ja, mit separater Opt-in-Regel | Dokumenttransport kann für neu hinzugefügte Dokumente standardmäßig aktiv sein, darf aber bestehende Dokumente nicht ohne erneute Bestätigung nachreichen. Pro Zielgerät muss die Datenart erkennbar deaktiviert werden können. |
+| 2 | Ja | Beim Entkoppeln Marmot-Mitgliedschaft, Device Trust und delegierte Signierrechte gemeinsam widerrufen. Dokumente folgen in Phase 1 dem allgemeinen Owner-Sync und benötigen keine gesonderte Gerätefreigabe. Bei einem geteilten `nsec` kann ein entkoppeltes Gerät weiterhin die Nostr-Identität kontrollieren. |
+| 3 | Ja | Zuerst ein signiertes Gesamtmanifest mit Anzahl, Größe und Hashes zeigen. Nach MFA kann der Benutzer zwischen vollständigem Bestand und nur neuen Daten wählen. Eine Aufteilung nach Ressourcen ist in Phase 1 nicht vorgesehen. |
+| 4 | Ja, implizit über Device Trust | Neue Dokumente werden automatisch synchronisiert. Historische Dokumente folgen ausschließlich der gewählten vollständigen Initialübernahme; eine getrennte Dokument-Freigabelogik zwischen eigenen Geräten gibt es nicht. |
 | 5 | Ja | Keine Session unbegrenzt verlängern. Bei `session_expired` Token, Poller, Vorschauen und sensitive UI-State leeren, Nutzer neu authentifizieren lassen und danach Sync wieder starten. Ablauf vorab ankündigen. |
 | 6 | Ja | Empfängerlisten werden aus freigegebenen Geräte-IDs erzeugt. Testnachrichten tragen explizite Zielgeräte und zeigen diese sichtbar an. Keine vertraulichen Daten ohne adressierte Autorisierung weitergeben. |
 | 7 | Ja | Verschlüsseltes Capability-Manifest mit App-Version, Protokollversion, Feature-Set und Kryptosuite aushandeln. Abwärtskompatibilität whitelisten; unbekannte oder zu neue/alte Kombinationen fail-closed behandeln. |
@@ -31,34 +67,6 @@ weitergereicht.
 | 9 | Ja | Geräte werden mit lokalem Zustand `pending`, `approved`, `revoked` und Zeitstempeln geführt. Entkoppelte Geräte bleiben sichtbar, ihre Schlüssel sind aber für künftige Events gesperrt. Historische Signaturen bleiben nachvollziehbar. |
 | 10 | Bedingt | Eine replizierbare, signierte Enrollment-/Revocation-Kette kann andere Geräte informieren. Sie darf nicht automatisch neuen Trust erzeugen. Jeder Client prüft die eigene Marmot-Mitgliedschaft und Gerätefreigabe weiterhin eigenständig. |
 | 11 | Ja, mit One-time-Pairing | QR enthält nur eine kurzlebige Pairing-URI mit zufälligem Handshake-Commitment, Protokollversion und Relay-Hints. Kein `nsec`, Session-Token, Dokumentschlüssel oder dauerhaftes Freigabe-Token. Ablauf 2–5 Minuten, Single-use, MFA auf beiden Geräten und Fingerabdruckvergleich. |
-
-## Umsetzungsstand 2026-12-19
-
-Die nachfolgenden Befunde beschreiben den Stand **vor** der S-024/S-025-
-Implementierung. Sie bleiben als Review-Nachweis erhalten. Der aktuelle
-synthetische Windows-Testclient setzt die Phase-1-Prinzipien in folgender Form
-um:
-
-| Befund / Punkt | Aktueller Stand |
-|---|---|
-| Sync-Gruppe anhand des Namens | Behoben. Gruppe und Einladung verwenden die persistierte 32-Hex-Zeichen-Group-ID; die dauerhafte Auswahl erfolgt nicht über Anzeigenamen. |
-| Initialexport ohne MFA | Für `FULL`-Import gibt es ein serverseitig gespeichertes, signiertes Manifest und eine separate Importentscheidung mit frischer Reauthentifizierung. `NEW_ONLY` bleibt die bewusst kleine Standardoption. |
-| Automatische Marmot-Historie / Chat-Erweiterung | Der LifeLedger-Sync verwendet keine automatische Chat-Historie als Freigabegrund. Der eigene Pairing-/Enrollment-Pfad erzeugt nur die benötigten Management-Events; nützliche MDR/MLS-Entfernung bleibt ein laufender Betriebsaspekt. |
-| Gemeinsamer `nsec` | Im normalen Pairing wird kein `nsec` übertragen. Jedes Gerät besitzt eine eigene Ed25519-Geräteidentität und Marmot-Leaf; QR und Code tragen nur öffentliche, signierte Pairing-/Epoch-Daten. |
-| Session-Ablauf und sensitive UI | Umgesetzt: abgelaufene Sessions sperren Sync und sensible Ansichten; nach Login wird die Gerätefreigabe direkt erneut geprüft. Reset/Setup führt dieselbe Prüfung aus, ohne App-Neustart. |
-| One-time-QR | Umgesetzt als signierter, zehn Minuten gültiger, nonce-basierter Offer. Scanner und Zielgerät bestätigen sechsstelligen Code sowie frische Sicherheitsprüfung; ein verbrauchter Offer wird serverseitig gesperrt. |
-| Revocation/Restoration | Implementiert mit signierten Enrollment-, Capability-, Revocation- und Restoration-Events. Ein Zielgerät prüft nur vertrauenswürdige Management-Ketten, lokale Epoch und bestätigte Widerrufe. |
-| Geräte-Epochen | Nur eine lokale Epoch darf aktiv sein. Nach Rotation verweist der neue QR kryptografisch mit einem Vorgänger-Key-Nachweis auf die alte Epoch; alte Epochen sind superseded und können nicht über UI/Backend restauriert werden. |
-| Lokale Wipe-Grenze | Ein authentifiziertes, lokal verifiziertes Revocation erzeugt einen persistenten Marker und einen Benutzer-gesteuerten kryptografischen Lösch-/Resetpfad. Offline-, Timeout- und Netzwerkfehler allein löschen nichts. |
-| Dokumenttransport / Versionen | Implementiert für synthetische Dokumentobjekte, Capabilities, Kompatibilität und Zielgeräte. Bestehende Dokumente werden im initialen Import bewusst bestätigt. |
-| Windows-Installer | Der konsolidierte Workflow baut und testet Marmot-Host, Backend, Desktop und MSI und veröffentlicht genau `LifeLedger-windows-nostr-internal-test`. |
-
-Offen bleiben insbesondere eine unabhängige Security-Prüfung, vollständige
-Produktiv-/Datenschutzfreigabe, formale MLS Forward-Secrecy-/Post-Compromise-
-Security-Nachweise, Anti-Entropy-/Quoten-Grenzen, Langzeitbetrieb, vollständige
-FHIR-/Interoperabilitätsprüfung und reale medizinische Datentests. Die
-synthetische Implementierung ist daher **kein Freigabenachweis für echte
-Gesundheitsdaten**.
 
 ## Befunde
 
@@ -81,7 +89,7 @@ Gesundheitsdaten**.
 
 2. **Pairing-Zustandsautomat**
    - `PendingPairing → MarmotPaired → FingerprintVerified →
-     CausalApproved → SyncApproved → Revoked`.
+     DeviceTrusted → Revoked`.
    - Kein Übergang erzeugt automatisch den nächsten. Kritische Übergänge
      benötigen sichtbare Bestätigung und gegebenenfalls MFA.
 
@@ -89,23 +97,26 @@ Gesundheitsdaten**.
    - Gruppen werden über persistierte Group-ID, Zweck, Protokollfamilie,
      Owner-Fingerprint und erwartete Mitglieder identifiziert.
    - Geräteversion und Kompatibilität werden als Capability-Manifest signiert.
-   - Enrollment, Initialexport, Dokumentfreigabe und Widerruf sind getrennte
-     Eventtypen mit eigener Freigaberegel.
+   - Enrollment, Initialimport, synchronisierte Daten und Widerruf sind
+     getrennte Eventtypen; Dokumente benötigen innerhalb von Phase 1 keinen
+     zusätzlichen Freigabeschritt.
 
 4. **Initialer Datenstand**
-   - Erst Manifest mit Anzahl, Datenarten, Größen und Hashes.
-   - Danach nach MFA eine explizite Freigabe „auch vor Kopplung vorhandene
-     Daten übertragen“.
+   - Erst ein vollständiges Manifest mit Anzahl, Gesamtgröße und Hashes.
+   - Danach nach MFA die Auswahl „vollständigen Bestand übernehmen“ oder
+     „nur neue Daten ab jetzt“.
    - Erst anschließend Snapshot-Objekte, dann Delta-Events.
 
 5. **Dokumente**
-   - Für neu erstellte Dokumente kann der Transport standardmäßig aktiv sein.
-   - Bestehende Dokumente werden nicht implizit nachgereicht.
-   - Per Zielgerät Opt-out, maximale Größe und optionaler Ablauf.
+   - Neue Dokumente werden zwischen den eigenen Geräten automatisch
+     synchronisiert.
+   - Historische Dokumente gehören zum optionalen vollständigen Initialimport.
+   - Größe und technisches Transportlimit bleiben Schutzgrenzen, sind aber
+     keine neue fachliche Berechtigung.
 
 6. **Entkopplung**
    - Widerruf wird atomar gegen Marmot-Mitgliedschaft, lokale Causal-Approval
-     und Dokumentfreigabe ausgeführt.
+     und Lifecycle-Berechtigung ausgeführt.
    - Alle verbliebenen Geräte erhalten das signierte Widerrufs-Event.
    - Nachfolgende Events aus einem widerrufenen Schlüssel/Epoch werden
      abgewiesen.
@@ -157,7 +168,7 @@ werden kann.
 
 1. Zielgerät per Fingerabdruck auswählen und MFA bestätigen.
 2. Ein signiertes `device.revoked.v1` mit Grund und Zeitpunkt erzeugen.
-3. Marmot-Mitgliedschaft, Causal-Approval und Dokumentfreigabe in einer
+3. Marmot-Mitgliedschaft, Causal-Approval und Device-Trust-Lifecycle in einer
    Transaktion auf `revoked` setzen.
 4. Widerruf über den Eventbus an alle weiterhin freigegebenen Geräte senden.
 5. Empfangene Events desselben `device_id`/`device_epoch` ab dem Widerruf
@@ -179,13 +190,13 @@ Graphen einspeisen.
 ### 3. Initialer Vollstand und Daten vor der Kopplung
 
 **Vorschlag:** Nach Pairing zunächst nur ein Snapshot-Manifest übertragen:
-Datenarten, Anzahl, Gesamtgröße, Dokumentanzahl, Root-Hashes und
+Anzahl der Objekte, Gesamtgröße, Dokumentanzahl, Root-Hashes und
 Quell-`device_epoch`. Das empfangende Gerät zeigt daraus eine Vorschau und
-benötigt für „Daten vor Kopplung übertragen“ eine eigene MFA-Bestätigung.
+benötigt für „Vollständigen Bestand übernehmen“ eine eigene MFA-Bestätigung.
 Anschließend werden Snapshot-Objekte in nummerierten, idempotenten Blöcken
 gesendet; erst nach erfolgreicher Prüfsumme startet der normale Delta-Sync.
 
-**Usability:** Zwei klare Auswahlmöglichkeiten:
+**Usability:** Genau zwei Auswahlmöglichkeiten:
 
 - „Nur neue Änderungen ab jetzt“
 - „Bestehenden Stand vollständig übernehmen“
@@ -197,27 +208,26 @@ Objekte erneut anzuwenden.
 **Sicherheit:** Der Snapshot ist kein impliziter Bestandteil der
 Marmot-Historie. Ein kompromittiertes oder irrtümlich ausgewähltes Gerät kann
 nicht allein durch Kopplung zum Vollzugriff kommen. Struktur- und Objekt-Hashes
-verhindern, dass ein Zwischenstand als vollständig markiert wird.
+verhindern, dass ein Zwischenstand als vollständig markiert wird. Eine
+Ressourcentrennung wird hier bewusst nicht angeboten, weil Phase 1 nur eigene
+Geräte desselben Owners kennt.
 
-### 4. Dokumenttransport standardmäßig aktiv, pro Gerät abwählbar
+### 4. Dokumenttransport für eigene Geräte
 
-**Vorschlag:** Für **neu erstellte synthetische Dokumente** ist der Transport
-standardmäßig aktiviert, sobald der Sync freigegeben wurde. Historische
-Dokumente bleiben davon zunächst unberührt und benötigen dieselbe
-Snapshot-Bestätigung wie Punkt 3. Jedes Gerät besitzt eine explizite
-Dokumentpolicy: `documents_to: enabled/disabled`, optional ein MiB-Limit und
-optional ein Ablaufdatum.
+**Vorschlag:** Für neu erstellte Dokumente ist der Transport standardmäßig
+aktiv, sobald der Device Trust aktiviert wurde. Historische Dokumente werden
+Teil des vollständigen Initialimports, wenn diese Option gewählt wurde. Es
+gibt in Phase 1 keine separate Freigabe „Dokumente ja/nein“ pro eigenem Gerät.
 
 **Usability:** Nach Aktivieren des Syncs ist kein weiterer Schalter für normale
-neue Dokumente nötig. In der Geräteliste kann „Dokumente an dieses Gerät“
-abgewählt werden. Ein übergroßes oder abgewähltes Dokument bleibt lokal und
-erscheint mit verständlicher Ursache als ausstehend beziehungsweise nicht
-freigegeben.
+neue Dokumente nötig. Ein übergroßes Dokument bleibt lokal und erscheint mit
+verständlicher technischer Ursache als ausstehend.
 
-**Sicherheit:** Der per-Device-Schalter wird als signierte, replizierte
-Freigabe behandelt. Er wird beim Versand und Empfang geprüft. Dokumentkeys
-bleiben pro Objekt frisch; vorhandene Dokumente werden nicht nachträglich an
-ein neu gekoppeltes Gerät gestreut.
+**Sicherheit:** Der bestehende Device Trust autorisiert den Dokumenttransport
+innerhalb des Owner-Kontexts. Dokumentkeys bleiben pro Objekt frisch.
+Historische Dokumente werden nicht unabhängig vom gewählten Initialimport
+nachgereicht. Eine spätere, tatsächlich personenspezifische Dokumentfreigabe
+gehört zu `Sharing`, nicht zu Phase 1.
 
 ### 5. `session_expired` ohne Neustart
 
@@ -336,10 +346,12 @@ manuell erneut eingegeben werden. Sichtbar bleibt ein Zeitstempel sowie
 „vom Gerät X freigegeben“.
 
 **Sicherheit:** Vorherige Geräte erhalten keine Vertrauensmacht zur spontanen
-Selbstfreigabe. Nur eine signierte Delegationskette mit zulässigem
-`device_admin`-Scope darf weitere Geräte anmelden. Der Administrator kann
-festlegen, ob genau ein Root-Gerät oder mehrere autorisierte Geräte
-Enrollment-Rechte besitzen.
+Selbstfreigabe. Nur eine signierte, auf Geräteverwaltung begrenzte
+Delegationskette darf weitere Geräte anmelden. Diese technische
+Enrollment-Berechtigung ist keine Owner-Rolle, keine Consent-Capability und
+wird dem Benutzer nicht als Datenfreigabe angeboten. Beim ersten Modell kann
+genau ein Root-Gerät Enrollment-Rechte besitzen; mehrere autorisierte
+Enrollment-Geräte werden erst nach separater Prüfung zugelassen.
 
 ### 11. QR-Kopplung und Kamera
 
@@ -368,16 +380,17 @@ Für die normale Kopplung ergibt sich daraus ein kurzer, nachvollziehbarer
 Ablauf:
 
 1. „Neues Gerät koppeln“
-2. QR oder kurzlebigen Code am zweiten Gerät verwenden
-3. Gerätefingerabdruck, Version und Kompatibilitätsstatus vergleichen
-4. „Freigeben“ mit aktueller MFA-Bestätigung
-5. Datenumfang wählen:
-   - nur neue Daten
-   - bestehender Stand vollständig
-6. Dokumenttransport bleibt für neue Dokumente aktiv; Zielgeräte können
-   einzeln abgewählt werden
-7. Beide Geräte zeigen den abgeschlossenen Kopplungsstatus und den nächsten
-   Sync-Bereitschaftscheck
+2. QR-Code scannen
+3. Gerätefingerabdruck bestätigen
+4. MFA bestätigen
+5. Datenübernahme wählen:
+   - vollständigen Bestand übernehmen
+   - nur neue Daten ab jetzt
+6. Synchronisierung aktivieren
+
+Danach zeigt die Anwendung ausschließlich „Sync aktiv“.
+Rollen, Delegationen, Capabilities und Datenbereiche werden dabei nicht
+abgefragt.
 
 Diese Oberfläche enthält keine sichtbaren Langzeit-Token. Komplexität wird
 über Protokollzustände, klare Statusanzeigen und gezielte Bestätigungsschritte
@@ -663,7 +676,7 @@ klar und wird nicht durch eine scheinbare Löschgarantie verdeckt.
 |---|---|---|
 | A | `session_expired`-Cleanup, gruppen-ID-basierte Auswahl, Initialexport mit MFA | Sofortige Schäden und Unterbrechungen beheben |
 | B | Pairing-Transkript, gerätespezifische Delegationen, atomarer Widerruf | Geteilten `nsec` aus der normalen Kopplung entfernen |
-| C | Full-State-Manifest, per-Device-Dokumentpolicy, Zielgeräte für Nachrichten | Datenumfang bewusst steuern |
+| C | Full-State-Manifest, automatische Dokumente, Zielgeräte für Nachrichten | Datenumfang ohne Freigabekomplexität steuern |
 | D | Capabilities, Versionsstatus, replizierte Gerätehistorie | Inkompatibilitäten früh erkennen |
 | E | Propagierte Enrollment-/Revocation-Kette | Geräteverwaltung konsistent halten |
 | F | QR-/Kamera-Onboarding | Beste Bedienbarkeit nach dem Sicherheitsfundament |
