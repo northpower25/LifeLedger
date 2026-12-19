@@ -436,6 +436,38 @@ test("restores a revoked device from the connected device list", async () => {
   confirm.mockRestore();
 });
 
+test("does not offer restoration for a superseded local epoch", async () => {
+  setup(true);
+  const original = mocks.api.getMockImplementation()!;
+  mocks.api.mockImplementation(async (path: string, options?: RequestInit) => {
+    if (path === "/nostr/causal/devices") return {
+      local: {
+        device_id: "a".repeat(64),
+        device_epoch: "00000000-0000-4000-8000-000000000001",
+        fingerprint: "f".repeat(64),
+      },
+      devices: [{
+        device_id: "c".repeat(64),
+        device_epoch: "00000000-0000-4000-8000-000000000003",
+        fingerprint: "e".repeat(64),
+        label: "Alte lokale Geräte-Epoch",
+        status: "revoked",
+        superseded: true,
+        created_at: "2026-01-01T00:00:00Z",
+        approved_at: "2026-01-01T00:00:00Z",
+        revoked_at: "2026-01-02T00:00:00Z",
+        last_seen_at: "2026-01-02T00:00:00Z",
+        capabilities: null,
+      }],
+    };
+    return original(path, options);
+  });
+  expect(await screen.findByText("Alte lokale Epoche")).toBeTruthy();
+  expect(screen.queryByRole("button", {
+    name: "Entkoppeltes Gerät wieder freigeben",
+  })).toBeNull();
+});
+
 test("creates a QR immediately after rotating a revoked pairing epoch", async () => {
   let offerAttempts = 0;
   mocks.api.mockImplementation(async (path: string) => {

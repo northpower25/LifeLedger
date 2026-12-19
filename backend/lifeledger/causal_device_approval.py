@@ -45,6 +45,8 @@ def ensure_schema(connection: Any) -> None:
         "capabilities": "BLOB",
         "slot_id_hex": "TEXT",
         "hidden_at": "TEXT",
+        "superseded_by_device_id": "TEXT",
+        "superseded_by_device_epoch": "TEXT",
     }
     for name, declaration in additions.items():
         if name not in columns:

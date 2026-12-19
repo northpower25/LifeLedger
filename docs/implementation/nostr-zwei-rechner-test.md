@@ -5,10 +5,10 @@ zwischen zwei Windows-Rechnern mit der LifeLedger Windows App über NOSTR/Marmot
 (MLS, Ende-zu-Ende-verschlüsselt; kein NIP-44-Fallback). Der Installer ist
 unsigniert und nur für interne Tests gedacht.
 
-**Testinstaller:** Der Windows-Workflow bietet zwei getrennte Artefakte:
-`LifeLedger-windows-offline-internal-test` ohne Marmot-Host und
-`LifeLedger-windows-nostr-internal-test` mit Marmot-Host. Nur letzterer kann
-für die folgende Zwei-Rechner-Anleitung verwendet werden. Die Gerätefreigabe ist
+**Testinstaller:** Der Windows-Workflow veröffentlicht genau ein
+Installationsartefakt, `LifeLedger-windows-nostr-internal-test`. Es enthält den
+LifeLedger-Client einschließlich des gepinnten Marmot-Hosts; ein separater
+Offline- oder Host-Download wird nicht mehr angeboten. Die Gerätefreigabe ist
 experimentell und unabhängig von der Marmot-Kopplung.
 Der Patienten-Sync verwendet signierte Elternbeziehungen und verifiziert die
 separate Gerätefreigabe. Dokumentdateien können innerhalb des in den
@@ -120,6 +120,11 @@ reaktiviert: Ein alter `revoked`-Status, ein Tombstone und eine reine
 Listen-Ausblendung werden gelöscht. Damit erscheint das Gerät auf dem Scanner
 wieder in *Verbundene Geräte*, und direkt danach eintreffende Capability- und
 Import-Entscheidungsereignisse werden nicht als nicht freigegeben abgelehnt.
+Historische, selbstsignierte Revocations der eigenen, inzwischen ersetzten Epoch
+werden idempotent verarbeitet; eine jüngere Reaktivierung hat Vorrang und wird
+durch verspätete alte Revocation nicht rückgängig gemacht. Fremde
+Marmot-Transportcontainer mit unbekanntem, nicht-`lifeledger.*`-Kind werden als
+irrelevant ignoriert und erzeugen keinen `unsupported_event`-Fehler.
 
 ## Widerruf, Wiederaufnahme und lokaler Reset
 
@@ -153,6 +158,12 @@ Import-Entscheidungsereignisse werden nicht als nicht freigegeben abgelehnt.
   React-Zustand darf diesen ausdrücklich autorisierten Folgeaufruf nicht wieder
   als widerrufen sperren. Ohne vorherige Rotation bleibt die QR-Erzeugung für
   die widerrufene Epoch weiterhin blockiert.
+  Eine archivierte frühere lokale Epoch bleibt sichtbar, ist aber ausdrücklich
+  als *Alte lokale Epoche* markiert. Backend und Oberfläche bieten dafür keine
+  Wiederfreigabe an. Nur die aktuell lokal signierende Epoch kann aktiv sein;
+  ein Rollback auf einen archivierten Schlüssel wäre eine zweite gleichzeitige
+  Identität desselben Rechners. Entfernte oder widerrufene andere Geräte bleiben
+  mit expliziter MFA wieder freigebbar.
 - Alternativ kann ein weiterhin gekoppeltes Gerät auf der Geräteliste ein
   widerrufenes Gerät mit derselben Geräte-Epoch wieder freigeben. Das erzeugt
   ein signiertes `lifeledger.device.restored.v1`. Das gesperrte Zielgerät darf
@@ -160,6 +171,10 @@ Import-Entscheidungsereignisse werden nicht als nicht freigegeben abgelehnt.
   oder Patientendaten anwenden. Nach erfolgreichem Empfang werden Tombstone und
   lokaler Revocation-Marker entfernt; die vorhandenen verschlüsselten lokalen
   Daten bleiben erhalten und der normale Workspace öffnet wieder.
+  Das ist insbesondere auch die Recovery-Möglichkeit für einen gesperrten
+  ursprünglichen Pairing-Inviter: Jedes weiterhin freigegebene eigene Gerät kann
+  seine `RESTORATION` signieren. Fällt oder widerruft das einzige andere Gerät
+  zugleich, ist eine neue QR-/MFA-Kopplung mit dem Recovery-Dialog erforderlich.
 - Der initiale Austausch wird direkt nach Annahme beziehungsweise Einladung
   bis zum Zustand `completed` angestoßen. Der Bootstrap-Empfänger sortiert
   ausschließlich für diesen kurzen Zustand ein signiertes Enrollment vor

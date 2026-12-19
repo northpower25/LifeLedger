@@ -8,6 +8,7 @@ type PairingOffer = {
   version: 1; nonce: string; npub: string; group_id_hex: string | null;
   verification_code: string;
   device_id: string; device_epoch: string; fingerprint: string;
+  replaces_device_id?: string; replaces_device_epoch?: string; replaces_signature?: string;
   app_version: string; protocol_min: number; protocol_max: number;
   created_at: string; expires_at: string; signature: string;
 };

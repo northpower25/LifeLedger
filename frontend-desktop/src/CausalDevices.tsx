@@ -5,6 +5,7 @@ import type { Locale } from "./i18n";
 type DeviceIdentity = { device_id: string; device_epoch: string; fingerprint: string };
 type ApprovedDevice = DeviceIdentity & {
   label: string; status: "pending" | "approved" | "revoked";
+  superseded?: boolean;
   created_at: string | null; approved_at: string | null; revoked_at: string | null;
   last_seen_at: string | null; capabilities: {
     app_version: string; protocol_min: number; protocol_max: number; features: string[];
@@ -115,7 +116,9 @@ export function CausalDevices({
           <td><span className={`status-badge status-${device.status}`}>
             {device.status === "approved" ? (de ? "Verbunden" : "Connected")
               : device.status === "pending" ? (de ? "Freigabe ausstehend" : "Approval pending")
-                : (de ? "Entkoppelt" : "Revoked")}
+                : device.superseded
+                  ? (de ? "Alte lokale Epoche" : "Superseded local epoch")
+                  : (de ? "Entkoppelt" : "Revoked")}
           </span></td>
           <td>
             <strong>{device.capabilities?.app_version ?? capability?.app_version ?? "–"}</strong>
@@ -166,7 +169,7 @@ export function CausalDevices({
             void perform("devices/revoke", { device_id: device.device_id, device_epoch: device.device_epoch });
           }
         }}>⛓</button>}
-      {!isLocal && device.status === "revoked" &&
+      {!isLocal && device.status === "revoked" && !device.superseded &&
         <button type="button" className="icon-button" title={de ? "Gerät wieder freigeben" : "Restore device approval"} aria-label={de ? "Entkoppeltes Gerät wieder freigeben" : "Restore revoked device approval"} disabled={busy} onClick={() => {
           if (window.confirm(de
             ? "Dieses Gerät und diese Geräte-Epoch wieder freigeben? Das Gerät erhält erst nach erfolgreicher Zustellung wieder Zugriff."

@@ -147,6 +147,7 @@ DEFAULT_DOCUMENT_MAX_MIB = 4
 MAX_DOCUMENT_MAX_MIB = 16
 PAIRING_OFFER_LIFETIME = timedelta(minutes=10)
 PAIRING_OFFER_DOMAIN = b"LifeLedger pairing offer v1\x00"
+PAIRING_REPLACEMENT_DOMAIN = b"LifeLedger pairing replacement v1\x00"
 
 _deps: SimpleNamespace | None = None
 
@@ -805,6 +806,15 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         group_id_hex: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")] | None = None
         device_id: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
         device_epoch: Annotated[str, StringConstraints(min_length=36, max_length=36)]
+        replaces_device_id: Annotated[
+            str, StringConstraints(pattern=r"^[0-9a-f]{64}$")
+        ] | None = None
+        replaces_device_epoch: Annotated[
+            str, StringConstraints(min_length=36, max_length=36)
+        ] | None = None
+        replaces_signature: Annotated[
+            str, StringConstraints(pattern=r"^[0-9a-f]{128}$")
+        ] | None = None
         fingerprint: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
         app_version: Annotated[str, StringConstraints(min_length=1, max_length=64)]
         protocol_min: int
@@ -1272,6 +1282,12 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             "created_at": offer.created_at.isoformat(),
             "expires_at": offer.expires_at.isoformat(),
         }
+        if offer.replaces_device_id is not None:
+            data["replaces_device_id"] = offer.replaces_device_id
+        if offer.replaces_device_epoch is not None:
+            data["replaces_device_epoch"] = offer.replaces_device_epoch
+        if offer.replaces_signature is not None:
+            data["replaces_signature"] = offer.replaces_signature
         return data
 
     def verify_pairing_offer(offer: PairingOffer) -> None:
@@ -1283,6 +1299,32 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             )
             if not hmac.compare_digest(expected, offer.fingerprint):
                 raise ValueError("fingerprint")
+            replacement_fields = (
+                offer.replaces_device_id,
+                offer.replaces_device_epoch,
+                offer.replaces_signature,
+            )
+            if any(replacement_fields) and not all(replacement_fields):
+                raise ValueError("replacement")
+            if all(replacement_fields):
+                replacement = json.dumps(
+                    {
+                        "nonce": offer.nonce,
+                        "device_id": offer.device_id,
+                        "device_epoch": offer.device_epoch,
+                        "replaces_device_id": offer.replaces_device_id,
+                        "replaces_device_epoch": offer.replaces_device_epoch,
+                    },
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=True,
+                ).encode("ascii")
+                Ed25519PublicKey.from_public_bytes(
+                    bytes.fromhex(offer.replaces_device_id)
+                ).verify(
+                    bytes.fromhex(offer.replaces_signature),
+                    PAIRING_REPLACEMENT_DOMAIN + replacement,
+                )
             if not hmac.compare_digest(
                 pairing_verification_code(offer.npub), offer.verification_code
             ):
@@ -1351,6 +1393,46 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 now + PAIRING_OFFER_LIFETIME
             ).isoformat(),
         }
+        previous = None
+        identity_store = causal_identity_store(session)
+        previous_paths = sorted(
+            identity_store.path.parent.glob(
+                f"{identity_store.path.name}.revoked.*"
+            ),
+            key=lambda path: path.stat().st_mtime_ns,
+            reverse=True,
+        )
+        for previous_path in previous_paths:
+            archived_store = causal_identity_store(session)
+            archived_store.path = previous_path
+            try:
+                previous = archived_store.load()
+            except (
+                OSError,
+                ValueError,
+                CausalDeviceIdentityError,
+                WindowsKeyWrapperError,
+            ):
+                continue
+            break
+        if previous is not None:
+            payload["replaces_device_id"] = previous.device_id
+            payload["replaces_device_epoch"] = previous.device_epoch
+            replacement = json.dumps(
+                {
+                    "nonce": payload["nonce"],
+                    "device_id": payload["device_id"],
+                    "device_epoch": payload["device_epoch"],
+                    "replaces_device_id": previous.device_id,
+                    "replaces_device_epoch": previous.device_epoch,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=True,
+            ).encode("ascii")
+            payload["replaces_signature"] = previous.private_key.sign(
+                PAIRING_REPLACEMENT_DOMAIN + replacement
+            ).hex()
         canonical = json.dumps(
             payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
         ).encode("ascii")
@@ -1711,21 +1793,93 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     (
                         request.label,
                         request.approval,
-                        _now() if request.approval == "approved" else "",
+                        datetime.now(timezone.utc).isoformat(timespec="microseconds")
+                        if request.approval == "approved" else "",
                         session.owner_id,
                         offer.device_id,
                         offer.device_epoch,
                     ),
                 )
-                connection.execute(
-                    "DELETE FROM causal_authorization_tombstones "
+            connection.execute(
+                "DELETE FROM causal_authorization_tombstones "
+                "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
+                (
+                    session.owner_id,
+                    offer.device_id,
+                    offer.device_epoch,
+                ),
+            )
+            if (
+                offer.replaces_device_id is not None
+                and offer.replaces_device_epoch is not None
+                and offer.replaces_signature is not None
+            ):
+                superseded = queue_management(
+                    connection,
+                    session,
+                    device_management_event.REVOCATION,
+                    {
+                        "target_device_id": offer.replaces_device_id,
+                        "target_device_epoch": offer.replaces_device_epoch,
+                        "reason": "superseded_device_epoch",
+                    },
+                )
+                previous = connection.execute(
+                    "SELECT 1 FROM causal_device_approvals "
                     "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
                     (
                         session.owner_id,
-                        offer.device_id,
-                        offer.device_epoch,
+                        offer.replaces_device_id,
+                        offer.replaces_device_epoch,
                     ),
-                )
+                ).fetchone()
+                if previous is not None:
+                    connection.execute(
+                        "UPDATE causal_device_approvals "
+                        "SET status = 'revoked', revoked_at = ?, "
+                        "superseded_by_device_id = ?, superseded_by_device_epoch = ? "
+                        "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
+                        (
+                            _now(),
+                            offer.device_id,
+                            offer.device_epoch,
+                            session.owner_id,
+                            offer.replaces_device_id,
+                            offer.replaces_device_epoch,
+                        ),
+                    )
+                    connection.execute(
+                        "INSERT INTO causal_authorization_tombstones"
+                        "(owner_id, device_id, device_epoch, status, event_id, revoked_at) "
+                        "VALUES (?, ?, ?, 'REVOKED', ?, ?) "
+                        "ON CONFLICT(owner_id, device_id, device_epoch) DO UPDATE SET "
+                        "event_id = excluded.event_id, revoked_at = excluded.revoked_at",
+                        (
+                            session.owner_id,
+                            offer.replaces_device_id,
+                            offer.replaces_device_epoch,
+                            superseded["event"]["event_id"],
+                            _now(),
+                        ),
+                    )
+                else:
+                    connection.execute(
+                        "INSERT INTO causal_device_approvals"
+                        "(owner_id, device_id, device_epoch, label, status, "
+                        "created_at, approved_at, revoked_at, superseded_by_device_id, "
+                        "superseded_by_device_epoch) "
+                        "VALUES (?, ?, ?, 'Superseded local device', 'revoked', ?, ?, ?, ?, ?)",
+                        (
+                            session.owner_id,
+                            offer.replaces_device_id,
+                            offer.replaces_device_epoch,
+                            _now(),
+                            _now(),
+                            _now(),
+                            offer.device_id,
+                            offer.device_epoch,
+                        ),
+                    )
             _state_set(
                 connection,
                 f"pairing_scanned_nonce:{offer.device_id}:{offer.device_epoch}",
@@ -1771,17 +1925,30 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         request: CausalDeviceRestore, session: SessionDependency
     ) -> dict[str, str]:
         reauth(session, request)
+        if is_superseded_local_epoch(
+            session, request.device_id, request.device_epoch
+        ):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "superseded_local_device_epoch",
+            )
         with transaction(db_path) as connection:
             ensure_tables(connection)
             deps.check_session(connection, session)
             row = connection.execute(
-                "SELECT status, revoked_at FROM causal_device_approvals "
+                "SELECT status, revoked_at, superseded_by_device_id "
+                "FROM causal_device_approvals "
                 "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
                 (session.owner_id, request.device_id, request.device_epoch),
             ).fetchone()
             if row is None or row["status"] != "revoked":
                 raise HTTPException(
                     status.HTTP_409_CONFLICT, "device_not_revoked"
+                )
+            if row["superseded_by_device_id"] is not None:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    "superseded_device_epoch",
                 )
             envelope = queue_management(
                 connection, session, device_management_event.RESTORATION, {
@@ -1887,6 +2054,29 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                         reverse=True,
                     )
         return {"invites": enriched}
+
+    def is_superseded_local_epoch(session: Any, device_id: str, device_epoch: str) -> bool:
+        local = causal_identity_store(session)
+        current = local.load()
+        if (
+            current.device_id == device_id
+            and current.device_epoch == device_epoch
+        ):
+            return False
+        archived = Path(f"{local.path}.revoked.{device_epoch}")
+        if not archived.is_file():
+            return False
+        local.path = archived
+        try:
+            identity = local.load()
+        except (
+            OSError,
+            ValueError,
+            CausalDeviceIdentityError,
+            WindowsKeyWrapperError,
+        ):
+            return True
+        return identity.device_id == device_id and identity.device_epoch == device_epoch
 
     @app.post("/api/v1/nostr/pairing/accept", tags=["NOSTR"])
     def pairing_accept(request: PairingAccept, session: SessionDependency) -> dict[str, Any]:
@@ -2103,7 +2293,8 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     }
             rows = connection.execute(
                 "SELECT device_id, device_epoch, label, status, created_at, approved_at, "
-                "revoked_at, last_seen_at, capabilities "
+                "revoked_at, last_seen_at, capabilities, superseded_by_device_id, "
+                "superseded_by_device_epoch "
                 "FROM causal_device_approvals WHERE owner_id = ? AND hidden_at IS NULL "
                 "ORDER BY approved_at, device_id",
                 (session.owner_id,),
@@ -2117,6 +2308,12 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     "approved_at": row["approved_at"] or None, "revoked_at": row["revoked_at"],
                     "last_seen_at": row["last_seen_at"],
                     "capabilities": json.loads(row["capabilities"]) if row["capabilities"] else None,
+                    "superseded": bool(
+                        row["superseded_by_device_id"]
+                        and row["superseded_by_device_epoch"]
+                    ) or is_superseded_local_epoch(
+                        session, row["device_id"], row["device_epoch"]
+                    ),
                 }
                 for row in rows
             ]
@@ -3569,7 +3766,8 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             if seen:
                 return "duplicate"
             authority = connection.execute(
-                "SELECT status, revoked_at, label FROM causal_device_approvals "
+                "SELECT status, revoked_at, approved_at, label "
+                "FROM causal_device_approvals "
                 "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
                 (session.owner_id, event["device_id"], event["device_epoch"]),
             ).fetchone()
@@ -3609,7 +3807,18 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     and event["payload"].get("target_device_id") == local["device_id"]
                     and event["payload"].get("target_device_epoch") == local["device_epoch"]
                 )
-                if not inviter_pending and not first_enrollment:
+                self_revocation = (
+                    authority is not None
+                    and event["kind"] == device_management_event.REVOCATION
+                    and event["payload"].get("target_device_id") == event["device_id"]
+                    and event["payload"].get("target_device_epoch")
+                    == event["device_epoch"]
+                )
+                if (
+                    not inviter_pending
+                    and not first_enrollment
+                    and not self_revocation
+                ):
                     raise PermissionError("management_device_not_approved")
                 existing_chain = connection.execute(
                     "SELECT 1 FROM nostr_management_chain "
@@ -3833,6 +4042,29 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                         }
                     )
             elif event["kind"] == device_management_event.REVOCATION:
+                target = connection.execute(
+                    "SELECT status, revoked_at, approved_at "
+                    "FROM causal_device_approvals "
+                    "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
+                    (
+                        session.owner_id,
+                        payload["target_device_id"],
+                        payload["target_device_epoch"],
+                    ),
+                ).fetchone()
+                if (
+                    target is not None
+                    and target["status"] == "approved"
+                    and target["revoked_at"] is None
+                    and target["approved_at"]
+                    and target["approved_at"] > event["created_at"]
+                ):
+                    connection.execute(
+                        "INSERT OR IGNORE INTO nostr_management_seen"
+                        "(event_id, event_hash, received_at) VALUES (?, ?, ?)",
+                        (event["event_id"], digest, _now()),
+                    )
+                    return "ignored"
                 now = _now()
                 diagnostic(
                     "pairing.revocation.applied",
@@ -4688,6 +4920,52 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                             "sync.event.ignored_unrecognized",
                             message_order=message_order,
                             keys=sorted(event) if isinstance(event, dict) else [],
+                        )
+                        summary["ignored"] += 1
+                        continue
+                    top_level_kind = (
+                        event.get("kind") if isinstance(event, dict) else None
+                    )
+                    nested_kind = (
+                        event.get("event", {}).get("kind")
+                        if isinstance(event, dict)
+                        and isinstance(event.get("event"), dict)
+                        else None
+                    )
+                    known_top_level_kinds = {
+                        SYNC_KIND,
+                        CAUSAL_KIND,
+                        CAUSAL_IMPORT_KIND,
+                        CHAT_KIND,
+                        DOCUMENT_IMPORT_KIND,
+                        DOCUMENT_KIND,
+                        fhir_resource_event.KIND,
+                    }
+                    if (
+                        (
+                            top_level_kind is not None
+                            and "event" not in event
+                            and top_level_kind not in known_top_level_kinds
+                            and (
+                                not isinstance(top_level_kind, str)
+                                or not top_level_kind.startswith("lifeledger.")
+                            )
+                        )
+                        or (
+                            nested_kind is not None
+                            and nested_kind not in device_management_event.KINDS
+                            and (
+                                not isinstance(nested_kind, str)
+                                or not nested_kind.startswith("lifeledger.")
+                            )
+                        )
+                    ):
+                        diagnostic(
+                            "sync.event.ignored_unrecognized",
+                            message_order=message_order,
+                            keys=sorted(event),
+                            kind=top_level_kind,
+                            nested_kind=nested_kind,
                         )
                         summary["ignored"] += 1
                         continue

@@ -1199,6 +1199,133 @@ def test_revoked_device_restores_when_owner_revokes_the_revocation(tmp_path):
     ).exists()
 
 
+def test_historical_self_revocation_does_not_override_recent_reapproval(tmp_path):
+    owner, target = make_device(tmp_path, "history-owner"), make_device(
+        tmp_path, "history-target"
+    )
+    owner.post("/api/v1/nostr/identity/create", json=GOOD)
+    target_identity = enable_causal_devices(owner, target)[1]
+    owner.post("/api/v1/nostr/sync/enable", json={"mode": "create"})
+    group_id = owner.get("/api/v1/nostr/status").json()["sync"]["group_id"]
+    target.post("/api/v1/nostr/sync/enable", json={
+        "mode": "join", "group_id_hex": group_id,
+    })
+    owner.post("/api/v1/nostr/sync/run")
+    target.post("/api/v1/nostr/sync/run")
+    owner.post("/api/v1/nostr/sync/run")
+
+    rotated = target.post("/api/v1/nostr/pairing/rotate", json=GOOD)
+    assert rotated.status_code == 200, rotated.text
+    with transaction(
+        owner.app.state.database_path, owner.app.state.sessions.active_key()
+    ) as connection:
+        connection.execute(
+            "UPDATE causal_device_approvals "
+            "SET status = 'revoked', revoked_at = ? "
+            "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
+            (
+                nostr_sync._now(),
+                connection.execute(
+                    "SELECT owner_id FROM causal_local_device"
+                ).fetchone()["owner_id"],
+                target_identity["device_id"],
+                target_identity["device_epoch"],
+            ),
+        )
+    received = owner.post("/api/v1/nostr/sync/run")
+    assert received.status_code == 200, received.text
+    assert received.json()["rejected"] == 0
+
+    with transaction(
+        owner.app.state.database_path, owner.app.state.sessions.active_key()
+    ) as connection:
+        owner_id = connection.execute(
+            "SELECT owner_id FROM causal_local_device"
+        ).fetchone()["owner_id"]
+        connection.execute(
+            "UPDATE causal_device_approvals "
+            "SET status = 'approved', revoked_at = NULL, approved_at = ? "
+            "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
+            (
+                "9999-12-31T23:59:59+00:00",
+                owner_id,
+                target_identity["device_id"],
+                target_identity["device_epoch"],
+            ),
+        )
+        connection.execute(
+            "DELETE FROM causal_authorization_tombstones "
+            "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
+            (
+                owner_id,
+                target_identity["device_id"],
+                target_identity["device_epoch"],
+            ),
+        )
+        chain = connection.execute(
+            "SELECT last_sequence, last_hash FROM nostr_management_chain "
+            "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
+            (
+                owner_id,
+                target_identity["device_id"],
+                target_identity["device_epoch"],
+            ),
+        ).fetchone()
+    with transaction(
+        target.app.state.database_path, target.app.state.sessions.active_key()
+    ) as connection:
+        target_owner_id = connection.execute(
+            "SELECT owner_id FROM causal_local_device"
+        ).fetchone()["owner_id"]
+    archived = causal_identity.CausalDeviceIdentityStore(
+        Path(
+            f"{target.app.state.database_path}.causal-device.revoked."
+            f"{target_identity['device_epoch']}"
+        ),
+        target_owner_id,
+    ).load()
+    stale_event = {
+        "version": 1,
+        "kind": nostr_sync.device_management_event.REVOCATION,
+        "event_id": str(uuid.uuid4()),
+        "device_id": target_identity["device_id"],
+        "device_epoch": target_identity["device_epoch"],
+        "sequence": chain["last_sequence"] + 1,
+        "previous_hash": chain["last_hash"],
+        "created_at": nostr_sync._now(),
+        "payload": {
+            "target_device_id": target_identity["device_id"],
+            "target_device_epoch": target_identity["device_epoch"],
+            "reason": "historical_self_revocation",
+        },
+    }
+    stale_envelope = nostr_sync.device_management_event.sign(
+        stale_event, archived.private_key
+    )
+    with Path(os.environ["FAKE_MARMOT_BUS"]).open("a") as handle:
+        handle.write(json.dumps({
+            "from": "historical-target",
+            "sender": "historical-target",
+            "plaintext": json.dumps(stale_envelope),
+        }) + "\n")
+
+    replayed = owner.post("/api/v1/nostr/sync/run")
+    assert replayed.status_code == 200, replayed.text
+    approval = next(
+        item for item in owner.get(
+            "/api/v1/nostr/causal/devices"
+        ).json()["devices"]
+        if item["device_id"] == target_identity["device_id"]
+    )
+    assert approval["status"] == "approved"
+    assert approval["revoked_at"] is None
+    rejections = owner.get("/api/v1/nostr/sync/rejections").json()
+    assert not any(
+        rejection["event_kind"] == nostr_sync.device_management_event.REVOCATION
+        for rejection in rejections
+    ), rejections
+
+
 def test_unrecognized_transport_container_is_ignored_not_rejected(tmp_path):
     client = make_device(tmp_path, "transport-only")
     client.post("/api/v1/nostr/identity/create", json=GOOD)
@@ -1209,6 +1336,26 @@ def test_unrecognized_transport_container_is_ignored_not_rejected(tmp_path):
         handle.write(json.dumps({
             "from": "transport",
             "plaintext": json.dumps({"transport_state": "internal"}),
+        }) + "\n")
+    result = client.post("/api/v1/nostr/sync/run")
+    assert result.status_code == 200, result.text
+    assert result.json()["rejected"] == 0
+    assert result.json()["ignored"] == 1
+    assert client.get("/api/v1/nostr/sync/rejections").json() == []
+
+
+def test_non_lifeledger_transport_kind_is_ignored_not_rejected(tmp_path):
+    client = make_device(tmp_path, "transport-kind")
+    client.post("/api/v1/nostr/identity/create", json=GOOD)
+    enable_causal_devices(client)
+    enable_sync(client)
+    with Path(os.environ["FAKE_MARMOT_BUS"]).open("a") as handle:
+        handle.write(json.dumps({
+            "from": "transport",
+            "plaintext": json.dumps({
+                "kind": "marmot.application-control",
+                "sequence": 617,
+            }),
         }) + "\n")
     result = client.post("/api/v1/nostr/sync/run")
     assert result.status_code == 200, result.text
@@ -1391,6 +1538,35 @@ def test_active_device_rotation_publishes_revocation_before_archiving_epoch(tmp_
         assert approval["status"] == "revoked"
         assert approval["revoked_at"]
         assert sent is not None
+        nostr_sync._state_set(connection, "pairing_rotation_pending", "0")
+        connection.execute(
+            "UPDATE causal_device_approvals "
+            "SET status = 'approved', revoked_at = NULL, approved_at = ? "
+            "WHERE owner_id = ? AND device_id = ? "
+            "AND device_epoch != ?",
+            (
+                nostr_sync._now(),
+                connection.execute(
+                    "SELECT owner_id FROM causal_local_device"
+                ).fetchone()["owner_id"],
+                rotated.json()["device_id"],
+                identity["device_epoch"],
+            ),
+        )
+    old_epoch = next(
+        item for item in active.get(
+            "/api/v1/nostr/causal/devices"
+        ).json()["devices"]
+        if item["device_id"] == identity["device_id"]
+    )
+    assert old_epoch["superseded"] is True
+    refused = active.post("/api/v1/nostr/causal/devices/restore", json={
+        **GOOD,
+        "device_id": identity["device_id"],
+        "device_epoch": identity["device_epoch"],
+    })
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == "superseded_local_device_epoch"
 
 
 def test_pairing_offer_creates_both_local_identities_in_one_reauthentication(tmp_path):
@@ -1826,6 +2002,37 @@ def test_rotated_epoch_exposes_resumed_invite_without_new_marmot_leaf(tmp_path):
     rotated_offer = joining.post(
         "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": False}
     ).json()
+    assert rotated_offer["replaces_device_id"] == joining_identity["device_id"]
+    assert rotated_offer["replaces_device_epoch"] == joining_identity["device_epoch"]
+    assert len(rotated_offer["replaces_signature"]) == 128
+    forged = dict(rotated_offer)
+    forged["replaces_signature"] = "0" * 128
+    forged.pop("signature")
+    with transaction(
+        joining.app.state.database_path, joining.app.state.sessions.active_key()
+    ) as connection:
+        joining_owner_id = connection.execute(
+            "SELECT owner_id FROM causal_local_device"
+        ).fetchone()["owner_id"]
+    current_identity = causal_identity.CausalDeviceIdentityStore(
+        Path(f"{joining.app.state.database_path}.causal-device"),
+        joining_owner_id,
+    ).load()
+    forged["signature"] = current_identity.private_key.sign(
+        nostr_sync.PAIRING_OFFER_DOMAIN
+        + json.dumps(
+            forged, sort_keys=True, separators=(",", ":"),
+            ensure_ascii=True,
+        ).encode("ascii")
+    ).hex()
+    rejected = existing.post("/api/v1/nostr/pairing/invite", json={
+        **GOOD,
+        "offer": forged,
+        "fingerprint": forged["fingerprint"],
+        "label": "Forged replacement",
+    })
+    assert rejected.status_code == 400, rejected.text
+    assert rejected.json()["detail"] == "invalid_pairing_offer"
     resumed = existing.post("/api/v1/nostr/pairing/invite", json={
         **GOOD,
         "offer": rotated_offer,
@@ -1834,6 +2041,22 @@ def test_rotated_epoch_exposes_resumed_invite_without_new_marmot_leaf(tmp_path):
     })
     assert resumed.status_code == 200, resumed.text
     assert resumed.json()["invite"]["resumed"] is True
+    old_epoch = next(
+        item for item in existing.get(
+            "/api/v1/nostr/causal/devices"
+        ).json()["devices"]
+        if item["device_id"] == joining_identity["device_id"]
+        and item["device_epoch"] == joining_identity["device_epoch"]
+    )
+    assert old_epoch["status"] == "revoked"
+    assert old_epoch["superseded"] is True
+    refusal = existing.post("/api/v1/nostr/causal/devices/restore", json={
+        **GOOD,
+        "device_id": joining_identity["device_id"],
+        "device_epoch": joining_identity["device_epoch"],
+    })
+    assert refusal.status_code == 409, refusal.text
+    assert refusal.json()["detail"] == "superseded_device_epoch"
     existing.post("/api/v1/nostr/sync/run")
 
     invitations = joining.get(

@@ -522,7 +522,7 @@ export default function App() {
   useEffect(() => {
     if (!token || trustGate !== "blocked" || !deviceRevoked) return;
     const timer = window.setInterval(
-      () => void verifyTrustBeforeData(token),
+      () => void verifyTrustBeforeData(token, true),
       15_000,
     );
     return () => window.clearInterval(timer);
@@ -830,8 +830,11 @@ export default function App() {
     });
   }
 
-  async function verifyTrustBeforeData(sessionToken: string) {
-    setTrustGate("unchecked");
+  async function verifyTrustBeforeData(
+    sessionToken: string,
+    preserveVisibleWorkspace = false,
+  ) {
+    if (!preserveVisibleWorkspace) setTrustGate("unchecked");
     setTrustError("");
     let revokedDetected = false;
     try {
@@ -2608,7 +2611,7 @@ export default function App() {
                   </label>}
               </>}
               onPaired={async () => {
-                await verifyTrustBeforeData(token);
+                await verifyTrustBeforeData(token, true);
               }}
               onInitialImportCompleted={async () => {
                 await refreshPatients(token);
