@@ -104,13 +104,17 @@ weitergeführt. Dadurch fordert ein unmittelbar folgender Pairing-Schritt nicht
 versehentlich das Passwort einer Recovery-/Windows-Ersteinrichtung an.
 
 Die Einladung ist wiederaufsetzbar. Erkennt der Marmot-Host das zu scannende
-Gerät bereits als Gruppenmitglied, wird kein zweiter Welcome erzeugt. Der
-Scanner setzt stattdessen die lokale Gerätefreigabe fort und wiederholt
-Enrollment, Capability und Import-Manifest erst nach dem bestätigten
-Eintrittssignal. So können Nachrichten, die vor dem Marmot-Welcome versendet
-wurden und deshalb auf dem neuen Gerät nicht entschlüsselbar waren, nicht den
-Pairing-Abschluss blockieren. Frühere, für dieses Gerät abgelehnte Nachrichten
-werden bei diesem Resume-Lauf ab dem ältesten Fehler erneut ausgewertet.
+Gerät bereits als Gruppenmitglied, wird kein zweiter Welcome erzeugt. Das
+gesperrte Zielgerät erkennt die zu seiner aktiven signierten QR-Offer passende
+Enrollment-Nachricht des bereits freigegebenen Quellgeräts dennoch als
+Resume-Einladung. Unter *Eingegangene Einladungen* erscheint deshalb wie beim
+ersten Pairing der sechsstellige Code des Quellgeräts. Erst nach Eingabe und
+MFA-Bestätigung setzt der Scanner die lokale Gerätefreigabe fort und wiederholt
+Enrollment, Capability und Import-Manifest. So können Nachrichten, die vor dem
+Marmot-Welcome versendet wurden und deshalb auf dem neuen Gerät nicht
+entschlüsselbar waren, nicht den Pairing-Abschluss blockieren. Frühere, für
+dieses Gerät abgelehnte Nachrichten werden bei diesem Resume-Lauf ab dem
+ältesten Fehler erneut ausgewertet.
 
 ## Widerruf, Wiederaufnahme und lokaler Reset
 
@@ -128,8 +132,11 @@ werden bei diesem Resume-Lauf ab dem ältesten Fehler erneut ausgewertet.
   eine ausdrücklich bestätigte Pairing-Sitzung übernommen.
   Die neue lokale Epoch bleibt während QR-Erzeugung und Einladungsannahme
   `pending`; normale Daten-, Status- und Sync-Endpunkte bleiben in dieser
-  Zwischenzeit gesperrt. Erst die erfolgreiche Annahme setzt die neue Epoch
-  serverseitig auf `approved` und öffnet den Workspace wieder.
+  Zwischenzeit gesperrt. Bei gleicher Marmot-Kontoidentität wird vorhandene
+  Gruppenmitgliedschaft wiederverwendet; die signierte neue Enrollment-Kette
+  liefert dabei die sichtbare Resume-Einladung. Erst deren erfolgreiche
+  Annahme setzt die neue Epoch serverseitig auf `approved` und öffnet den
+  Workspace wieder.
   Nach der Rotation wird der Folge-QR im selben Klick erzeugt; der noch alte
   React-Zustand darf diesen ausdrücklich autorisierten Folgeaufruf nicht wieder
   als widerrufen sperren. Ohne vorherige Rotation bleibt die QR-Erzeugung für

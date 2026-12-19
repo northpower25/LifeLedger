@@ -1601,6 +1601,92 @@ def test_pairing_resumes_when_marmot_already_has_member(tmp_path):
     assert recovered.json()["rejected"] == 0
 
 
+def test_rotated_epoch_exposes_resumed_invite_without_new_marmot_leaf(tmp_path):
+    existing = make_device(tmp_path, "resume-epoch-existing")
+    joining = make_device(tmp_path, "resume-epoch-joining")
+    existing.post("/api/v1/nostr/identity/create", json=GOOD)
+    existing.post("/api/v1/nostr/causal/identity", json=GOOD)
+    joining.post("/api/v1/nostr/causal/identity", json=GOOD)
+    existing_offer = existing.post(
+        "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": True}
+    ).json()
+    initial_offer = joining.post(
+        "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": False}
+    ).json()
+    invited = existing.post("/api/v1/nostr/pairing/invite", json={
+        **GOOD,
+        "offer": initial_offer,
+        "fingerprint": initial_offer["fingerprint"],
+        "label": "Joining",
+    })
+    assert invited.status_code == 200, invited.text
+    invitation = joining.get(
+        "/api/v1/nostr/pairing/invites"
+    ).json()["invites"][0]
+    accepted = joining.post("/api/v1/nostr/pairing/accept", json={
+        **GOOD,
+        "group_id_hex": existing_offer["group_id_hex"],
+        "expected_welcomer": invitation["welcomer_npub"],
+        "verification_code": invitation["verification_code"],
+    })
+    assert accepted.status_code == 200, accepted.text
+    existing.post("/api/v1/nostr/sync/enable", json={"mode": "create"})
+    joining.post("/api/v1/nostr/sync/enable", json={
+        "mode": "join", "group_id_hex": existing_offer["group_id_hex"],
+    })
+    existing.post("/api/v1/nostr/sync/run")
+    joining.post("/api/v1/nostr/sync/run")
+
+    joining_identity = joining.get(
+        "/api/v1/nostr/causal/devices"
+    ).json()["local"]
+    assert existing.post("/api/v1/nostr/causal/devices/revoke", json={
+        **GOOD,
+        "device_id": joining_identity["device_id"],
+        "device_epoch": joining_identity["device_epoch"],
+    }).status_code == 200
+    existing.post("/api/v1/nostr/sync/run")
+    revoked = joining.post("/api/v1/nostr/sync/run")
+    assert revoked.json()["authorization"] == "REVOKED"
+    rotated = joining.post("/api/v1/nostr/pairing/rotate", json=GOOD)
+    assert rotated.status_code == 200, rotated.text
+    rotated_offer = joining.post(
+        "/api/v1/nostr/pairing/offer", json={**GOOD, "creator": False}
+    ).json()
+    resumed = existing.post("/api/v1/nostr/pairing/invite", json={
+        **GOOD,
+        "offer": rotated_offer,
+        "fingerprint": rotated_offer["fingerprint"],
+        "label": "Joining (new epoch)",
+    })
+    assert resumed.status_code == 200, resumed.text
+    assert resumed.json()["invite"]["resumed"] is True
+    existing.post("/api/v1/nostr/sync/run")
+
+    invitations = joining.get(
+        "/api/v1/nostr/pairing/invites"
+    ).json()["invites"]
+    assert len(invitations) == 1
+    assert invitations[0]["resumed"] is True
+    assert invitations[0]["welcomer_npub"] == existing_offer["npub"]
+    resumed_accept = joining.post("/api/v1/nostr/pairing/accept", json={
+        **GOOD,
+        "group_id_hex": invitations[0]["group_id_hex"],
+        "expected_welcomer": invitations[0]["welcomer_npub"],
+        "verification_code": invitations[0]["verification_code"],
+    })
+    assert resumed_accept.status_code == 200, resumed_accept.text
+    assert resumed_accept.json()["bootstrap_pending"] is False
+    assert joining.get(
+        "/api/v1/nostr/status"
+    ).json()["sync"]["authorization"] == "AUTHORIZED"
+    completed = joining.post("/api/v1/nostr/sync/run")
+    assert completed.status_code == 200, completed.text
+    assert completed.json()["authorization"] == "AUTHORIZED"
+    assert completed.json()["rejected"] == 0
+    assert joining.get("/api/v1/nostr/pairing/invites").json()["invites"] == []
+
+
 def test_causal_device_listing_repairs_orphaned_identity_rows(tmp_path):
     client = make_device(tmp_path, "repair")
     identity = client.post("/api/v1/nostr/causal/identity", json=GOOD).json()

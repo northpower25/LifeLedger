@@ -395,6 +395,10 @@ def _state_set(connection: Any, key: str, value: str) -> None:
     )
 
 
+def _state_delete(connection: Any, key: str) -> None:
+    connection.execute("DELETE FROM nostr_state WHERE key = ?", (key,))
+
+
 def _device_id(connection: Any) -> str:
     value = _state_get(connection, "device_id")
     if value is None:
@@ -1635,10 +1639,19 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         no_store(response)
         with transaction(db_path) as connection:
             deps.check_pairing_session(connection, session)
+            ensure_tables(connection)
+            rotation_pending = (
+                _state_get(connection, "pairing_rotation_pending") == "1"
+            )
+        if rotation_pending and run_lock.acquire(blocking=False):
+            try:
+                _sync_once(session)
+            finally:
+                run_lock.release()
         result = host("sync.pending_invites")
         invitations = result.get("invites") if isinstance(result, dict) else None
         if not isinstance(invitations, list):
-            return {"invites": []}
+            invitations = []
         unique = {
             (item.get("group_id_hex"), item.get("welcomer_account_id_hex"))
             : item for item in invitations
@@ -1685,6 +1698,30 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     "last_seen_at": now,
                 })
         enriched.sort(key=lambda item: item["first_seen_at"], reverse=True)
+        if rotation_pending:
+            with transaction(db_path) as connection:
+                resumed_raw = _state_get(connection, "pairing_resumed_invite")
+            if resumed_raw:
+                try:
+                    resumed = json.loads(resumed_raw)
+                except (TypeError, ValueError):
+                    resumed = None
+                if (
+                    isinstance(resumed, dict)
+                    and all(
+                        not (
+                            item.get("group_id_hex") == resumed.get("group_id_hex")
+                            and item.get("welcomer_account_id_hex")
+                            == resumed.get("welcomer_account_id_hex")
+                        )
+                        for item in enriched
+                    )
+                ):
+                    enriched.append(resumed)
+                    enriched.sort(
+                        key=lambda item: item.get("first_seen_at", ""),
+                        reverse=True,
+                    )
         return {"invites": enriched}
 
     @app.post("/api/v1/nostr/pairing/accept", tags=["NOSTR"])
@@ -1726,10 +1763,29 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     and not rotation_pending
                 ):
                     raise HTTPException(status.HTTP_409_CONFLICT, "sync_group_mismatch")
-            result = host("sync.accept_invite", {
-                "group_id_hex": request.group_id_hex,
-                "expected_welcomer": request.expected_welcomer,
-            })
+                resumed_raw = _state_get(connection, "pairing_resumed_invite")
+            resumed = None
+            if resumed_raw:
+                try:
+                    candidate = json.loads(resumed_raw)
+                    if (
+                        candidate.get("group_id_hex") == request.group_id_hex
+                        and candidate.get("welcomer_npub") == request.expected_welcomer
+                    ):
+                        resumed = candidate
+                except (AttributeError, TypeError, ValueError):
+                    resumed = None
+            if resumed is not None:
+                result = {
+                    "group_id_hex": request.group_id_hex,
+                    "welcomer_account_id_hex": resumed["welcomer_account_id_hex"],
+                    "welcomer_npub": resumed["welcomer_npub"],
+                }
+            else:
+                result = host("sync.accept_invite", {
+                    "group_id_hex": request.group_id_hex,
+                    "expected_welcomer": request.expected_welcomer,
+                })
             with transaction(db_path) as connection:
                 ensure_tables(connection)
                 persisted = _state_get(connection, "sync_group")
@@ -1750,7 +1806,17 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     connection, "pairing_welcomer_account_id_hex",
                     result["welcomer_account_id_hex"],
                 )
-                _state_set(connection, "pairing_bootstrap_pending", "1")
+                _state_set(
+                    connection,
+                    "pairing_bootstrap_pending",
+                    "0" if resumed is not None else "1",
+                )
+                if resumed is not None:
+                    message_order = int(resumed["insert_order"])
+                    _state_set(
+                        connection, "pairing_replay_from", str(max(0, message_order - 1))
+                    )
+                    _state_delete(connection, "pairing_resumed_invite")
                 if rotation_pending:
                     _state_set(connection, "pairing_rotation_pending", "0")
                     local = connection.execute(
@@ -1783,12 +1849,12 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 "pairing.accept.completed",
                 group_id_hex=request.group_id_hex,
                 welcomer=request.expected_welcomer,
-                bootstrap_pending=True,
+                bootstrap_pending=resumed is None,
             )
             return {
                 "group_id_hex": request.group_id_hex,
                 "welcomer": result["welcomer_npub"],
-                "bootstrap_pending": True,
+                "bootstrap_pending": resumed is None,
                 "sync_enabled": True,
             }
         finally:
@@ -1799,7 +1865,22 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
         request: PairingDecline, session: SessionDependency
     ) -> dict[str, Any]:
         reauth(session, request)
-        result = host("sync.decline_invite", {"group_id_hex": request.group_id_hex})
+        with transaction(db_path) as connection:
+            resumed_raw = _state_get(connection, "pairing_resumed_invite")
+        resumed = None
+        if resumed_raw:
+            try:
+                candidate = json.loads(resumed_raw)
+                if candidate.get("group_id_hex") == request.group_id_hex:
+                    resumed = candidate
+            except (AttributeError, TypeError, ValueError):
+                resumed = None
+        if resumed is not None:
+            result = {"declined": True, "group_id_hex": request.group_id_hex}
+            with transaction(db_path) as connection:
+                _state_delete(connection, "pairing_resumed_invite")
+        else:
+            result = host("sync.decline_invite", {"group_id_hex": request.group_id_hex})
         with transaction(db_path) as connection:
             ensure_tables(connection)
             connection.execute(
@@ -3962,6 +4043,86 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
             )
         return "accepted"
 
+    def remember_resumed_pairing_invite(
+        session: Any, envelope: dict[str, Any], *,
+        marmot_sender: str | None, group_id_hex: str, insert_order: int,
+    ) -> dict[str, Any] | None:
+        try:
+            event = device_management_event.verify(envelope)
+        except (ValueError, KeyError, TypeError):
+            return None
+        if event["kind"] != device_management_event.ENROLLMENT:
+            return None
+        with transaction(db_path) as connection:
+            ensure_tables(connection)
+            if _state_get(connection, "pairing_rotation_pending") != "1":
+                return None
+            local = connection.execute(
+                "SELECT device_id, device_epoch FROM causal_local_device "
+                "WHERE owner_id = ?", (session.owner_id,)
+            ).fetchone()
+            payload = event["payload"]
+            active_nonce = _state_get(
+                connection, "pairing_active_offer_nonce"
+            )
+            expires_at = _state_get(
+                connection, "pairing_active_offer_expires_at"
+            )
+            authority = connection.execute(
+                "SELECT status, revoked_at FROM causal_device_approvals "
+                "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
+                (session.owner_id, event["device_id"], event["device_epoch"]),
+            ).fetchone()
+            welcomer_id = _state_get(
+                connection, "pairing_welcomer_account_id_hex"
+            )
+            welcomer_npub = _state_get(connection, "pairing_welcomer_npub")
+            if (
+                local is None
+                or payload.get("target_device_id") != local["device_id"]
+                or payload.get("target_device_epoch") != local["device_epoch"]
+                or not active_nonce
+                or payload.get("pairing_nonce") != active_nonce
+                or expires_at is None
+                or datetime.fromisoformat(expires_at) <= datetime.now(timezone.utc)
+                or authority is None
+                or authority["status"] != "approved"
+                or authority["revoked_at"]
+                or marmot_sender not in {
+                    value for value in (welcomer_id, welcomer_npub) if value
+                }
+                or welcomer_id is None
+                or welcomer_npub is None
+            ):
+                return None
+            existing_raw = _state_get(connection, "pairing_resumed_invite")
+            first_seen_at = _now()
+            if existing_raw:
+                try:
+                    existing = json.loads(existing_raw)
+                    if (
+                        existing.get("group_id_hex") == group_id_hex
+                        and existing.get("welcomer_account_id_hex") == welcomer_id
+                    ):
+                        first_seen_at = existing.get("first_seen_at", first_seen_at)
+                except (AttributeError, TypeError, ValueError):
+                    pass
+            resumed = {
+                "group_id_hex": group_id_hex,
+                "welcomer_account_id_hex": welcomer_id,
+                "welcomer_npub": welcomer_npub,
+                "verification_code": pairing_verification_code(welcomer_npub),
+                "first_seen_at": first_seen_at,
+                "last_seen_at": _now(),
+                "insert_order": insert_order,
+                "resumed": True,
+            }
+            _state_set(
+                connection, "pairing_resumed_invite",
+                json.dumps(resumed, sort_keys=True, separators=(",", ":")),
+            )
+            return resumed
+
     def _sync_once(session: Any) -> dict[str, Any]:
         correlation_id = uuid.uuid4().hex
         started_at = time.monotonic()
@@ -4026,9 +4187,23 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     envelope = json.loads(message["plaintext"])
                     if (
                         not isinstance(envelope, dict)
-                        or envelope.get("event", {}).get("kind")
-                        != device_management_event.RESTORATION
+                        or envelope.get("event", {}).get("kind") not in {
+                            device_management_event.RESTORATION,
+                            device_management_event.ENROLLMENT,
+                        }
                     ):
+                        continue
+                    if (
+                        envelope.get("event", {}).get("kind")
+                        == device_management_event.ENROLLMENT
+                    ):
+                        remember_resumed_pairing_invite(
+                            session,
+                            envelope,
+                            marmot_sender=str(message.get("sender") or ""),
+                            group_id_hex=recovery_group,
+                            insert_order=message_order,
+                        )
                         continue
                     if apply_management(
                         session, envelope,
