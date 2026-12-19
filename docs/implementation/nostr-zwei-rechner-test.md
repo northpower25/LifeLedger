@@ -123,8 +123,10 @@ Import-Entscheidungsereignisse werden nicht als nicht freigegeben abgelehnt.
 Historische, selbstsignierte Revocations der eigenen, inzwischen ersetzten Epoch
 werden idempotent verarbeitet; eine jüngere Reaktivierung hat Vorrang und wird
 durch verspätete alte Revocation nicht rückgängig gemacht. Fremde
-Marmot-Transportcontainer mit unbekanntem, nicht-`lifeledger.*`-Kind werden als
-irrelevant ignoriert und erzeugen keinen `unsupported_event`-Fehler.
+Marmot-Transportcontainer mit unbekanntem Top-Level- oder verschachteltem
+Kind werden als irrelevant ignoriert und erzeugen keinen `unsupported_event`-
+Fehler. Bekannte LifeLedger-Kinds mit ungültigem Schema werden weiterhin
+abgelehnt.
 
 ## Widerruf, Wiederaufnahme und lokaler Reset
 

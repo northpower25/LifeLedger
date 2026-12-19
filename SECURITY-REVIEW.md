@@ -32,6 +32,34 @@ weitergereicht.
 | 10 | Bedingt | Eine replizierbare, signierte Enrollment-/Revocation-Kette kann andere Geräte informieren. Sie darf nicht automatisch neuen Trust erzeugen. Jeder Client prüft die eigene Marmot-Mitgliedschaft und Gerätefreigabe weiterhin eigenständig. |
 | 11 | Ja, mit One-time-Pairing | QR enthält nur eine kurzlebige Pairing-URI mit zufälligem Handshake-Commitment, Protokollversion und Relay-Hints. Kein `nsec`, Session-Token, Dokumentschlüssel oder dauerhaftes Freigabe-Token. Ablauf 2–5 Minuten, Single-use, MFA auf beiden Geräten und Fingerabdruckvergleich. |
 
+## Umsetzungsstand 2026-12-19
+
+Die nachfolgenden Befunde beschreiben den Stand **vor** der S-024/S-025-
+Implementierung. Sie bleiben als Review-Nachweis erhalten. Der aktuelle
+synthetische Windows-Testclient setzt die Phase-1-Prinzipien in folgender Form
+um:
+
+| Befund / Punkt | Aktueller Stand |
+|---|---|
+| Sync-Gruppe anhand des Namens | Behoben. Gruppe und Einladung verwenden die persistierte 32-Hex-Zeichen-Group-ID; die dauerhafte Auswahl erfolgt nicht über Anzeigenamen. |
+| Initialexport ohne MFA | Für `FULL`-Import gibt es ein serverseitig gespeichertes, signiertes Manifest und eine separate Importentscheidung mit frischer Reauthentifizierung. `NEW_ONLY` bleibt die bewusst kleine Standardoption. |
+| Automatische Marmot-Historie / Chat-Erweiterung | Der LifeLedger-Sync verwendet keine automatische Chat-Historie als Freigabegrund. Der eigene Pairing-/Enrollment-Pfad erzeugt nur die benötigten Management-Events; nützliche MDR/MLS-Entfernung bleibt ein laufender Betriebsaspekt. |
+| Gemeinsamer `nsec` | Im normalen Pairing wird kein `nsec` übertragen. Jedes Gerät besitzt eine eigene Ed25519-Geräteidentität und Marmot-Leaf; QR und Code tragen nur öffentliche, signierte Pairing-/Epoch-Daten. |
+| Session-Ablauf und sensitive UI | Umgesetzt: abgelaufene Sessions sperren Sync und sensible Ansichten; nach Login wird die Gerätefreigabe direkt erneut geprüft. Reset/Setup führt dieselbe Prüfung aus, ohne App-Neustart. |
+| One-time-QR | Umgesetzt als signierter, zehn Minuten gültiger, nonce-basierter Offer. Scanner und Zielgerät bestätigen sechsstelligen Code sowie frische Sicherheitsprüfung; ein verbrauchter Offer wird serverseitig gesperrt. |
+| Revocation/Restoration | Implementiert mit signierten Enrollment-, Capability-, Revocation- und Restoration-Events. Ein Zielgerät prüft nur vertrauenswürdige Management-Ketten, lokale Epoch und bestätigte Widerrufe. |
+| Geräte-Epochen | Nur eine lokale Epoch darf aktiv sein. Nach Rotation verweist der neue QR kryptografisch mit einem Vorgänger-Key-Nachweis auf die alte Epoch; alte Epochen sind superseded und können nicht über UI/Backend restauriert werden. |
+| Lokale Wipe-Grenze | Ein authentifiziertes, lokal verifiziertes Revocation erzeugt einen persistenten Marker und einen Benutzer-gesteuerten kryptografischen Lösch-/Resetpfad. Offline-, Timeout- und Netzwerkfehler allein löschen nichts. |
+| Dokumenttransport / Versionen | Implementiert für synthetische Dokumentobjekte, Capabilities, Kompatibilität und Zielgeräte. Bestehende Dokumente werden im initialen Import bewusst bestätigt. |
+| Windows-Installer | Der konsolidierte Workflow baut und testet Marmot-Host, Backend, Desktop und MSI und veröffentlicht genau `LifeLedger-windows-nostr-internal-test`. |
+
+Offen bleiben insbesondere eine unabhängige Security-Prüfung, vollständige
+Produktiv-/Datenschutzfreigabe, formale MLS Forward-Secrecy-/Post-Compromise-
+Security-Nachweise, Anti-Entropy-/Quoten-Grenzen, Langzeitbetrieb, vollständige
+FHIR-/Interoperabilitätsprüfung und reale medizinische Datentests. Die
+synthetische Implementierung ist daher **kein Freigabenachweis für echte
+Gesundheitsdaten**.
+
 ## Befunde
 
 | # | Severity | File | Lines | Vulnerability | Confidence |
