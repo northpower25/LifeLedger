@@ -182,7 +182,10 @@ irrelevant ignoriert und erzeugen keinen `unsupported_event`-Fehler.
   Reihenfolge weder `management_device_not_approved` noch eine
   `management_sequence_invalid`-Lücke erzeugen. Nach `completed` werden die
   Patientendaten der geöffneten Kopplung unmittelbar neu geladen; ein
-  Client-Neustart ist nicht erforderlich.
+  Client-Neustart ist nicht erforderlich. Der Kopplungsdialog schließt nach
+  erfolgreicher Annahme automatisch. Eine neue Generation synchronisierter
+  Daten erzeugt höchstens einen Aktualisierungshinweis; wiederholte Teilverläufe
+  derselben Kopplung erhöhen diesen Hinweis nicht mehrfach.
   Kommen Capability oder Manifest vor dem Enrollment an, wird der Abrufstand
   nicht darüber hinausgeschoben. Ältere signierte Management-Ereignisse unter
   einem frischen, QR-verankerten Enrollment werden als veraltet ignoriert,
@@ -193,7 +196,10 @@ irrelevant ignoriert und erzeugen keinen `unsupported_event`-Fehler.
   die Revocation-Veröffentlichung eines aktiven Syncs fehl, wird nichts
   gelöscht; die Schaltfläche kann nach Wiederherstellung des Netzwerks erneut
   verwendet werden. Bei einem bereits widerrufenen Gerät ist der Reset
-  ebenfalls über den Sperrbildschirm möglich.
+  ebenfalls über den Sperrbildschirm möglich. Nach einem solchen Reset wird
+  unmittelbar nach Abschluss des neuen Owner-/MFA-Setups dieselbe
+  Gerätezugriffsprüfung ausgeführt wie beim regulären Anmelden; die Oberfläche
+  bleibt deshalb nicht im Zustand *Gerätezugriff wird geprüft* hängen.
 
 ## Diagnoseprotokoll
 

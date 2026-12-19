@@ -19,7 +19,8 @@ type PendingInvite = {
 };
 
 export function DevicePairing({
-  locale, token, securityProof, reauthFields, onPaired, onInitialImportCompleted,
+  locale, token, securityProof, reauthFields, onPaired,
+  onInitialImportCompleted, onCompleted,
 }: {
   locale: Locale;
   token: string;
@@ -27,6 +28,7 @@ export function DevicePairing({
   reauthFields: ReactNode;
   onPaired: () => Promise<void>;
   onInitialImportCompleted?: () => Promise<void>;
+  onCompleted?: () => void;
 }) {
   const de = locale === "de";
   const [offer, setOffer] = useState<PairingOffer | null>(null);
@@ -398,9 +400,9 @@ export function DevicePairing({
     {step === "show" && <div className="pairing-step">
       <h3>{de ? "Dieses Gerät dem anderen Gerät zeigen" : "Show this device to the other device"}</h3>
       <p>{de ? "Auf dem bereits gekoppelten Gerät den QR scannen und den unten angezeigten sechsstelligen Sicherheitscode vergleichen." : "Scan with the already paired device and compare the six-character security code below."}</p>
-      <button type="button" disabled={busy || rotateRequired} onClick={() => void createOffer()}>
+      {!rotateRequired && <button type="button" disabled={busy} onClick={() => void createOffer()}>
         {de ? "Pairing-QR erstellen" : "Create pairing QR"}
-      </button>
+      </button>}
       {rotateRequired && <button type="button" className="danger-button" disabled={busy} onClick={() => void rotateDevice()}>
         {de ? "Neue Geräte-Epoche erstellen und erneut koppeln" : "Create new device epoch and pair again"}
       </button>}
@@ -502,6 +504,7 @@ export function DevicePairing({
           await settlePairingSync();
           await refreshInvites();
           setInviterCode("");
+          onCompleted?.();
         })()}>{de ? "Einladung annehmen" : "Accept invitation"}</button>
         <button type="button" className="secondary" disabled={busy} onClick={() => void (async () => {
           const declined = await post("/pairing/decline", {

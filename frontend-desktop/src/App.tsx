@@ -736,7 +736,7 @@ export default function App() {
       setOwnerStatus(await api<OwnerStatus>("/owner/status"));
       recordSecurityCheck("TOTP");
       window.localStorage.removeItem("lifeledger.setup-progress");
-      await refreshPatients(session.access_token);
+      await verifyTrustBeforeData(session.access_token);
     });
   }
 
@@ -799,7 +799,7 @@ export default function App() {
       window.localStorage.removeItem("lifeledger.setup-progress");
       setWindowsSetupPending(isTauri() && ownerStatus?.credential_kind === "recovery");
       setOwnerStatus(await api<OwnerStatus>("/owner/status"));
-      await refreshPatients(session.access_token);
+      await verifyTrustBeforeData(session.access_token);
       return true;
     } catch (cause) {
       setError(`${text("passkeyRegistrationFailed")} (${errorCode(cause)})`);
@@ -2560,7 +2560,7 @@ export default function App() {
               : "Pair device again with a new epoch"}
           </button>}
           {deviceRevoked && <button type="button" className="danger" onClick={() => void eraseRevokedDevice()}>
-            {locale === "de" ? "Lokale Daten des widerrufenen Geräts unbrauchbar machen" : "Destroy data of revoked device"}
+            {locale === "de"             ? "Lokale Daten dieses Geräts unbrauchbar machen" : "Destroy data of this device"}
           </button>}
         </section>
       )}
@@ -2613,6 +2613,7 @@ export default function App() {
               onPaired={async () => {
                 await verifyTrustBeforeData(token, true);
               }}
+              onCompleted={() => setPairingRecoveryOpen(false)}
               onInitialImportCompleted={async () => {
                 await refreshPatients(token);
                 await Promise.all([refreshTimeline(), refreshCoverages()]);

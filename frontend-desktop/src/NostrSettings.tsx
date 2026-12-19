@@ -464,9 +464,9 @@ export function NostrSettings({
         reauthFields={reauthFields}
         onPaired={async () => {
           await refresh();
-          onSyncApplied();
         }}
         onInitialImportCompleted={onInitialImportCompleted}
+        onCompleted={() => setPairingOpen(false)}
       />
     </Modal>}
   </div>;

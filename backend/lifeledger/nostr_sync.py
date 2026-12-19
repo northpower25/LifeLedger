@@ -4974,6 +4974,25 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                         and isinstance(event.get("event"), dict)
                         and event["event"].get("kind") in device_management_event.KINDS
                     )
+                    top_level_recognized = (
+                        top_level_kind in known_top_level_kinds
+                        and top_level_kind != SYNC_KIND
+                    )
+                    if (
+                        not management_event
+                        and nested_kind is None
+                        and not top_level_recognized
+                        and top_level_kind != SYNC_KIND
+                    ):
+                        diagnostic(
+                            "sync.event.ignored_unrecognized",
+                            message_order=message_order,
+                            keys=sorted(event),
+                            kind=top_level_kind,
+                            nested_kind=nested_kind,
+                        )
+                        summary["ignored"] += 1
+                        continue
                     with transaction(db_path) as connection:
                         bootstrap_pending = (
                             _state_get(connection, "pairing_bootstrap_pending")

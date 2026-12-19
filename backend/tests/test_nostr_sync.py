@@ -1364,6 +1364,27 @@ def test_non_lifeledger_transport_kind_is_ignored_not_rejected(tmp_path):
     assert client.get("/api/v1/nostr/sync/rejections").json() == []
 
 
+def test_unknown_lifeledger_transport_kind_is_ignored_not_rejected(tmp_path):
+    client = make_device(tmp_path, "transport-lifeledger-kind")
+    client.post("/api/v1/nostr/identity/create", json=GOOD)
+    enable_causal_devices(client)
+    enable_sync(client)
+    with Path(os.environ["FAKE_MARMOT_BUS"]).open("a") as handle:
+        handle.write(json.dumps({
+            "from": "transport",
+            "plaintext": json.dumps({
+                "v": 1,
+                "kind": "lifeledger.transport.membership-changed.v1",
+                "message": "opaque",
+            }),
+        }) + "\n")
+    result = client.post("/api/v1/nostr/sync/run")
+    assert result.status_code == 200, result.text
+    assert result.json()["rejected"] == 0
+    assert result.json()["ignored"] == 1
+    assert client.get("/api/v1/nostr/sync/rejections").json() == []
+
+
 def test_local_client_reset_publishes_revocation_before_wipe(tmp_path):
     owner, local = make_device(tmp_path, "reset-owner"), make_device(
         tmp_path, "reset-local"

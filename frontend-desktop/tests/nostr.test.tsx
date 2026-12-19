@@ -269,7 +269,7 @@ test("pairing QR invitation uses short security code without nsec export", async
     expect(body.fingerprint).toBe(offer.fingerprint);
     expect(JSON.stringify(body)).not.toContain("nsec");
   });
-  expect(onSyncApplied).toHaveBeenCalled();
+  expect(onSyncApplied).not.toHaveBeenCalled();
 });
 
 test("confirms a one-off pairing retry when one relay lags", async () => {
@@ -345,6 +345,7 @@ test("requires the inviting device code before accepting an invitation", async (
   });
   const proof = vi.fn(async () => ({ password: "pw", code: "123456" }));
   const initialImportCompleted = vi.fn(async () => {});
+  const completed = vi.fn();
   render(<DevicePairing
     locale="de"
     token="t"
@@ -352,6 +353,7 @@ test("requires the inviting device code before accepting an invitation", async (
     reauthFields={null}
     onPaired={async () => {}}
     onInitialImportCompleted={initialImportCompleted}
+    onCompleted={completed}
   />);
   fireEvent.click(await screen.findByRole("button", {
     name: /Dieses neue Gerät an einen bestehenden Sync koppeln/,
@@ -373,6 +375,7 @@ test("requires the inviting device code before accepting an invitation", async (
       expected_welcomer: "npub1inviter",
     });
     expect(initialImportCompleted).toHaveBeenCalledOnce();
+    expect(completed).toHaveBeenCalledOnce();
   });
 });
 
@@ -507,6 +510,9 @@ test("creates a QR immediately after rotating a revoked pairing epoch", async ()
   fireEvent.click(await screen.findByRole("button", {
     name: "Neue Geräte-Epoche erstellen und erneut koppeln",
   }));
+  expect(screen.queryByRole("button", {
+    name: "Pairing-QR erstellen",
+  })).toBeNull();
   await waitFor(() => expect(offerAttempts).toBe(2));
   expect(screen.queryByText("device_authorization_revoked")).toBeNull();
   expect(screen.getAllByText("ABC123").length).toBeGreaterThan(0);

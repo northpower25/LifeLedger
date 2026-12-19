@@ -172,6 +172,12 @@ test("setup registers the selected passkey policy without asking for TOTP", asyn
     { ownerId: "owner", challenge: "setup-challenge" },
   );
   expect(screen.queryByLabelText("Authenticator-Code")).toBeNull();
+  await waitFor(() => expect(screen.queryByText(
+    "Gerätezugriff wird geprüft",
+  )).toBeNull());
+  expect(await screen.findByRole("button", {
+    name: "Anwendungsmenü öffnen",
+  })).toBeTruthy();
 });
 
 test("passkey login requests a Windows assertion and uses TOTP only for combined policy", async () => {
