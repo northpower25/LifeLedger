@@ -150,7 +150,10 @@ async fn identity_transfer_link_and_sync_message() {
     let _ = a.handle("device.link.confirm", json!({})).await;
 
     wait_for("group on B", || async {
-        let found = b.handle("sync.find_group", json!({})).await.ok()?;
+        let found = b
+            .handle("sync.find_group", json!({"group_id_hex": group_id}))
+            .await
+            .ok()?;
         found["group_id_hex"].is_string().then_some(found)
     })
     .await;
@@ -190,7 +193,10 @@ async fn identity_transfer_link_and_sync_message() {
             let result = device.handle("device.list", json!({})).await.ok()?;
             (result["devices"].as_array()?.len() == 2).then_some(result)
         }).await;
-        let group = device.handle("sync.find_group", json!({})).await.unwrap();
+        let group = device
+            .handle("sync.find_group", json!({"group_id_hex": group_id}))
+            .await
+            .unwrap();
         assert_eq!(group["group_id_hex"], group_id);
     }
 

@@ -1,15 +1,17 @@
 # Sprint S-025: Kausale Versionierung und Zeitqualität
 
-**Status:** Vorschlag, nicht implementiert. **Reihenfolge:** vor der weiteren
-fachlichen Multi-Device-Sync-Implementierung in S-024, obwohl die Nummer
-höher ist. Der vorhandene Marmot-Testclient bleibt ein separater
-synthetischer Prototyp. Dauer und Aufwand werden erst nach Scope- und
-Technikprüfung geschätzt; keine Releasezusage.
+**Status:** Implementiert für synthetische Daten im Windows-Testclient
+(Stand 2026-12-19); keine Freigabe für echte Gesundheitsdaten oder
+Produktionsbetrieb. **Reihenfolge:** Die lokale Kausalgrundlage aus S-025
+ist inzwischen an den S-024-Marmot/Nostr-Transport angeschlossen. Der
+Windows-Testlauf belegt den gemeinsamen End-to-End-Pfad auf zwei Clients,
+aber keine medizinische, regulatorische oder produktive Freigabe.
 
 **Grundlage:** [RFC-0021](../../../rfc/0021-causal-versioning-and-time-evidence.md),
 RFC-0005, RFC-0010/0010A, RFC-0013 und RFC-0017. Alle hier beschriebenen
-Implementierungen sind künftige Arbeit; die Erstellung dieses Dokuments
-verändert keinen Anwendungscode und gibt keine echten Gesundheitsdaten frei.
+Die ursprüngliche Erstellung dieses Dokuments veränderte keinen
+Anwendungscode. Experimentelle Bausteine und ihre Grenzen sind am Ende
+aufgeführt; sie geben keine echten Gesundheitsdaten frei.
 
 ## Ziel
 
@@ -17,8 +19,8 @@ Die lokale VitaFabric-Grundlage für eindeutig identifizierte, kausal
 verknüpfte Änderungen und reproduzierbare Projektionen herstellen; Zeit
 getrennt als qualifizierte, fehlertolerante Beobachtung behandeln. Ein
 deterministischer Test mit zwei isolierten lokalen Stores simuliert Geräte und
-Zustellreihenfolgen **ohne Nostr als Voraussetzung**. Danach kann S-024 den
-separaten Marmot-Adapter auf den freigegebenen Vertrag aufsetzen.
+Zustellreihenfolgen **ohne Nostr als Voraussetzung**. Der anschließende
+Marmot-Adapter verwendet denselben Vertrag für den Zwei-Geräte-Sync.
 
 ## Umfang und Reihenfolge
 
@@ -54,22 +56,21 @@ separaten Marmot-Adapter auf den freigegebenen Vertrag aufsetzen.
 
 ## Nicht im Umfang
 
-- Neue Nostr-Sync-Logik, Nostr als Zeitautorität oder behauptete
-  Relay-`received_at`-Nachweise.
+- Nostr als Zeitautorität oder behauptete Relay-`received_at`-Nachweise.
 - Live-TSA als Voraussetzung, Bitcoin-Verankerung, Familien-/Arztfreigaben,
   Medizinprodukttauglichkeit oder echte Gesundheitsdaten.
 - Vollständige FHIR-Abdeckung, pauschaler Array-/Feld-Merge, LWW für
   klinische Daten, unbewiesene Replay-Garantien über öffentliche Relays.
-- Synchronisierung von PDF-/Dokument-Blobs; dafür folgt ein eigener
-  verschlüsselter Storage-/Transportvertrag.
+- Synchronisierung nicht unterstützter klinischer Ressourcentypen oder echte
+  Gesundheitsdaten.
 
-## Verbindlicher Implementierungsauftrag für die spätere Umsetzung
+## Implementierungsvertrag und aktueller synthetischer Stand
 
 Die folgenden Anforderungen sind normative Implementierungsvorgaben für
-S-025. Sie erweitern nicht den Umfang dieses Dokumentationsauftrags: Im
-Rahmen dieser Dokumentänderung wird keine Implementierung begonnen. Die
-technischen Gates weiter unten müssen vor der jeweils betroffenen
-Implementierung geschlossen sein.
+S-025. Die lokale Implementierung, der Windows-Testclient und die anschließende
+Marmot/Nostr-Integration folgen ihnen innerhalb des synthetischen Testumfangs.
+Nicht umgesetzte optionale oder produktive Gates bleiben unten ausdrücklich
+offen.
 
 1. Never use timestamps for conflict resolution.
 2. Never use relay order for conflict resolution.
@@ -180,9 +181,9 @@ der Blockade ist ausgewiesen:
 
 | Gate | Noch festzulegen | Blockade |
 | --- | --- | --- |
-| Geräte-Enrollment und Schlüsselbindung | Kanonisches Ed25519-Keyformat; Bindung an autorisierte Identität, Consent und Capability; Enrollment, Widerruf und Rotation. Die Nostr-Kontoidentität (`npub`/`nsec`) nach RFC-0010A bleibt von der Ed25519-Geräteidentität getrennt, ohne direkte Wiederverwendung oder Gleichsetzung; ein Bindungs-/Enrollment-Protokoll ist festzulegen und zu prüfen | Kern-Sync und Gerätefreigabe |
-| Klon-/Restore-Semantik | Ob und wann ein Restore dieselbe `device_id` behalten darf; Schlüssel-Wiederherstellung oder Neuausstellung; genaue Sequenz- und Epoch-Aktivierung sowie Schreibsperre, solange Kontinuität unklar ist | Schreiben nach Restore/Klon |
-| `accepted` und transaktionaler Commit | Durchführbare atomare Grenze für Eventbytes, Sequenz, Deduplizierung, Kausalindex, Projektion, Audit und ausgehende Vormerkung; Verhalten bei Audit-/Store-Fehler und Zeitpunkt der Bestätigung | Annahme und Verarbeitung aller Sync-Events |
+| Geräte-Enrollment und Schlüsselbindung | Synthetisch implementiert: getrennte Ed25519-Identität/Epoch, signiertes Enrollment, QR-/MFA-Freigabe, Capability-Prüfung und Revocation/Restoration. Offen bleiben formale Root-/Admin-Delegationen, Consent-Bindung und unabhängige Slot-Zuordnung in MDK. | Produktive Gerätefreigabe |
+| Klon-/Restore-Semantik | Implementiert ist die fail-closed neue lokale Epoch mit signiertem Vorgänger-Nachweis; archivierte Epochen dürfen nicht parallel reaktiviert werden. Offen bleiben Backup-gestützte Schlüsselwiederherstellung und formale Klonerkennung außerhalb des Windows-Testclients. | Schreiben nach Restore/Klon |
+| `accepted` und transaktionaler Commit | Für synthetische Patienten, FHIR-Ressourcen und Dokumentinbox ist die lokale Commit-/Outbox-Grenze implementiert. Crash-, Stromausfall- und Performance-Nachweise bleiben offen. | Produktive Abnahme |
 | Dauerhafte Deduplizierung versus Retention/Löschung | Datensparsame Speicherung des dauerhaft verpflichtenden `event_id`-Nachweises und Abstimmung mit Backups, Tombstone-/Payload-Löschung, Retention und offline befindlichen Geräten; accepted IDs dürfen nicht vergessen oder erneut angenommen werden; RFC-0005 und RFC-0010 dürfen nicht abgeschwächt werden | Produktiver Sync bis zum Nachweis der Vereinbarkeit |
 | „Same content“ und Integrität | Exakte versionierte Kanonisierung/Byte-Grenzen, Hash- und Signaturbindung, Behandlung variabler/nicht-signierter Metadaten und portable synthetische Testvektoren | Interoperable Duplikatserkennung |
 | Sequenzlücken und Nachladen | Wann ein autorisierter Stream fortlaufende Sequenznachweise liefert, Unterschied zu Parent-Lücken und absichtlich nicht sichtbaren Events; begrenzte Anti-Entropie-, Retry-, Backoff-, Quoten- und Abbruchstrategie | Verlässlicher Multi-Device-Abgleich, nicht lokaler Offline-Betrieb |
@@ -252,3 +253,146 @@ kein bereits erfülltes S-025-Kriterium und kein Ersatz für die lokalen Tests.
 Diese offenen Entscheidungen blockieren nur ihre jeweiligen Funktionen,
 nicht die lokale kausale Grundlage. Sicherheits- und Datenfreigabegates
 gelten weiterhin.
+
+### Entscheidungen für die weitere Umsetzung (2026-12-11)
+
+- Der erste Durchstich verwendet synthetische Patienten. Nebenläufige
+  Änderungen an unterschiedlichen logischen Feldern sollen automatisch
+  zusammengeführt werden; bei Änderungen desselben Feldes entscheidet der
+  Benutzer. Eltern, Event-IDs und der Kausalgraph bestimmen die
+  Nebenläufigkeit, nicht Zeitstempel.
+- Listen, insbesondere frühere Namen, Adressen und Telekommunikationsdaten,
+  werden jeweils als ein atomarer Wert behandelt; es gibt keinen
+  automatischen Merge einzelner Listeneinträge. Löschungen und Widerrufe
+  unterliegen weiterhin RFC-0010. Die konkrete Feld-/Stream-Registry und
+  Testvektoren sind noch festzulegen.
+- Dokumentdateien verwenden inzwischen einen verschlüsselten, signierten
+  Transportvertrag innerhalb der Marmot-Gruppe; das Objekt und der frische
+  Transfer-Schlüssel werden getrennt authentifiziert. Offene
+  Produktivitätsfragen wie externe Ablagen, Löschbeweise, Quoten und
+  Datenschutzfreigabe bleiben separat.
+- Die Windows-Testversion bleibt auf synthetische Daten beschränkt. Diese
+  Entscheidungen schließen weder die übrigen Sicherheits- und
+  Migrations-Gates noch bedeuten sie eine Freigabe für echte Daten.
+
+Der Baustein `backend/lifeledger/causal_graph.py` prüft Parent-IDs,
+Zyklen und fehlende Vorfahren. Er wird durch den persistenten
+`causal_patient_store.py` und die Synchronisationsannahme verwendet; er
+ersetzt dort weiterhin keine Schema-, Integritäts-, Ressourcen- oder
+Autorisierungsprüfung.
+
+`backend/lifeledger/causal_patient_simulator.py` ergänzt einen isolierten
+In-Memory-Simulator für synthetische Patienten-Feldänderungen. Er bildet
+kausale Vorgänger und parallele Varianten ab, führt unabhängige Feldänderungen
+zusammen und behandelt Listen atomar. Fehlende Vorfahren bleiben ausstehend;
+eine Projektion mit ausstehenden Events ist nicht vollständig. Die Eingabe
+ist auf 1024 Events, 32 Parents je Event und 60.000 Bytes je Änderung
+begrenzt; bei vielen konkurrierenden Änderungen wächst der Vergleichsaufwand
+quadratisch. Für größere Historien wäre ein separat geprüfter Ansatz nötig.
+Auch gleichlautende nebenläufige Änderungen desselben Feldes bleiben mangels
+freigegebener Zusammenführungsregel als Varianten erhalten.
+Die Tests simulieren zwei Zustellreihenfolgen. Der Simulator selbst ist
+weiterhin ein isolierter Rechenhelfer; der produktive Anwendungsweg verwendet
+den persistenten Store, signierte Events, gerätespezifische Autorisierung und
+dauerhafte Deduplizierung.
+
+### Experimenteller Store-Vertrag für synthetische Patienten
+
+`causal_patient_event.py` und `causal_patient_store.py` implementieren den
+verwendeten synthetischen Kausalvertrag und sind an Anwendung sowie Sync
+angeschlossen:
+
+- Der Stream `synthetic.patient.v1` verwendet UUIDv4 für Event, Ressource und
+  Geräte-Epoch. Der Gerätebezeichner ist der rohe Ed25519-Public-Key als
+  64-stelliges kleingeschriebenes Hex. Die Sequenz ist eine positive
+  64-Bit-SQLite-Ganzzahl innerhalb `(device_id, device_epoch, stream)`.
+- Version 1 signiert `LifeLedger synthetic patient event v1` gefolgt von
+  einem Nullbyte und dem kanonischen Event-JSON: ASCII, JSON-Escapes für
+  Unicode, sortierte Objektfelder, keine Leerzeichen. Das Envelope enthält
+  Event und Ed25519-Signatur als kleingeschriebenes Hex. Eltern sind sortierte,
+  eindeutige Event-UUIDs; Zeit und Relay-Reihenfolge sind nicht Bestandteil
+  der Kausalentscheidung. Ein synthetischer Signatur-Testvektor liegt in
+  `backend/tests/test_causal_patient_event.py`.
+- Der Store erwartet eine laufende schreibende SQLCipher-Transaktion.
+  Eventinhalt wird zusätzlich mit dem übergebenen Schlüssel verschlüsselt.
+  Er hält Parents, Sequenzzuordnung und ID-Deduplizierung dauerhaft vor.
+  Fehlende Parents bleiben ausstehend; ungültige Graphen, ID- und
+  Sequenzkollisionen werden quarantänisiert. Projektion, Audit und
+  Autorisierung sind explizite Aufruferpflichten. Eine lokale Benutzeroperation
+  erzeugt atomar eine Outbox-Vormerkung; eingehende Events erzeugen keine.
+  Die Tests verwenden zwei getrennte SQLCipher-Dateien und synthetische
+  Patienten, nicht die bestehende Anwendungsprojektion oder eine
+  Netzwerkverbindung.
+- Bei wiederverwendeter Event-ID mit anderem Inhalt oder wiederverwendeter
+  Sequenz sperrt der Store den signierenden `(device_id, device_epoch, stream)`
+  dauerhaft und quarantänisiert dessen ausstehende Events. Eine andere Epoch
+  wird dadurch nicht automatisch freigegeben: Eine neue Geräte-Epoch benötigt
+  eine eigenständige, signierte QR-/MFA-Freigabe. Bereits angenommene Events und
+  andere Streams werden durch die Sperre nicht zurückgerollt.
+- Ein Event darf keine niedrigere oder gleiche Sequenz wie ein kausaler
+  Vorfahre derselben Geräte-Epoch und desselben Streams besitzen. Die Prüfung
+  erfasst auch indirekte Vorfahren über andere Geräte und quarantänisiert
+  Verstöße; bloß außer Reihenfolge empfangene unabhängige Events bleiben
+  zulässig.
+- `causal_patient_projection.py` projiziert die ausdrücklich genannten
+  Patientenfelder als verschlüsselte Varianten. Unabhängige Felder werden
+  kombiniert, konkurrierende Schreibvorgänge desselben Feldes bleiben
+  einschließlich ihrer Event-IDs als Konflikt erhalten. Eine explizite
+  Nutzeroperation mit beiden Konflikt-Parents kann sie auflösen; Listen
+  bleiben atomar. Ein Tombstone verbirgt die Ressource auch bei konkurrierendem
+  Update. Ein Restore ist nicht implementiert. Die Anzeige liefert auch
+  ausstehende Events und fehlende Parents; sie darf bei Lücken keine
+  Vollständigkeit behaupten. Rebuild überprüft signierte Events und
+  Parent-Index, fordert eine historische Autorisierungsprüfung vom Aufrufer
+  und erzeugt keine Outbox-Einträge. Eine Implementierung historischer
+  Policy-Prüfung existiert noch nicht.
+- Der persistente Store hat keine feste Grenze von 1.024 Events; ein Test
+  prüft 1.025 Ereignisse. Eine unbegrenzte Ressourcen- oder Laufzeitgarantie
+  folgt daraus nicht. Die ältere In-Memory-Simulation behält ihre eigene
+  Grenze und ist nicht der persistente Store.
+- `causal_device_identity.py` verwaltet ein separates lokales Ed25519-Schlüsselpaar
+  mit Windows-DPAPI schützen. Ein vorhandener oder beschädigter Schlüssel wird
+  nicht automatisch ersetzt. Gerätefreigabe ist ein eigener, signierter
+  Enrollment-/Revocation-Prozess mit `device_epoch`, QR-/MFA-Bestätigung,
+  Capability-Prüfung und persistenter Widerrufskette.
+- Die Prüfung des gepinnten Marmot Development Kit
+  (`64d29df981a28d20c9280ecf49edb779ec225d73`) zeigt: `AppMessageRecord`
+  liefert den Kontoabsender, aber keine authentifizierte Geräte-Slot-ID;
+  `host_group_event` entfernt den Sender-Leaf-Index. Die Kontoidentität
+  allein kann daher keinen Ed25519-Geräteschlüssel einem freigegebenen
+  Marmot-Slot zuordnen. Eine mögliche Alternative ist eine unabhängige
+  Freigabe des vollständigen Geräteschlüssels und seiner Epoch nach
+  Fingerabdruckvergleich über einen vertrauenswürdigen zweiten Kanal.
+  Eingehende Signaturen müssten gegen diese lokal auditierte Freigabe und
+  die jeweils gültigen Berechtigungen geprüft werden. Dies wäre eine
+  eigenständige Gerätefreigabe, **kein** Nachweis einer Slot-Bindung.
+  Widerruf, historische Prüfung und neue Freigabe nach Restore oder Klon
+  bleiben dabei erforderlich. Der Testclient implementiert diese getrennte,
+  lokal auditierte Freigabe über Schlüssel, Epoch und Fingerabdruck; sie ist
+  ausdrücklich keine Marmot-Slot-Bindung und noch nicht produktionsabgenommen.
+- `document_blobs.py` unterstützt experimentell die blockweise
+  Umverschlüsselung lokaler Dokumente in ein transportables AES-GCM-Objekt
+  mit zufälligem objektspezifischem Schlüssel und dessen authentifizierten
+  Import unter einem anderen lokalen Schlüssel. Schlüssel und Inhalts-Hash
+  müssen vertraulich und authentifiziert übertragen werden; die Tests prüfen
+  Manipulation und die maximale Dokumentgröße. Der Testclient überträgt
+  dieses Transportobjekt, den frischen Schlüssel, die Metadaten und eine
+  Gerätesignatur innerhalb einer Marmot-verschlüsselten NOSTR-Nachricht.
+  Die GUI konfiguriert 1 bis 16 MiB Originalgröße; 4 MiB ist der Standard.
+  Ein HTTPS-Dienst ist dafür nicht mehr vorgesehen.
+
+Die Anwendung ist an den signierten kausalen Patienten-Store und die
+Feldprojektion angeschlossen. Eine getrennte, bestätigte Gerätefreigabe wird
+vor Annahme und erneut vor Versand geprüft. Unabhängige Feldänderungen
+konvergieren, parallele verschiedene Werte bleiben Konflikte. Der Testclient
+überträgt lokale Dokumente in der beschriebenen Form. Vor Produktionsfreigabe
+fehlen insbesondere medizinische Freigabe, formale Datenschutz-/Security-Abnahme,
+externe Dokumentablagen, Quoten-/Missbrauchsgrenzen, vollständige Anti-Entropie
+und Langzeitprüfung. Der Store
+vertraut den übergebenen Autorisierungs- und Projektor-Callbacks; er beweist
+keine Berechtigung und erzwingt deren Seiteneffektfreiheit nicht selbst.
+Coverage und MedicationStatement sind über signierte `fhir_resource_event`-
+Nachrichten angeschlossen; Patient-Updates verwenden zusätzlich den
+Kausalgraphen. Der bestehende `lifeledger.patient.v1`-Empfangspfad bleibt nur
+für die Ablehnung beziehungsweise Altbestandsdiagnose erhalten. Weitere FHIR-
+Ressourcen, unabhängige Verträge und vollständige Profile bleiben offen.

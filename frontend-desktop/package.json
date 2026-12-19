@@ -6,13 +6,14 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc -b && vite build",
-    "test": "node --experimental-strip-types --test tests/backup.test.ts tests/documents.test.ts && vitest run tests/journey.test.tsx tests/nostr.test.tsx",
+    "test": "node --experimental-strip-types --test tests/backup.test.ts tests/documents.test.ts && vitest run tests/journey.test.tsx tests/nostr.test.tsx tests/sync-worker.test.tsx",
     "tauri": "tauri"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.5.0",
     "@tauri-apps/plugin-dialog": "^2.8.4",
     "@tauri-apps/plugin-fs": "^2.7.1",
+    "jsqr": "^1.4.0",
     "qrcode.react": "^4.2.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

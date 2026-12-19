@@ -1,14 +1,16 @@
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { writeTextFile } from "@tauri-apps/plugin-fs";
 import { QRCodeSVG } from "qrcode.react";
 import { api, FhirResource } from "./api";
+import { DevicePairing } from "./DevicePairing";
 import { backupAge, backupFilename, backupOverdue, BackupEntry } from "./backup";
-import { createDocumentPreview, DocumentAttachment, DocumentPreview, documentContentType, getDocumentAttachment, releaseDocumentPreview } from "./documents";
+import { createDocumentPreview, DocumentAttachment, DocumentPreview, documentContentType, documentTitleForContentType, getDocumentAttachment, releaseDocumentPreview } from "./documents";
 import { Locale, message } from "./i18n";
 import { NostrSettings } from "./NostrSettings";
+import { SyncWorker } from "./SyncWorker";
 import { countries, countryCode } from "./countries";
 
 type OwnerStatus = {
@@ -282,6 +284,15 @@ export default function App() {
   const [recoverySaved, setRecoverySaved] = useState(false);
   const [totpUri, setTotpUri] = useState("");
   const [token, setToken] = useState("");
+  const [sessionExpiresAt, setSessionExpiresAt] = useState<string | null>(null);
+  const [inactivityMinutes, setInactivityMinutes] = useState(() => {
+    const saved = Number(window.localStorage.getItem("lifeledger.inactivity-minutes"));
+    return [1, 5, 10, 15, 20, 30].includes(saved) ? saved : 15;
+  });
+  const [trustGate, setTrustGate] = useState<"unchecked" | "authorized" | "blocked">("unchecked");
+  const [trustError, setTrustError] = useState("");
+  const [deviceRevoked, setDeviceRevoked] = useState(false);
+  const [pairingRecoveryOpen, setPairingRecoveryOpen] = useState(false);
   const [patientName, setPatientName] = useState("");
   const [patientPreviousNames, setPatientPreviousNames] = useState("");
   const [patientBirthDate, setPatientBirthDate] = useState("1985-03-10");
@@ -334,6 +345,7 @@ export default function App() {
   const [selectedDocument, setSelectedDocument] = useState<DocumentAttachment>();
   const [error, setError] = useState("");
   const [authenticationAuditWarning, setAuthenticationAuditWarning] = useState(false);
+  const [manualSyncChanges, setManualSyncChanges] = useState(0);
   const [backupStatus, setBackupStatus] = useState("");
   const [backupError, setBackupError] = useState("");
   const [savingBackup, setSavingBackup] = useState(false);
@@ -351,6 +363,8 @@ export default function App() {
   const timelineVersion = useRef(0);
   const coverageVersion = useRef(0);
   const selectedPatientRef = useRef("");
+  const lastActivity = useRef(Date.now());
+  const lastTouchSent = useRef(0);
   const documentInput = useRef<HTMLInputElement>(null);
   const [recovering, setRecovering] = useState(false);
   const [resettingDatabase, setResettingDatabase] = useState(false);
@@ -488,7 +502,7 @@ export default function App() {
     const version = ++historyVersion.current;
     setBackupHistory(null);
     setHistoryError(false);
-    if (token) {
+    if (token && trustGate === "authorized") {
       api<BackupEntry[]>("/backup/history", {}, token)
         .then((entries) => {
           if (active && historyVersion.current === version) {
@@ -499,12 +513,74 @@ export default function App() {
         .catch(() => { if (active && historyVersion.current === version) setHistoryError(true); });
     }
     return () => { active = false; };
+  }, [token, trustGate]);
+
+  useEffect(() => {
+    if (!token) setManualSyncChanges(0);
   }, [token]);
+
+  useEffect(() => {
+    if (!token || trustGate !== "blocked" || !deviceRevoked) return;
+    const timer = window.setInterval(
+      () => void verifyTrustBeforeData(token, true),
+      15_000,
+    );
+    return () => window.clearInterval(timer);
+  }, [token, trustGate, deviceRevoked]);
+
+  useEffect(() => {
+    if (!token) return;
+    const expired = async () => {
+      clearLocalSession();
+      setTrustError(locale === "de"
+        ? "Die Sitzung ist abgelaufen. Bitte erneut anmelden. Der Synchronisationsdienst wird danach automatisch fortgesetzt."
+        : "The session has expired. Sign in again to resume synchronization.");
+      try { setOwnerStatus(await api<OwnerStatus>("/owner/status")); } catch { /* login view remains available */ }
+    };
+    window.addEventListener("lifeledger:session-expired", expired);
+    return () => window.removeEventListener("lifeledger:session-expired", expired);
+  }, [token, locale]);
+
+  useEffect(() => {
+    if (!token) return;
+    const touch = () => {
+      lastActivity.current = Date.now();
+      const now = Date.now();
+      if (now - lastTouchSent.current < 30_000) return;
+      lastTouchSent.current = now;
+      void api<{ expires_at?: string }>("/owner/session/touch", {
+        method: "POST",
+        body: JSON.stringify({ inactivity_minutes: inactivityMinutes }),
+      }, token).then((status) => {
+        if (status.expires_at) setSessionExpiresAt(status.expires_at);
+      }).catch(() => undefined);
+    };
+    const events: Array<keyof WindowEventMap> = ["pointerdown", "keydown", "mousemove", "touchstart"];
+    for (const event of events) window.addEventListener(event, touch, { passive: true });
+    lastActivity.current = Date.now();
+    const timer = window.setInterval(() => {
+      if (Date.now() - lastActivity.current >= inactivityMinutes * 60_000) {
+        void lock();
+      }
+    }, 15_000);
+    return () => {
+      window.clearInterval(timer);
+      for (const event of events) window.removeEventListener(event, touch);
+    };
+  }, [token, inactivityMinutes]);
 
   useEffect(() => {
     if (!token) return;
     setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    void api<{ expires_at: string; expires_in: number }>("/owner/session/status", {}, token)
+      .then((status) => setSessionExpiresAt(status.expires_at))
+      .catch(() => undefined);
+    const timer = window.setInterval(() => {
+      setNow(Date.now());
+      void api<{ expires_at: string; expires_in: number }>("/owner/session/status", {}, token)
+        .then((status) => setSessionExpiresAt(status.expires_at))
+        .catch(() => undefined);
+    }, 60_000);
     return () => window.clearInterval(timer);
   }, [token]);
 
@@ -647,16 +723,20 @@ export default function App() {
       setToken(session.access_token);
       setSessionMethod(ownerStatus?.credential_kind === "recovery" ? "recovery" : "password");
       setAuthenticationAuditWarning(session.security_warning === "authentication_audit_unavailable");
+      const windowsSetup = isTauri() && ownerStatus?.credential_kind === "recovery";
+      const windowsRegistered = windowsSetup
+        ? await registerWindowsCredential(session.access_token, totp, ownerStatus)
+        : false;
       setTotpSecret("");
       setTotpUri("");
       setRecoverySecret("");
       setPassword("");
       setTotp("");
-      setWindowsSetupPending(isTauri() && ownerStatus?.credential_kind === "recovery");
+      setWindowsSetupPending(windowsSetup && !windowsRegistered);
       setOwnerStatus(await api<OwnerStatus>("/owner/status"));
       recordSecurityCheck("TOTP");
       window.localStorage.removeItem("lifeledger.setup-progress");
-      await refreshPatients(session.access_token);
+      await verifyTrustBeforeData(session.access_token);
     });
   }
 
@@ -719,7 +799,7 @@ export default function App() {
       window.localStorage.removeItem("lifeledger.setup-progress");
       setWindowsSetupPending(isTauri() && ownerStatus?.credential_kind === "recovery");
       setOwnerStatus(await api<OwnerStatus>("/owner/status"));
-      await refreshPatients(session.access_token);
+      await verifyTrustBeforeData(session.access_token);
       return true;
     } catch (cause) {
       setError(`${text("passkeyRegistrationFailed")} (${errorCode(cause)})`);
@@ -748,6 +828,61 @@ export default function App() {
         setTotpUri("");
       }
     });
+  }
+
+  async function verifyTrustBeforeData(
+    sessionToken: string,
+    preserveVisibleWorkspace = false,
+  ) {
+    if (!preserveVisibleWorkspace) setTrustGate("unchecked");
+    setTrustError("");
+    let revokedDetected = false;
+    try {
+      const gate = await api<{ status?: string }>(
+        "/nostr/causal/management-gate", {}, sessionToken,
+      ).catch(() => null);
+      if (gate?.status === "REVOKED") {
+        revokedDetected = true;
+        setDeviceRevoked(true);
+        await api<{ authorization?: string }>(
+          "/nostr/sync/run", { method: "POST" }, sessionToken,
+        )
+          .then((result) => {
+            if (result.authorization !== "AUTHORIZED") {
+              setTrustGate("blocked");
+              setTrustError(locale === "de"
+                ? "Dieses Gerät ist widerrufen. Der Eventbus wird auf eine noch nicht zugestellte Wiederfreigabe geprüft."
+                : "This device is revoked. The event bus is checked for a pending restoration.");
+              throw new Error("device_authorization_revoked");
+            }
+          });
+      }
+      const syncStatus = await api<{
+        sync?: { enabled: boolean; import_status: string | null };
+      }>("/nostr/status", {}, sessionToken);
+      if (syncStatus.sync?.enabled) {
+        if (syncStatus.sync.import_status !== "confirmation_required") {
+          await api("/nostr/sync/run", { method: "POST" }, sessionToken);
+        }
+      }
+      setTrustGate("authorized");
+      setDeviceRevoked(false);
+      await refreshPatients(sessionToken);
+      await catalogRestoredBackups(sessionToken);
+      return true;
+    } catch (cause) {
+      setTrustGate("blocked");
+      setDeviceRevoked(
+        String((cause as Error).message).includes("device_authorization_revoked")
+        || revokedDetected
+      );
+      setTrustError(locale === "de"
+        ? revokedDetected
+          ? "Dieses Gerät ist widerrufen. Die Gesundheitsdaten bleiben lokal gesperrt. Du kannst auf eine Wiederfreigabe warten, dich erneut koppeln oder den lokalen Client zurücksetzen."
+          : `Geräteberechtigung konnte nicht online bestätigt werden (${String((cause as Error).message)}). Daten bleiben gesperrt.`
+        : `Device authorization could not be verified (${String((cause as Error).message)}). Data remains locked.`);
+      return false;
+    }
   }
 
   async function unlock(event: FormEvent) {
@@ -791,8 +926,7 @@ export default function App() {
       setSessionMethod(activeLoginMethod === "recovery" ? "recovery" : "password");
       setAuthenticationAuditWarning(session.security_warning === "authentication_audit_unavailable");
       recordSecurityCheck(`${activeLoginMethod === "recovery" ? "Recovery Secret" : "LifeLedger"} + ${passkey ? "Passkey" : selectedSecurityMethod}`);
-      await refreshPatients(session.access_token);
-      await catalogRestoredBackups(session.access_token);
+      await verifyTrustBeforeData(session.access_token);
     });
   }
 
@@ -851,8 +985,7 @@ export default function App() {
       setAuthenticationAuditWarning(session.security_warning === "authentication_audit_unavailable");
       recordSecurityCheck(`Windows Hello + ${Object.keys(passkeyProof).length ? "Passkey" : selectedSecurityMethod}`);
       setTotp("");
-      await refreshPatients(session.access_token);
-      await catalogRestoredBackups(session.access_token);
+      await verifyTrustBeforeData(session.access_token);
     } catch (cause) {
       setError(`${text("windowsLoginFailed")} (${errorCode(cause)})`);
     } finally {
@@ -860,7 +993,11 @@ export default function App() {
     }
   }
 
-  async function registerWindowsCredential() {
+  async function registerWindowsCredential(
+    sessionToken = token,
+    codeOverride = totp,
+    statusOverride = ownerStatus,
+  ) {
     setWindowsBusy(true);
     setError("");
     try {
@@ -874,7 +1011,7 @@ export default function App() {
           method: "POST",
           body: JSON.stringify(credential),
         },
-        token,
+        sessionToken,
       );
       const proof = await invoke<{ signature: string }>("windows_hello_sign", {
         credentialId: credential.credential_id,
@@ -882,8 +1019,8 @@ export default function App() {
       });
       let passkeyProof: Record<string, unknown> = {};
       if (
-        ownerStatus?.passkey_registered
-        && (ownerStatus.mfa_policy !== "passkey_totp_any"
+        statusOverride?.passkey_registered
+        && (statusOverride.mfa_policy !== "passkey_totp_any"
           || loginSecondFactor === "passkey")
       ) {
         const passkeyChallenge = await api<{ credential_id: string; challenge: string }>(
@@ -892,7 +1029,7 @@ export default function App() {
             method: "POST",
             body: JSON.stringify({ passkey_credential_id: selectedPasskeyId || undefined }),
           },
-          token,
+          sessionToken,
         );
         const response = await invoke<unknown>("passkey_authenticate", {
           credentialId: passkeyChallenge.credential_id,
@@ -911,16 +1048,16 @@ export default function App() {
             ...credential,
             challenge: challenge.challenge,
             signature: proof.signature,
-            ...(ownerStatus?.mfa_policy === "passkey_totp"
-              ? { code: totp }
-              : ownerStatus?.passkey_registered && loginSecondFactor === "passkey"
-                ? {} : { code: totp }),
+            ...(statusOverride?.mfa_policy === "passkey_totp"
+              ? { code: codeOverride }
+              : statusOverride?.passkey_registered && loginSecondFactor === "passkey"
+                ? {} : { code: codeOverride }),
             ...passkeyProof,
             passkey_credential_id: selectedPasskeyId || undefined,
             totp_credential_id: selectedTotpId || undefined,
           }),
         },
-        token,
+        sessionToken,
       );
       setAuthenticationAuditWarning(
         registration.security_warning === "authentication_audit_unavailable",
@@ -933,8 +1070,11 @@ export default function App() {
       setTotp("");
       setWindowsSetupPending(false);
       setCredentialDialog(null);
+      setSessionMethod("windows");
+      return true;
     } catch (cause) {
       setError(`${text("windowsRegistrationFailed")} (${errorCode(cause)})`);
+      return false;
     } finally {
       setWindowsBusy(false);
     }
@@ -1611,7 +1751,9 @@ export default function App() {
         method: "POST",
         body: JSON.stringify({
           patient_id: selectedPatient,
-          title: documentTitle,
+          title: documentTitleForContentType(
+            documentTitle || documentFile.name, contentType
+          ),
           content_type: contentType,
           content_base64: content,
           synthetic: true,
@@ -2053,37 +2195,114 @@ export default function App() {
     }
   }
 
+  async function eraseRevokedDevice() {
+    if (!window.confirm(locale === "de"
+      ? "Das Gerät ist authentifiziert widerrufen. Lokale Datenbank, Dokumente und Marmot-Zustand kryptografisch unbrauchbar machen und eine neue Datenbank vorbereiten?"
+      : "This device is authentically revoked. Destroy the local database, documents and Marmot state and prepare a new database?")) return;
+    try {
+      await api("/system/reset-revoked-device", {
+        method: "POST",
+        body: JSON.stringify({ confirmation: "ERASE_REVOKED_DEVICE" }),
+      }, token);
+      clearLocalSession();
+      setRecoveryStatus(locale === "de"
+        ? "Widerruf bestätigt. Lokale Daten wurden unbrauchbar gemacht; ein neues leeres Setup ist verfügbar."
+        : "Revocation confirmed. Local data was made unusable; a new empty setup is available.");
+      setOwnerStatus(await api<OwnerStatus>("/owner/status"));
+    } catch (cause) {
+      setError(locale === "de"
+        ? `Löschen des widerrufenen Geräts fehlgeschlagen (${String((cause as Error).message)}).`
+        : `Failed to erase the revoked device (${String((cause as Error).message)}).`);
+    }
+  }
+
+  async function resetLocalDevice() {
+    if (!window.confirm(locale === "de"
+      ? "Diesen LifeLedger-Client vollständig zurücksetzen? Das Gerät wird zuerst im aktiven Nostr/Marmot-Sync gesperrt. Danach werden lokale Daten, Dokumente, Schlüssel und Konfigurationen gelöscht. Dieser Vorgang kann nicht rückgängig gemacht werden."
+      : "Reset this LifeLedger client completely? The device is revoked from the active Nostr/Marmot sync first, then local data, documents, keys and configuration are deleted. This cannot be undone.")) return;
+    setResettingDatabase(true);
+    try {
+      await api("/system/reset-local-device", {
+        method: "POST",
+        body: JSON.stringify({
+          ...(await securityProof()),
+          confirmation: "RESET_LOCAL_CLIENT",
+        }),
+      }, token);
+      clearLocalSession();
+      setRecoveryStatus(locale === "de"
+        ? "Lokaler Client wurde gesperrt und vollständig zurückgesetzt. LifeLedger ist jetzt für eine neue Einrichtung bereit."
+        : "Local client revoked and reset. LifeLedger is ready for a new setup.");
+      setOwnerStatus(await api<OwnerStatus>("/owner/status"));
+    } catch (cause) {
+      setError(locale === "de"
+        ? `Lokaler Reset fehlgeschlagen (${String((cause as Error).message)}).`
+        : `Local reset failed (${String((cause as Error).message)}).`);
+    } finally {
+      setResettingDatabase(false);
+    }
+  }
+
+  function clearLocalSession() {
+    setToken("");
+    setSessionExpiresAt(null);
+    setTrustGate("unchecked");
+    setDeviceRevoked(false);
+    setPassword("");
+    setTotp("");
+    setNewLocalPassword("");
+    setConfirmLocalPassword("");
+    setPasswordRegistrationCode("");
+    setLoginMethod(null);
+    setWindowsSetupPending(false);
+    ++patientVersion.current;
+    ++timelineVersion.current;
+    ++coverageVersion.current;
+    selectedPatientRef.current = "";
+    setPatients([]);
+    setCoverages([]);
+    setCoverageDates([]);
+    setSelectedPatient("");
+    newPatient();
+    setTimeline([]);
+    setSelectedDocument(undefined);
+    setBackupStatus("");
+    setBackupError("");
+    setBackupPassword("");
+    setRestorePassword("");
+    setReplacementBackup("");
+    setReplacementPassword("");
+    setReplacementCode("");
+  }
+
+  const blockSensitiveView = useCallback((reason: string) => {
+    setTrustGate("blocked");
+    setDeviceRevoked(reason === "device_authorization_revoked");
+    setTrustError(locale === "de"
+      ? "Das Gerät wurde während der Sitzung entkoppelt. Patientendaten und Dokumentvorschauen sind sofort gesperrt."
+      : "This device was revoked during the session. Patient data and document previews are immediately locked.");
+    ++patientVersion.current;
+    ++timelineVersion.current;
+    ++coverageVersion.current;
+    selectedPatientRef.current = "";
+    setPatients([]);
+    setCoverages([]);
+    setCoverageDates([]);
+    setSelectedPatient("");
+    newPatient();
+    setTimeline([]);
+    setSelectedDocument(undefined);
+    setBackupHistory(null);
+    setBackupStatus("");
+    setBackupPassword("");
+    setRestorePassword("");
+  }, [locale]);
+
   async function lock() {
     try {
       await api("/owner/lock", { method: "POST" }, token);
     } finally {
-      setToken("");
-      setOwnerStatus(undefined);
-      setPassword("");
-      setTotp("");
-      setNewLocalPassword("");
-      setConfirmLocalPassword("");
-      setPasswordRegistrationCode("");
-      setLoginMethod(null);
-      setWindowsSetupPending(false);
-      ++patientVersion.current;
-      ++timelineVersion.current;
-      ++coverageVersion.current;
-      selectedPatientRef.current = "";
-      setPatients([]);
-      setCoverages([]);
-      setCoverageDates([]);
-      setSelectedPatient("");
-      newPatient();
-      setTimeline([]);
-      setSelectedDocument(undefined);
-      setBackupStatus("");
-      setBackupError("");
-      setBackupPassword("");
-      setRestorePassword("");
-      setReplacementBackup("");
-      setReplacementPassword("");
-      setReplacementCode("");
+      clearLocalSession();
       try {
         setOwnerStatus(await api<OwnerStatus>("/owner/status"));
       } catch {
@@ -2318,7 +2537,96 @@ export default function App() {
         </p>
       )}
       {error && <p className="error" role="alert">{error}</p>}
+      {token && sessionExpiresAt && (() => {
+        const remaining = Math.round((new Date(sessionExpiresAt).getTime() - now) / 60000);
+        return remaining <= 5 ? (
+          <p className="warning" role="alert">
+            {locale === "de"
+              ? `Die Sitzung läuft in etwa ${Math.max(0, remaining)} Minuten ab. Bitte danach erneut anmelden.`
+              : `This session expires in about ${Math.max(0, remaining)} minutes. Sign in again afterward.`}
+          </p>
+        ) : null;
+      })()}
+      {token && trustGate === "blocked" && (
+        <section className="card narrow" role="alert">
+          <h2>{locale === "de" ? "Gerätezugriff geprüft: Daten gesperrt" : "Device access checked: data locked"}</h2>
+          <p>{trustError}</p>
+          <button type="button" onClick={() => void verifyTrustBeforeData(token)}>
+            {locale === "de" ? "Geräteprüfung erneut versuchen" : "Retry device verification"}
+          </button>
+          {deviceRevoked && <button type="button" onClick={() => setPairingRecoveryOpen(true)}>
+            {locale === "de"
+              ? "Gerät mit neuer Epoche erneut koppeln"
+              : "Pair device again with a new epoch"}
+          </button>}
+          {deviceRevoked && <button type="button" className="danger" onClick={() => void eraseRevokedDevice()}>
+            {locale === "de"             ? "Lokale Daten dieses Geräts unbrauchbar machen" : "Destroy data of this device"}
+          </button>}
+        </section>
+      )}
+      {token && trustGate === "unchecked" && (
+        <section className="card narrow" role="status">
+          <h2>{locale === "de"
+            ? "Gerätezugriff wird geprüft"
+            : "Checking device access"}</h2>
+          <p>{locale === "de"
+            ? "Die lokale Gerätefreigabe und der Nostr/Marmot-Status werden geprüft. Sensible Daten bleiben bis zum Abschluss gesperrt."
+            : "Local device authorization and Nostr/Marmot state are being checked. Sensitive data remains locked until complete."}</p>
+          <button type="button" onClick={() => void verifyTrustBeforeData(token)}>
+            {locale === "de" ? "Prüfung erneut starten" : "Restart check"}
+          </button>
+        </section>
+      )}
+        {token && pairingRecoveryOpen && <dialog open className="wizard-dialog pairing-dialog">
+          <header className="dialog-header">
+            <div>
+              <p className="eyebrow">LifeLedger Sync</p>
+              <h2>{locale === "de" ? "Gerät neu koppeln" : "Pair device again"}</h2>
+            </div>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label={locale === "de" ? "Schließen" : "Close"}
+              onClick={() => setPairingRecoveryOpen(false)}
+            >×</button>
+          </header>
+          <div className="dialog-body">
+            <DevicePairing
+              locale={locale}
+              token={token}
+              securityProof={securityProof}
+              reauthFields={<>
+                {sessionMethod !== "windows" && <label>
+                  {text(sessionMethod === "recovery" ? "recoveryLogin" : "currentPassword")}
+                  <PasswordInput normalize value={securityPassword}
+                    onChange={setSecurityPassword}
+                    errorMessage={text("passwordLengthError")} />
+                </label>}
+                {(ownerStatus?.mfa_policy === "totp"
+                  || ownerStatus?.mfa_policy === "passkey_totp"
+                  || (ownerStatus?.mfa_policy === "passkey_totp_any" && loginSecondFactor === "totp")) &&
+                  <label>{text("freshTotp")}
+                    <input inputMode="numeric" pattern="[0-9]{6}" value={securityCode}
+                      onChange={(event) => setSecurityCode(event.target.value)} />
+                  </label>}
+              </>}
+              onPaired={async () => {
+                await verifyTrustBeforeData(token, true);
+              }}
+              onCompleted={() => setPairingRecoveryOpen(false)}
+              onInitialImportCompleted={async () => {
+                await refreshPatients(token);
+                await Promise.all([refreshTimeline(), refreshCoverages()]);
+              }}
+            />
+          </div>
+        </dialog>}
+      {!token && trustError && <p className="warning recoverable-warning" role="status">{trustError}</p>}
       {token && authenticationAuditWarning && <p className="warning" role="alert">{text("authenticationAuditWarning")}</p>}
+      {token && trustGate === "authorized" && <SyncWorker token={token} locale={locale} manualChanges={manualSyncChanges} refresh={async () => {
+        await refreshPatients();
+        await Promise.all([refreshTimeline(), refreshCoverages()]);
+      }} onAuthorizationFailure={blockSensitiveView} />}
       {recoveryStatus && <p role="status">{recoveryStatus}</p>}
       {token && historyError && <p className="error" role="alert">{text("backupHistoryFailed")}</p>}
       {token && backupHistory && !historyError && (
@@ -2515,7 +2823,7 @@ export default function App() {
               <button disabled={windowsBusy}>{windowsBusy ? text("windowsWorking") : text("registerWindowsHello")}</button>
             </form>
       )}
-      {token && !windowsSetupPending && (
+      {token && trustGate === "authorized" && !windowsSetupPending && (
         <>
           {workspace === "settings" && (
             <div className="settings-workspace">
@@ -2529,7 +2837,13 @@ export default function App() {
 
               <details className="settings-group">
                 <summary>{text("nostrSettings")}</summary>
-                <NostrSettings locale={locale} token={token} securityProof={securityProof} reauthFields={(
+                <NostrSettings locale={locale} token={token}
+                  onSyncApplied={() => setManualSyncChanges((value) => value + 1)}
+                  onInitialImportCompleted={async () => {
+                    await refreshPatients(token);
+                    await Promise.all([refreshTimeline(), refreshCoverages()]);
+                  }}
+                  securityProof={securityProof} reauthFields={(
                   <>
                     {sessionMethod !== "windows" && (
                       <label>{text(sessionMethod === "recovery" ? "recoveryLogin" : "currentPassword")}<PasswordInput normalize value={securityPassword}
@@ -2543,6 +2857,40 @@ export default function App() {
                     )}
                   </>
                 )} />
+              </details>
+              <details className="settings-group">
+                <summary>{locale === "de" ? "Lokalen Client zurücksetzen" : "Reset local client"}</summary>
+                <p className="warning">{locale === "de"
+                  ? "Meldet dieses Gerät am aktiven Sync ab und löscht anschließend lokal Datenbank, Dokumente, Identität und Sync-Konfiguration. Falls die Sperrnachricht nicht veröffentlicht werden kann, bleibt der Reset unverändert gesperrt und löscht nichts."
+                  : "Revokes this device from the active sync, then deletes the local database, documents, identity and sync configuration. If the revocation cannot be published, the reset is blocked and nothing is deleted."}</p>
+                <button type="button" className="danger" disabled={resettingDatabase}
+                  onClick={() => void resetLocalDevice()}>
+                  {locale === "de" ? "Client gesperrt zurücksetzen" : "Revoke and reset client"}
+                </button>
+              </details>
+
+              <details className="settings-group">
+                <summary>{locale === "de" ? "Automatische Sperre" : "Automatic lock"}</summary>
+                <p>{locale === "de"
+                  ? "Nach der gewählten Inaktivitätszeit wird die Ansicht geleert. Du kannst dich direkt am gleichen Fenster wieder anmelden; die Synchronisation wird danach fortgesetzt."
+                  : "After the selected inactive time, the view is cleared. Sign in again in the same window; synchronization resumes afterward."}</p>
+                <label>{locale === "de" ? "Sperren nach" : "Lock after"}
+                  <select value={inactivityMinutes} onChange={(event) => {
+                    const value = Number(event.target.value);
+                    setInactivityMinutes(value);
+                    window.localStorage.setItem("lifeledger.inactivity-minutes", String(value));
+                    lastActivity.current = Date.now();
+                    lastTouchSent.current = 0;
+                    void api("/owner/session/touch", {
+                      method: "POST",
+                      body: JSON.stringify({ inactivity_minutes: value }),
+                    }, token);
+                  }}>
+                    {[1, 5, 10, 15, 20, 30].map((minutes) => <option key={minutes} value={minutes}>
+                      {minutes} {locale === "de" ? "Minuten" : "minutes"}
+                    </option>)}
+                  </select>
+                </label>
               </details>
 
               <details className="settings-group" open>
@@ -3067,7 +3415,11 @@ export default function App() {
                 <h2>{text("document")}</h2>
                 <form onSubmit={addDocument}>
                   <label>{text("documentTitle")}<input required value={documentTitle} onChange={(event) => setDocumentTitle(event.target.value)} /></label>
-                  <label>{text("document")}<input ref={documentInput} required type="file" accept=".pdf,.png,.txt,application/pdf,image/png,text/plain" onChange={(event) => setDocumentFile(event.target.files?.[0])} /></label>
+                  <label>{text("document")}<input ref={documentInput} required type="file" accept=".pdf,.png,.txt,application/pdf,image/png,text/plain" onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    setDocumentFile(file);
+                    if (file && !documentTitle) setDocumentTitle(file.name);
+                  }} /></label>
                   <small>{text("unsupportedFile")}</small>
                   <button>{text("addDocument")}</button>
                 </form>

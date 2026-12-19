@@ -25,14 +25,20 @@ den Produktivbetrieb oder echte Gesundheitsdaten. Die angesetzten 4 Wochen und
 89 Story Points müssen nach dem frühen Bibliotheks- und Plattform-Spike
 validiert werden.
 
-**Aktuelle Abhängigkeit:** Ein synthetischer Marmot-Testclient mit
-ressourcenbasierter Patientenübertragung ist bereits vorhanden. Bevor die
-fachliche Synchronisation auf kausale Events, Replay und sichere Merges
-erweitert wird, ist der vorgeschaltete
+**Stand 2026-12-19:** Der synthetische End-to-End-Pfad ist im
+Windows-Testclient implementiert. Er umfasst QR-/MFA-Pairing, getrennte lokale
+Ed25519-Geräteepochen, signierte Enrollment-/Revocation-/Restoration-Events,
+initialen Vollimport oder New-only-Import, kausalen Patientensync, ausgewählte
+FHIR-Ressourcen, Dokumente und adressierte Testnachrichten. Der Windows-Workflow
+baut und testet den gepinnten Marmot-Host und liefert genau ein
+Nostr-Installer-Artefakt mit MSI-Smoke-Test. Das bleibt eine Testimplementierung
+ohne Produktions- oder Gesundheitsdaten-Freigabe.
+
+**Aktuelle Abhängigkeit:** Die vorgeschaltete
 [Sprint S-025](Sprint-S025-KAUSALE-VERSIONIERUNG-ZEITNACHWEISE.md)
-mit den dafür notwendigen Gates umzusetzen. Die höhere Sprintnummer ändert
-diese Reihenfolge nicht. Danach ist die Integration gesondert auf zwei
-Windows-Geräten mit synthetischen Daten abzunehmen.
+stellt den implementierten Kausalvertrag bereit. Verbleibende Gates betreffen
+insbesondere Produktivbetrieb, Langzeitbetrieb, Anti-Entropy, formale
+Sicherheits-/Datenschutzabnahme und Interoperabilitätsfreigabe.
 
 ---
 
@@ -57,10 +63,12 @@ In Scope
 
 - NOSTR Client
 - White Noise/Marmot mit MLS-Gruppenverwaltung
-- Gemeinsame NOSTR-Kontoidentität auf beiden Windows-Geräten mit getrenntem
-  lokalem MLS-Gerätezustand und eigenen KeyPackages
-- Passwortgeschützter NIP-49-Export/-Import der Kontoidentität; getrenntes
-  authentifiziertes Marmot-Geräte-Pairing
+- Getrennte lokale NOSTR-Kontoidentitäten und separate KeyPackages pro
+  Windows-Gerät; die gemeinsame Sachfreigabe entsteht durch signiertes
+  LifeLedger-Geräte-Enrollment innerhalb der Marmot-Gruppe
+- Passwortgeschützter NIP-49-Export/-Import bleibt eine manuelle
+  Identitäts-Recovery-Funktion; normales Gerät-Pairing überträgt keinen `nsec`
+  und nutzt QR-, Code- und MFA-Bestätigung
 - Hinzufügen und Entfernen von Relays sowie Anzeige ihres Verbindungsstatus
 - Übernahme und Anzeige synthetischer Patientendaten auf beiden Geräten
 - Windows-Einstellungen für lokal erzeugtes `nsec`/`npub` und Relays:
@@ -314,3 +322,16 @@ Voraussetzung für jeden automatischen Merge.
 - Sicherheits- und Interoperabilitätsprüfung mit ausschließlich synthetischen Daten erfolgreich
 - Unit Tests >= 80%
 - Integrationstests erfolgreich
+
+### Aktueller Abschluss des synthetischen Testziels
+
+- [x] Patientendaten, Coverage, MedicationStatement, Dokumente und
+      Testnachrichten werden über Marmot/Nostr übertragen.
+- [x] Geräteaufnahme, erneute Kopplung, Entkopplung, remote Sperren/Freigeben,
+      neue lokale Geräte-Epoch und lokaler Reset sind testbar.
+- [x] Kausale Eltern, Signaturen, Gerätefreigabe, Import-Entscheidung,
+      Deduplizierung, Replay und Versionskompatibilität sind im Sync-Pfad.
+- [x] Windows-Marmot-Host, Backend, Desktop und MSI werden im gemeinsamen
+      Workflow gebaut und geprüft.
+- [ ] Forward-Secrecy-/Post-Compromise-Security-Nachweis, Langzeitbetrieb,
+      Quoten-/Anti-Entropy-Grenzen und unabhängiger Security Review.

@@ -691,6 +691,19 @@ class DocumentCreate(BaseModel):
     synthetic: Literal[True]
 
 
+def document_title_for_content_type(title: str, content_type: str) -> str:
+    extension = {
+        "application/pdf": "pdf",
+        "image/png": "png",
+        "text/plain": "txt",
+    }[content_type]
+    normalized = title.strip()
+    stem, separator, suffix = normalized.rpartition(".")
+    if separator and suffix.lower() in {"pdf", "png", "txt"}:
+        return f"{stem}.{extension}" if stem else extension
+    return normalized
+
+
 class MedicationCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     patient_id: str
@@ -770,6 +783,11 @@ class SecurityReauthRequest(BaseModel):
     code: Annotated[str, StringConstraints(pattern=r"^\d{6}$")] | None = None
 
 
+class SessionTouchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    inactivity_minutes: Annotated[int, Field(ge=1, le=30)]
+
+
 class BackupDelete(SecurityReauthRequest):
     path: Annotated[str, StringConstraints(min_length=1, max_length=4096)]
 
@@ -834,6 +852,71 @@ class MfaPolicyUpgradeRequest(SecurityReauthRequest):
 class ResetSyntheticDatabase(BaseModel):
     model_config = ConfigDict(extra="forbid")
     confirmation: Literal["DISCARD_SYNTHETIC_DATA"]
+
+
+class ResetRevokedDevice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirmation: Literal["ERASE_REVOKED_DEVICE"]
+
+
+class ResetLocalDevice(SecurityReauthRequest):
+    confirmation: Literal["RESET_LOCAL_CLIENT"]
+
+
+def _write_wipe_marker(path: Path, marker: dict[str, Any]) -> None:
+    temporary = Path(f"{path}.wipe")
+    with temporary.open("w", encoding="utf-8") as target:
+        os.chmod(temporary, 0o600)
+        json.dump(marker, target, sort_keys=True, separators=(",", ":"))
+        target.flush()
+        os.fsync(target.fileno())
+    os.replace(temporary, path)
+
+
+def _complete_revoked_wipe(
+    db_path: Path, identity_path: Path, blobs_dir: Path,
+) -> None:
+    known_files = (
+        db_path,
+        Path(f"{db_path}-wal"),
+        Path(f"{db_path}-shm"),
+        Path(f"{db_path}-journal"),
+        bootstrap_path(db_path),
+        identity_path,
+        Path(f"{identity_path}.lock"),
+        Path(f"{db_path}.causal-device"),
+        Path(f"{db_path}.causal-device.lock"),
+        Path(f"{db_path}.marmot.debug.jsonl"),
+        Path(f"{db_path}.marmot.debug.jsonl.1"),
+        Path(f"{db_path}.marmot.debug-enabled"),
+        Path(f"{db_path}.setup"),
+        bootstrap_path(Path(f"{db_path}.setup")),
+        Path(f"{db_path}.recovery"),
+        bootstrap_path(Path(f"{db_path}.recovery")),
+        Path(f"{db_path}.replace"),
+        bootstrap_path(Path(f"{db_path}.replace")),
+        Path(f"{db_path}.replace-old"),
+        Path(f"{db_path}.replace-in-progress"),
+        Path(f"{db_path}.recovery-in-progress"),
+        Path(f"{db_path}.recovery-wal"),
+        Path(f"{db_path}.recovery-shm"),
+        Path(f"{db_path}.recovery-journal"),
+        Path(f"{db_path}.replace-wal"),
+        Path(f"{db_path}.replace-shm"),
+        Path(f"{db_path}.replace-journal"),
+    )
+    for candidate in known_files:
+        candidate.unlink(missing_ok=True)
+    for directory in (
+        blobs_dir,
+        Path(f"{blobs_dir}.transfer"),
+        Path(f"{blobs_dir}.received"),
+        Path(f"{db_path}.marmot"),
+    ):
+        if directory.is_symlink():
+            directory.unlink()
+        elif directory.exists():
+            shutil.rmtree(directory)
 
 
 BACKUP_TABLES = (
@@ -1243,6 +1326,23 @@ class SessionStore:
                 raise HTTPException(status.HTTP_401_UNAUTHORIZED, "session_expired")
             return session
 
+    def touch(self, session: Session, minutes: int) -> None:
+        if type(minutes) is not int or not 1 <= minutes <= 30:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "invalid_inactivity_minutes",
+            )
+        with self._lock:
+            if not session.active or session not in self._sessions.values():
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "session_expired")
+            session.expires_at = datetime.now(timezone.utc) + timedelta(minutes=minutes)
+
+    def promote_to_windows(self, session: Session) -> None:
+        with self._lock:
+            if not session.active or session not in self._sessions.values():
+                raise HTTPException(status.HTTP_401_UNAUTHORIZED, "session_expired")
+            session.method = "windows"
+
     def active_key(self) -> bytes | None:
         now = datetime.now(timezone.utc)
         with self._lock:
@@ -1355,6 +1455,15 @@ def _outbox(
     )
 
 
+class _AuthorizationDenied(HTTPException):
+    def __init__(self, session: Session, resource_type: str, operation: str):
+        super().__init__(status.HTTP_403_FORBIDDEN, "consent_or_capability_denied")
+        self.owner_id = session.owner_id
+        self.key = session.key
+        self.resource_type = resource_type
+        self.operation = operation
+
+
 def _authorize(
     connection: sqlite.Connection,
     session: Session,
@@ -1388,15 +1497,52 @@ def _authorize(
         for row in grant_rows
     )
     if not consent_allowed or not capability_allowed:
-        _audit(connection, session.owner_id, session.key, "ACCESS_DENIED", {
-            "resource_type": resource_type,
-            "operation": operation,
-        })
-        connection.commit()
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "consent_or_capability_denied")
+        raise _AuthorizationDenied(session, resource_type, operation)
 
 
 def _check_session(connection: sqlite.Connection, session: Session) -> None:
+    owner = _owner_row(connection)
+    if (
+        not session.active
+        or session.expires_at <= datetime.now(timezone.utc)
+        or owner is None
+        or owner["owner_id"] != session.owner_id
+    ):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "session_expired")
+    has_revocation_state = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+        "AND name IN ('causal_local_device', 'causal_authorization_tombstones') "
+        "GROUP BY name"
+    ).fetchall()
+    if len(has_revocation_state) == 2:
+        local = connection.execute(
+            "SELECT device_id, device_epoch FROM causal_local_device WHERE owner_id = ?",
+            (session.owner_id,),
+        ).fetchone()
+        if local:
+            if connection.execute(
+                "SELECT 1 FROM causal_authorization_tombstones "
+                "WHERE owner_id = ? AND device_id = ? AND device_epoch = ? "
+                "AND status = 'REVOKED'",
+                (session.owner_id, local["device_id"], local["device_epoch"]),
+            ).fetchone():
+                raise HTTPException(
+                    status.HTTP_403_FORBIDDEN, "device_authorization_revoked"
+                )
+            approval = connection.execute(
+                "SELECT status FROM causal_device_approvals "
+                "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
+                (session.owner_id, local["device_id"], local["device_epoch"]),
+            ).fetchone()
+            if approval is not None and approval["status"] != "approved":
+                raise HTTPException(
+                    status.HTTP_403_FORBIDDEN, "device_authorization_revoked"
+                )
+
+
+def _check_pairing_session(
+    connection: sqlite.Connection, session: Session
+) -> None:
     owner = _owner_row(connection)
     if (
         not session.active
@@ -1415,9 +1561,10 @@ def _record_resource(
     patient_id: str | None,
     resource: dict[str, Any],
     provenance: dict[str, Any] | None = None,
-) -> None:
+    created_at: str | None = None,
+) -> str:
     table, _ = TABLES[resource_type]
-    created_at = utc_now()
+    created_at = created_at or utc_now()
     payload = _seal_resource(session.key, table, resource_id, resource, provenance)
     if resource_type == "Patient":
         connection.execute(
@@ -1470,7 +1617,7 @@ def _record_resource(
         RESOURCE_EVENTS[resource_type],
         resource_id,
     )
-
+    return created_at
 
 def _import_identity_matches(
     resource_type: str,
@@ -1753,6 +1900,22 @@ def create_app(
     db_path = Path(configured_path)
     blobs_dir = Path(f"{db_path}.blobs")
     identity_path = Path(f"{db_path}.identity")
+    revocation_marker_path = nostr_sync.revocation_marker_path(db_path)
+    try:
+        revocation_marker = json.loads(
+            revocation_marker_path.read_text(encoding="utf-8")
+        )
+        if (
+            revocation_marker.get("wipe_authorized") is True
+            and revocation_marker.get("wipe_complete") is not True
+        ):
+            _complete_revoked_wipe(db_path, identity_path, blobs_dir)
+            revocation_marker["wipe_complete"] = True
+            _write_wipe_marker(revocation_marker_path, revocation_marker)
+    except FileNotFoundError:
+        pass
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError("revocation marker unavailable or invalid") from exc
     database_state_lock = DatabaseStateLock(db_path)
     database_initialized = False
     sessions = SessionStore()
@@ -1885,8 +2048,18 @@ def create_app(
         selected_key = key or sessions.active_key()
         if selected_key is None:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "database_locked")
-        with database_state_lock, encrypted_transaction(path, selected_key) as opened:
-            yield opened
+        with database_state_lock:
+            try:
+                with encrypted_transaction(path, selected_key) as opened:
+                    yield opened
+            except _AuthorizationDenied as exc:
+                with encrypted_transaction(path, selected_key) as audit_db:
+                    _audit(audit_db, exc.owner_id, exc.key, "ACCESS_DENIED", {
+                        "result": "denied",
+                        "resource_type": exc.resource_type,
+                        "operation": exc.operation,
+                    })
+                raise
 
     def unlock_owner_credential(owner: sqlite.Row, password: str, data_key: bytes) -> bytes | None:
         if _unlock_key(owner, password, data_key) is not None:
@@ -2207,12 +2380,36 @@ def create_app(
     async def api_validation_error(
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
+        details = [
+            {
+                "field": ".".join(str(item) for item in error["loc"][1:]),
+                "reason": error["type"],
+            }
+            for error in exc.errors()
+        ] if request.url.path.startswith("/api/v1/nostr/pairing/") else None
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
             content={
                 "detail": "validation_error",
                 "message_key": "validation_error",
                 "correlation_id": uuid.uuid4().hex,
+                **({"validation_errors": details} if details else {}),
+            },
+        )
+
+    @app.exception_handler(Exception)
+    async def api_internal_error(request: Request, exc: Exception) -> JSONResponse:
+        correlation_id = uuid.uuid4().hex
+        LOGGER.exception(
+            "Unhandled API error (correlation_id=%s, path=%s)",
+            correlation_id, request.url.path,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={
+                "detail": "internal_server_error",
+                "message_key": "internal_server_error",
+                "correlation_id": correlation_id,
             },
         )
 
@@ -2266,9 +2463,21 @@ def create_app(
     SessionDependency = Annotated[Session, Depends(get_session)]
 
     def verify_session_reauthentication(
-        session: Session, request: SecurityReauthRequest, identity: IdentityStore
+        session: Session, request: SecurityReauthRequest, identity: IdentityStore,
+        allow_revoked: bool = False,
     ) -> None:
         with transaction(db_path, session.key) as connection:
+            if allow_revoked:
+                owner = _owner_row(connection)
+                if (
+                    not session.active
+                    or session.expires_at <= datetime.now(timezone.utc)
+                    or owner is None
+                    or owner["owner_id"] != session.owner_id
+                ):
+                    raise HTTPException(status.HTTP_401_UNAUTHORIZED, "session_expired")
+            else:
+                _check_session(connection, session)
             owner = _owner_row(connection)
             if owner is None or owner["owner_id"] != session.owner_id:
                 raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid_credentials")
@@ -2476,6 +2685,32 @@ def create_app(
             backup_format_version=BACKUP_FORMAT_VERSION,
         )
 
+    @app.get("/api/v1/owner/session/status", tags=["Owner"])
+    def owner_session_status(session: SessionDependency) -> dict[str, Any]:
+        with transaction(db_path, session.key) as connection:
+            _check_session(connection, session)
+        now = datetime.now(timezone.utc)
+        return {
+            "active": True,
+            "expires_at": session.expires_at.isoformat(),
+            "expires_in": max(0, int((session.expires_at - now).total_seconds())),
+            "reauthentication_supported": True,
+            "refresh_token_supported": False,
+        }
+
+    @app.post("/api/v1/owner/session/touch", tags=["Owner"])
+    def owner_session_touch(
+        request: SessionTouchRequest, session: SessionDependency
+    ) -> dict[str, Any]:
+        with transaction(db_path, session.key) as connection:
+            _check_session(connection, session)
+        sessions.touch(session, request.inactivity_minutes)
+        now = datetime.now(timezone.utc)
+        return {
+            "expires_at": session.expires_at.isoformat(),
+            "expires_in": max(0, int((session.expires_at - now).total_seconds())),
+        }
+
     @app.post("/api/v1/owner/passkey/login/challenge", tags=["Owner"])
     def passkey_login_challenge(
         request: SecurityChallengeRequest | None = None,
@@ -2556,7 +2791,7 @@ def create_app(
     )
     def reset_synthetic_database(request: ResetSyntheticDatabase) -> Response:
         with database_state_lock:
-            sessions.clear()
+            app.state.marmot_bridge.stop()
             known_files = (
                 db_path,
                 Path(f"{db_path}-wal"),
@@ -2588,6 +2823,105 @@ def create_app(
                 blobs_dir.unlink()
             elif blobs_dir.exists():
                 shutil.rmtree(blobs_dir)
+            sessions.clear()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.post(
+        "/api/v1/system/reset-revoked-device",
+        status_code=status.HTTP_204_NO_CONTENT,
+        tags=["System"],
+    )
+    def reset_revoked_device(
+        request: ResetRevokedDevice, session: SessionDependency
+    ) -> Response:
+        marker_path = nostr_sync.revocation_marker_path(db_path)
+        try:
+            marker = json.loads(marker_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "revocation_marker_unavailable"
+            ) from exc
+        if (
+            not session.active
+            or session.expires_at <= datetime.now(timezone.utc)
+            or marker.get("owner_id") != session.owner_id
+        ):
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "session_expired")
+        if db_path.exists():
+            with transaction(db_path, session.key) as connection:
+                owner = _owner_row(connection)
+                if owner is None or owner["owner_id"] != session.owner_id:
+                    raise HTTPException(status.HTTP_401_UNAUTHORIZED, "session_expired")
+                local = connection.execute(
+                    "SELECT device_id, device_epoch FROM causal_local_device "
+                    "WHERE owner_id = ?", (session.owner_id,)
+                ).fetchone()
+                if (
+                    local is None
+                    or marker.get("device_id") != local["device_id"]
+                    or marker.get("device_epoch") != local["device_epoch"]
+                ):
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT, "revocation_marker_mismatch"
+                    )
+                tombstone = connection.execute(
+                    "SELECT event_id FROM causal_authorization_tombstones "
+                    "WHERE owner_id = ? AND device_id = ? AND device_epoch = ? "
+                    "AND status = 'REVOKED'",
+                    (session.owner_id, local["device_id"], local["device_epoch"]),
+                ).fetchone()
+                if tombstone is None or tombstone["event_id"] != marker.get("event_id"):
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT, "revocation_not_verified"
+                    )
+            marker["wipe_authorized"] = True
+            marker["wipe_complete"] = False
+            _write_wipe_marker(marker_path, marker)
+        elif marker.get("wipe_authorized") is not True:
+            raise HTTPException(status.HTTP_409_CONFLICT, "revocation_not_verified")
+        with database_state_lock:
+            app.state.marmot_bridge.stop()
+            _complete_revoked_wipe(db_path, identity_path, blobs_dir)
+            marker["wipe_complete"] = True
+            _write_wipe_marker(marker_path, marker)
+            sessions.clear()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.post(
+        "/api/v1/system/reset-local-device",
+        status_code=status.HTTP_204_NO_CONTENT,
+        tags=["System"],
+    )
+    def reset_local_device(
+        request: ResetLocalDevice, session: SessionDependency
+    ) -> Response:
+        identity = IdentityStore(identity_path, session.owner_id)
+        verify_session_reauthentication(session, request, identity)
+        publish_revocation = app.state.publish_local_revocation
+        try:
+            app.state.marmot_bridge.diagnostics.write(
+                "client.reset.requested",
+                revocation_pending=True,
+            )
+            publish_revocation(session)
+        except HTTPException as exc:
+            app.state.marmot_bridge.diagnostics.write(
+                "client.reset.publish_failed",
+                code=str(exc.detail),
+            )
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "local_revocation_publish_failed",
+            ) from exc
+        with database_state_lock:
+            app.state.marmot_bridge.diagnostics.write(
+                "client.reset.wiping",
+                revocation_published=True,
+            )
+            app.state.marmot_bridge.stop()
+            _complete_revoked_wipe(db_path, identity_path, blobs_dir)
+            revocation_marker_path.unlink(missing_ok=True)
+            sessions.clear()
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.post("/api/v1/owner/windows/register/challenge", tags=["Owner"])
@@ -2706,6 +3040,7 @@ def create_app(
             )
         if not audit_recorded:
             _report_authentication_audit_failure("WINDOWS_AUTHENTICATOR_REGISTERED")
+        sessions.promote_to_windows(session)
         return {
             "security_warning": (
                 None if audit_recorded else "authentication_audit_unavailable"
@@ -4100,7 +4435,10 @@ def create_app(
         with transaction(db_path) as connection:
             _authorize(connection, session, "Patient", "write")
             _record_resource(connection, session, "Patient", patient_id, None, resource)
-            nostr_sync.record_local_change(connection, session, patient_id, "upsert", resource)
+            nostr_sync.record_local_change(
+                connection, session, patient_id, "upsert", resource,
+                database_path=db_path,
+            )
         return _patient_dto(resource)
 
     @app.get(
@@ -4186,7 +4524,10 @@ def create_app(
             })
             _outbox(connection, session.owner_id, session.key, "fhir.updated.v1", patient_id)
             if resource != existing:
-                nostr_sync.record_local_change(connection, session, patient_id, "upsert", resource)
+                nostr_sync.record_local_change(
+                    connection, session, patient_id, "upsert", resource,
+                    database_path=db_path,
+                )
         return _patient_dto(resource)
 
     @app.delete(
@@ -4219,7 +4560,10 @@ def create_app(
                     "resource_id": patient_id,
                 })
                 _outbox(connection, session.owner_id, session.key, "fhir.deleted.v1", patient_id)
-                nostr_sync.record_local_change(connection, session, patient_id, "tombstone", None)
+                nostr_sync.record_local_change(
+                    connection, session, patient_id, "tombstone", None,
+                    database_path=db_path,
+                )
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.post(
@@ -4237,7 +4581,13 @@ def create_app(
         patient_id = _validate_coverage(resource, coverage_id)
         with transaction(db_path) as connection:
             _authorize(connection, session, "Coverage", "write")
-            _record_resource(connection, session, "Coverage", coverage_id, patient_id, resource)
+            created_at = _record_resource(
+                connection, session, "Coverage", coverage_id, patient_id, resource
+            )
+            nostr_sync.record_fhir_resource_change(
+                connection, session, "Coverage", coverage_id, patient_id,
+                resource, created_at, database_path=db_path,
+            )
         return resource
 
     @app.get(
@@ -4340,7 +4690,8 @@ def create_app(
         with transaction(db_path) as connection:
             _authorize(connection, session, "Coverage", "read")
             row = connection.execute(
-                "SELECT payload FROM coverages WHERE owner_id = ? AND resource_id = ?",
+                "SELECT created_at, payload FROM coverages "
+                "WHERE owner_id = ? AND resource_id = ?",
                 (session.owner_id, coverage_id),
             ).fetchone()
             if row is None:
@@ -4397,6 +4748,15 @@ def create_app(
                 "coverage_status_after": resource["status"],
             })
             _outbox(connection, session.owner_id, session.key, "fhir.updated.v1", coverage_id)
+            row_created = connection.execute(
+                "SELECT created_at FROM coverages "
+                "WHERE owner_id = ? AND resource_id = ?",
+                (session.owner_id, coverage_id),
+            ).fetchone()["created_at"]
+            nostr_sync.record_fhir_resource_change(
+                connection, session, "Coverage", coverage_id, patient_id,
+                resource, row_created, database_path=db_path,
+            )
         return resource
 
     @app.delete(
@@ -4408,7 +4768,8 @@ def create_app(
         with transaction(db_path) as connection:
             _authorize(connection, session, "Coverage", "write")
             row = connection.execute(
-                "SELECT payload FROM coverages WHERE owner_id = ? AND resource_id = ?",
+                "SELECT created_at, payload FROM coverages "
+                "WHERE owner_id = ? AND resource_id = ?",
                 (session.owner_id, coverage_id),
             ).fetchone()
             if row is None:
@@ -4429,6 +4790,12 @@ def create_app(
                     "resource_id": coverage_id,
                 })
                 _outbox(connection, session.owner_id, session.key, "fhir.deleted.v1", coverage_id)
+                nostr_sync.record_fhir_resource_change(
+                    connection, session, "Coverage", coverage_id,
+                    resource["beneficiary"]["reference"].removeprefix("Patient/"),
+                    resource, row["created_at"],
+                    operation="tombstone", database_path=db_path,
+                )
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.post(
@@ -4468,7 +4835,9 @@ def create_app(
             "content": [{
                 "attachment": {
                     "contentType": request.content_type,
-                    "title": request.title,
+                    "title": document_title_for_content_type(
+                        request.title, request.content_type
+                    ),
                     "size": len(content),
                     "hash": b64encode(hashlib.sha256(content).digest()),
                     "data": b64encode(content),
@@ -4481,6 +4850,10 @@ def create_app(
             stored = store_document_blob(resource, session.key)
             _record_resource(
                 connection, session, "DocumentReference", document_id, patient_id, stored
+            )
+            nostr_sync.record_document_change(
+                connection, session, stored, patient_id, blobs_dir,
+                database_path=db_path,
             )
         return stored
 
@@ -4589,13 +4962,17 @@ def create_app(
         }
         with transaction(db_path) as connection:
             _authorize(connection, session, "MedicationStatement", "write")
-            _record_resource(
+            created_at = _record_resource(
                 connection,
                 session,
                 "MedicationStatement",
                 medication_id,
                 patient_id,
                 resource,
+            )
+            nostr_sync.record_fhir_resource_change(
+                connection, session, "MedicationStatement", medication_id, patient_id,
+                resource, created_at, database_path=db_path,
             )
         return resource
 
@@ -6157,10 +6534,14 @@ def create_app(
         open_resource=_open_resource,
         audit=_audit,
         check_session=_check_session,
+        check_pairing_session=_check_pairing_session,
+        authorize_resource=_authorize,
         verify_session_reauthentication=verify_session_reauthentication,
         transaction=transaction,
         db_path=db_path,
         identity_path=identity_path,
+        blobs_dir=blobs_dir,
+        record_resource=_record_resource,
     ))
     return app
 

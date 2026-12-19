@@ -1467,6 +1467,30 @@ def test_fhir_import_round_trip_is_idempotent_for_document_hashes(tmp_path):
     assert len(exported_after["entry"]) == len(exported_before["entry"]) == 2
 
 
+def test_document_title_extension_matches_uploaded_content(tmp_path):
+    client, _, _, _ = create_client(tmp_path)
+    patient_id = client.post(
+        "/api/v1/patients", json=patient_request("PNG document patient")
+    ).json()["id"]
+    response = client.post(
+        f"/api/v1/patients/{patient_id}/documents",
+        json={
+            "patient_id": patient_id,
+            "title": "Radiology scan.pdf",
+            "content_type": "image/png",
+            "content_base64": base64.b64encode(
+                b"\x89PNG\r\n\x1a\n"
+            ).decode(),
+            "synthetic": True,
+        },
+    )
+    assert response.status_code == 201, response.text
+    assert (
+        response.json()["content"][0]["attachment"]["title"]
+        == "Radiology scan.png"
+    )
+
+
 def test_fhir_import_preserves_remote_attachment_without_fetching_it(tmp_path, monkeypatch):
     client, _, _, _ = create_client(tmp_path)
     patient_id = client.post(
@@ -2961,6 +2985,28 @@ def test_wrong_mfa_consent_revocation_and_document_validation_fail_closed(tmp_pa
     assert denied_backup.status_code == 403
 
 
+def test_authorization_denial_rolls_back_work_and_persists_audit(tmp_path, monkeypatch):
+    client, database, _, _ = create_client(tmp_path)
+    assert client.post("/api/v1/consent/revoke").status_code == 204
+    authorize = app_module._authorize
+
+    def authorize_after_write(connection, session, resource_type, operation):
+        connection.execute("INSERT INTO metadata(key, value) VALUES ('partial_write_probe', 'x')")
+        authorize(connection, session, resource_type, operation)
+
+    monkeypatch.setattr(app_module, "_authorize", authorize_after_write)
+    response = client.post("/api/v1/patients", json=patient_request())
+    assert response.status_code == 403
+    assert response.json()["detail"] == "consent_or_capability_denied"
+    with open_encrypted_database(database) as db:
+        assert db.execute("SELECT COUNT(*) FROM metadata WHERE key = 'partial_write_probe'").fetchone()[0] == 0
+        rows = db.execute("SELECT event_id, payload FROM audit WHERE event_type = 'ACCESS_DENIED'").fetchall()
+        assert len(rows) == 1
+        audit = app_module._open(database_key(database), "audit", rows[0]["event_id"], rows[0]["payload"])
+        assert audit["result"] == "denied"
+        assert (audit["resource_type"], audit["operation"]) == ("Patient", "write")
+
+
 def test_setup_cannot_create_a_second_owner_and_bad_backup_is_rejected(tmp_path):
     client, _, _, setup_code = create_client(tmp_path)
     second_setup = client.post(
@@ -3228,6 +3274,40 @@ def test_checked_in_openapi_contract_matches_fastapi():
     assert saved_contract["openapi"] == "3.1.0"
     assert "/api/v1/backup/restore" in saved_contract["paths"]
     assert "HTTPBearer" in saved_contract["components"]["securitySchemes"]
+
+
+def test_unhandled_internal_errors_are_json_responses(tmp_path):
+    app = create_app(tmp_path / "lifeledger.sqlite3", dev_api=True)
+
+    @app.get("/api/v1/internal-error-probe")
+    def internal_error_probe():
+        raise RuntimeError("sensitive internal detail")
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/api/v1/internal-error-probe")
+    assert response.status_code == 500
+    assert response.json()["detail"] == "internal_server_error"
+    assert response.json()["correlation_id"]
+    assert "sensitive internal detail" not in response.text
+
+
+def test_session_touch_uses_inactivity_timeout_without_refresh_token(tmp_path):
+    client, _, _, _ = create_client(tmp_path)
+    token = client.headers["Authorization"].removeprefix("Bearer ")
+    before = client.get("/api/v1/owner/session/status").json()
+    touched = client.post(
+        "/api/v1/owner/session/touch",
+        json={"inactivity_minutes": 30},
+    )
+    assert touched.status_code == 200, touched.text
+    assert touched.json()["expires_in"] >= 1790
+    assert before["expires_at"]
+    invalid = client.post(
+        "/api/v1/owner/session/touch",
+        json={"inactivity_minutes": 31},
+    )
+    assert invalid.status_code in {400, 422}
+    assert token
 
 
 def test_windows_first_setup_uses_recovery_secret_as_wrapper(tmp_path):

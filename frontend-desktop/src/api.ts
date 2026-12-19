@@ -7,6 +7,39 @@ export type FhirResource = {
 };
 
 const API = "http://127.0.0.1:8765/api/v1";
+const SESSION_EXPIRED_EVENT = "lifeledger:session-expired";
+
+function requestError(body: Record<string, unknown>, status: number): Error {
+  const validation = Array.isArray(body?.validation_errors)
+    ? body.validation_errors
+      .filter((item): item is { field: string; reason: string } =>
+        typeof item === "object" && item !== null
+      )
+      .map((item) => `${item.field}: ${item.reason}`)
+      .join(", ")
+    : "";
+  const base = typeof body?.detail === "string" ? body.detail : `request_failed_${status}`;
+  const correlation = typeof body?.correlation_id === "string"
+    ? ` [${body.correlation_id}]`
+    : "";
+  const detail = `${validation ? `${base} (${validation})` : base}${correlation}`;
+  if (detail === "session_expired" || detail === "session_required") {
+    window.dispatchEvent(new CustomEvent(SESSION_EXPIRED_EVENT));
+  }
+  return new Error(detail);
+}
+
+function parseReplyBody(body: string): Record<string, unknown> {
+  if (!body) return {};
+  try {
+    const parsed = JSON.parse(body);
+    return typeof parsed === "object" && parsed !== null
+      ? parsed as Record<string, unknown>
+      : {};
+  } catch {
+    return {};
+  }
+}
 
 export async function api<T>(
   path: string,
@@ -26,8 +59,8 @@ export async function api<T>(
       },
     });
     if (reply.status < 200 || reply.status >= 300) {
-      const body = JSON.parse(reply.body || "{}");
-      throw new Error(body?.detail ?? `request_failed_${reply.status}`);
+      const body = parseReplyBody(reply.body);
+      throw requestError(body, reply.status);
     }
     if (reply.status === 204) return undefined as T;
     return JSON.parse(reply.body) as T;
@@ -35,8 +68,8 @@ export async function api<T>(
 
   const response = await fetch(`${API}${path}`, { ...options, headers });
   if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    throw new Error(body?.detail ?? `request_failed_${response.status}`);
+    const body = await response.json().catch(() => ({}));
+    throw requestError(body, response.status);
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
