@@ -1,9 +1,12 @@
 # LifeLedger Platform Architecture
 
-LifeLedger is in the design stage. The proposed product is a local-first
-personal health platform, with the personal health record as its first
-reference application. This platform framing is a proposal, not an implemented
-architecture.
+The platform-wide architecture is still in the design and proposal stage.
+The checkout also contains a limited experimental Windows slice and synthetic
+protocol work; neither proves a complete platform or production readiness. See
+the [current repository assessment](future-platform/repository-assessment.md)
+for the verified implementation boundaries. The proposed product is a
+local-first personal health platform, with the personal health record as its
+first reference application.
 
 ## Proposed platform direction
 
@@ -77,4 +80,7 @@ Local-first synchronization, data ownership, consent, encryption, identity,
 deployment topology, trust boundaries, and interoperability require further
 design. Record decisions in [ADRs](../../adr/) and use [RFCs](../../rfc/) for
 proposals that need community review. See the [security documentation](../security/)
-and the [repository migration report](repository_migration_report.md).
+and the [repository migration report](repository_migration_report.md). The
+current [future-platform architecture review](future-platform/README.md)
+records the latest implementation state, platform gaps, technical constraints
+and proposed roadmap; it does not supersede accepted contracts.

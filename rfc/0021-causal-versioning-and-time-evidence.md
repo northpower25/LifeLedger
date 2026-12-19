@@ -1,6 +1,6 @@
 # RFC 0021: Kausale Versionierung und Zeitnachweise
 
-- Status: Draft – Architekturvorschlag, noch nicht implementiert
+- Status: Draft – Architekturvorschlag; ein begrenzter synthetischer Teilumfang ist in S-025/S-024 implementiert, Produktionsreife nicht nachgewiesen
 - Type: Architecture / Security RFC
 - Owner: VitaFabric und Platform Core; verantwortliche Personen offen
 - Depends On: RFC-0003, RFC-0005, RFC-0010, RFC-0010A, RFC-0013, RFC-0017
@@ -21,9 +21,12 @@ berechtigte Geräte sind gleichberechtigte Autoren. Der lokale Event-Bus nach
 RFC-0005/0017 übermittelt weiterhin ausschließlich gesundheitsdatenfreie
 Benachrichtigungen mit opaken Referenzen. Der fachliche, verschlüsselte
 VitaFabric-Event-Store ist ein **separater** Vertrag und ersetzt weder
-Autorisierung noch den lokalen Bus. Die aktuelle Outbox ist kein vollständiger
-Event-Store. Der bestehende Marmot-Testclient überträgt vollständige
-synthetische Patientenressourcen; er implementiert dieses Modell noch nicht.
+Autorisierung noch den lokalen Bus. S-025 und der angeschlossene S-024-
+Testclient enthalten inzwischen einen kausalen, lokalen/synthetischen
+Event- und Projektionspfad. Dieser belegt nicht die vollständige Umsetzung
+aller RFC-Verträge, Ressourcentypen, Stromausfall-/Recovery-Eigenschaften,
+Anti-Entropy- oder Interoperabilitätsanforderungen und ist keine Freigabe für
+echte Gesundheitsdaten. Der lokale Event-Bus bleibt davon getrennt.
 
 ## 2. Versions- und Kausalmodell
 
