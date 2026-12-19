@@ -22,13 +22,17 @@ The platform's component responsibilities remain distinct:
   storage abstraction. Health data must pass through VitaFabric.
 - **LifeWeaver** owns optional AI providers, MCP and agents.
 
-RFC-0001 through RFC-0014, the roadmap, and repository review are accepted
-architecture for the first offline vertical slice. The implementation target
+The first offline vertical slice is bounded by its
+[implementation contract](docs/implementation/first-offline-slice.md) and
+applicable reviewed specifications. RFC-0001 through RFC-0014 are architecture
+proposals and are not collectively marked accepted. The implementation target
 is a Windows desktop client using Tauri, a local FastAPI service, SQLite behind
-VitaFabric, and the integrated Health Record. The slice supports only
+VitaFabric, and the integrated Health Record. Its original slice supports only
 synthetic `Patient`, `DocumentReference`, and `MedicationStatement` resources,
-plus timeline and encrypted backup/restore. Plugins, marketplace, AI, sync,
-family features, Home Assistant, and external integrations are out of scope.
+plus timeline and encrypted backup/restore. Later work now includes a
+synthetic Marmot/Nostr test path; this does not change the slice boundary or
+authorize production use. Plugins, marketplace, AI, family features,
+Home Assistant, and external integrations remain outside the original slice.
 
 The [implementation contract](docs/implementation/first-offline-slice.md)
 records fixed implementation assumptions, backlog, API, storage schema and
@@ -40,6 +44,9 @@ Same-user process isolation is not claimed. Do not use the test slice with real
 health data or make medical decisions.
 
 The architecture is design intent, not a statement of implemented features.
+The current implementation status, platform gaps and proposed future
+architecture are tracked in the
+[LifeLedger Platform Architecture Review](docs/architecture/future-platform/README.md).
 
 ## Repository layout
 

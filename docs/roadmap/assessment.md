@@ -1,11 +1,11 @@
 # Bestandsaufnahme: Umsetzungsreife
 
-Stand: Repository-Inhalt bei Erstellung dieser Roadmap. Die Bewertung betrifft
-den eingecheckten Stand, nicht externe Planungen oder künftige Zusagen. Das
-Repository ist ein Architektur-Grundgerüst, kein lauffähiges Produkt. Es ist
-noch nicht ausreichend spezifiziert, um eine vollständige Implementierung oder
-die Verarbeitung echter Gesundheitsdaten sicher zu beginnen. Vorbereitende
-Spezifikations-, Prototyp- und Testarbeiten mit synthetischen Daten sind möglich.
+**Historischer Snapshot:** Diese Bewertung beschreibt den Repository-Inhalt
+bei Erstellung der Roadmap und ist keine aktuelle Bestandsaufnahme. Für
+Implementierungsstand und aktuelle Blocker gilt die
+[aktuelle Repository-Bewertung](../architecture/future-platform/repository-assessment.md).
+Die damaligen Aussagen über fehlende Implementierungen, Tests und Dienste
+dürfen nicht als heutiger Zustand gelesen werden.
 
 ## Befunde und Handlungsbedarf
 

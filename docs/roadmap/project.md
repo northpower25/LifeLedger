@@ -2,12 +2,14 @@
 
 ## Status und Ziel
 
-Planungsvorschlag ohne Termine oder zugesagte Releases. Ausgangspunkt ist die
-[Bestandsaufnahme](assessment.md): keine laufenden Dienste, keine produktiven
-Daten und keine nachgewiesene Konformität. Die Reihenfolge beschreibt
-Abhängigkeiten, nicht notwendig aufeinanderfolgende Kalenderphasen. Arbeit
-ohne Abhängigkeit kann parallel stattfinden; jede Stufe benötigt ihre
-genannten Nachweise.
+Planungsvorschlag ohne Termine oder zugesagte Releases. Die ältere
+[Bestandsaufnahme](assessment.md) ist ein historischer Snapshot. Den
+gegenwärtigen Implementierungsstand und die aktuellen Architekturblocker
+beschreibt die
+[aktuelle Repository-Bewertung](../architecture/future-platform/repository-assessment.md).
+Die Reihenfolge beschreibt Abhängigkeiten, nicht notwendig aufeinanderfolgende
+Kalenderphasen. Arbeit ohne Abhängigkeit kann parallel stattfinden; jede Stufe
+benötigt ihre genannten Nachweise.
 
 Für den ersten Offline-Vertical-Slice gelten zusätzlich die strengeren
 Startbedingungen aus dem [V2-Arbeitsauftrag](../review/rfc-open-questions-resolution-V2.md).

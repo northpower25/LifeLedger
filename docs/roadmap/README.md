@@ -5,13 +5,14 @@ dates, or claims of implemented functionality. They are currently in German;
 English documentation is an open internationalization task.
 
 - [Repository and documentation assessment](assessment.md)
+- [Future-platform architecture assessment, gaps and readiness plan](../architecture/future-platform/README.md)
 - [Overall project roadmap](project.md)
 - [LifeLedger product, backend and clients](lifeledger.md)
 - [VitaFabric interoperability and data](vitafabric.md)
 - [LifeWeaver AI and MCP](lifeweaver.md)
 - [Plugin and community ecosystem](plugins.md)
 - [External integrations and Home Assistant](integrations.md)
-- [Sprint review and derived sprint plan](../sprints/README.md)
+- [Sprint review and derived sprint plan](sprints/README.md)
 
 The overall roadmap defines shared gates and dependencies; the component
 roadmaps add scope, tests, proposals and open decisions. The sprint plan

@@ -2,8 +2,11 @@
 
 VitaFabric verantwortet den Zugang zu Gesundheitsdaten, FHIR-R4-Modellierung,
 Connectoren, Synchronisierung, Provenienz, Datenqualität und
-Speicherabstraktion. Es gibt noch keine Implementierung oder
-FHIR-Konformitätsbehauptung. Siehe [Gesamt-Roadmap](project.md).
+Speicherabstraktion. Es gibt noch keine allgemeine VitaFabric-Implementierung
+oder verifizierte FHIR-Konformität. Der synthetische Testclient ist kein
+Nachweis einer VitaFabric-Komponente oder Produktreife; siehe die
+[aktuelle Repository-Bewertung](../architecture/future-platform/repository-assessment.md)
+und [Gesamt-Roadmap](project.md).
 VitaFabric ist das verbindliche Gesundheitsdaten-Gateway für Anwendungen,
 Integrationen, Plugins und LifeWeaver. Vorgeschlagene Connector- und
 Storage-Plugins sind kontrollierte interne Erweiterungspunkte, kein direkter

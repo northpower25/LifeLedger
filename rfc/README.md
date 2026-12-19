@@ -29,7 +29,15 @@ Current platform proposals include:
 - [RFC-0018: Identity & Consent APIs](0018-identity-and-consent-apis.md)
 - [RFC-0019: Plugin APIs & SDK Contracts](0019-plugin-apis-and-sdk-contracts.md)
 - [RFC-0020: Health Data Sharing & Delegation](0020-health-data-sharing-and-delegation.md)
+- [RFC-0020: OCR Provider Framework](0020-ocr-provider-framework.md) — **duplicate RFC number; numbering resolution required**
 - [RFC-0021: Kausale Versionierung und Zeitnachweise](0021-causal-versioning-and-time-evidence.md)
+- [RFC-0022: Privacy Transport Framework & Connect Service](0022-privacy-transport-connect-service.md) — Draft
+
+The repository currently has two different proposal files numbered RFC-0020.
+This index exposes the collision instead of silently renumbering either
+proposal. Resolve the identifier before accepting or publishing the affected
+RFCs. RFC-0022 is the next sequential number after the highest existing
+number; its Draft status is not an approval.
 
 The RFCs remain drafts, not accepted architecture or evidence of implemented
 capabilities. The decisions in the [consistency review](../docs/review/rfc-consistency-review.md)
