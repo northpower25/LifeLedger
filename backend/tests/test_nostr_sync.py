@@ -1300,6 +1300,9 @@ def test_revoked_device_can_issue_fresh_pairing_epoch_after_explicit_rotation(tm
     assert rotated.status_code == 200, rotated.text
     assert rotated.json()["device_id"] != local["device_id"]
     assert rotated.json()["device_epoch"] != local["device_epoch"]
+    repeated = device.post("/api/v1/nostr/pairing/rotate", json=GOOD)
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json() == rotated.json()
     assert device.get("/api/v1/nostr/status").status_code == 403
     assert device.get(
         "/api/v1/nostr/causal/management-gate"
@@ -1341,6 +1344,53 @@ def test_revoked_device_can_issue_fresh_pairing_epoch_after_explicit_rotation(tm
     assert device.get(
         "/api/v1/nostr/status"
     ).json()["sync"]["authorization"] == "AUTHORIZED"
+
+
+def test_active_device_rotation_publishes_revocation_before_archiving_epoch(tmp_path):
+    active = make_device(tmp_path, "active-rotation")
+    identity = active.post("/api/v1/nostr/causal/identity", json=GOOD).json()
+    assert active.post(
+        "/api/v1/nostr/sync/enable", json={"mode": "create"}
+    ).status_code == 200
+
+    rotated = active.post("/api/v1/nostr/pairing/rotate", json=GOOD)
+    assert rotated.status_code == 200, rotated.text
+    assert rotated.json()["device_id"] != identity["device_id"]
+    assert rotated.json()["device_epoch"] != identity["device_epoch"]
+    assert Path(
+        f"{active.app.state.database_path}.causal-device.revoked."
+        f"{identity['device_epoch']}"
+    ).is_file()
+    with transaction(
+        active.app.state.database_path, active.app.state.sessions.active_key()
+    ) as connection:
+        approval = connection.execute(
+            "SELECT status, revoked_at FROM causal_device_approvals "
+            "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
+            (
+                connection.execute(
+                    "SELECT owner_id FROM causal_local_device"
+                ).fetchone()["owner_id"],
+                identity["device_id"],
+                identity["device_epoch"],
+            ),
+        ).fetchone()
+        sent = connection.execute(
+            "SELECT event_id FROM nostr_management_outbox "
+            "WHERE owner_id = ? AND kind = ? AND sent_at IS NOT NULL",
+            (
+                connection.execute(
+                    "SELECT owner_id FROM causal_local_device"
+                ).fetchone()["owner_id"],
+                nostr_sync.device_management_event.REVOCATION,
+            ),
+        ).fetchone()
+        assert nostr_sync._state_get(
+            connection, "pairing_rotation_revocation_event_id"
+        ) is None
+        assert approval["status"] == "revoked"
+        assert approval["revoked_at"]
+        assert sent is not None
 
 
 def test_pairing_offer_creates_both_local_identities_in_one_reauthentication(tmp_path):

@@ -1374,23 +1374,161 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
 
     @app.post("/api/v1/nostr/pairing/rotate", tags=["NOSTR"])
     def pairing_rotate(request: PairingBootstrap, session: SessionDependency) -> dict[str, str]:
-        """Issue a fresh local signing epoch after an authoritative revocation."""
+        """Issue a fresh local signing epoch, or resume an in-progress rotation."""
         reauth_revoked(session, request)
+        identity_store = causal_identity_store(session)
         with transaction(db_path) as connection:
             ensure_tables(connection)
             local = connection.execute(
                 "SELECT device_id, device_epoch FROM causal_local_device "
                 "WHERE owner_id = ?", (session.owner_id,)
             ).fetchone()
+            if local is None:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "causal_identity_required"
+                )
+            if _state_get(connection, "pairing_rotation_pending") == "1":
+                identity = identity_store.load()
+                if (
+                    identity.device_id != local["device_id"]
+                    or identity.device_epoch != local["device_epoch"]
+                ):
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT, "causal_identity_mismatch"
+                    )
+                diagnostic(
+                    "pairing.rotate.resumed",
+                    previous_device_id=identity.device_id,
+                    previous_device_epoch=identity.device_epoch,
+                )
+                return {
+                    "device_id": identity.device_id,
+                    "device_epoch": identity.device_epoch,
+                    "fingerprint": causal_device_approval.fingerprint(
+                        identity.device_id, identity.device_epoch
+                    ),
+                }
             revoked = local and connection.execute(
                 "SELECT 1 FROM causal_authorization_tombstones "
                 "WHERE owner_id = ? AND device_id = ? AND device_epoch = ? "
                 "AND status = 'REVOKED'",
                 (session.owner_id, local["device_id"], local["device_epoch"]),
             ).fetchone()
+            if not revoked and management_gate(
+                connection, session.owner_id
+            ) != "AUTHORIZED":
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "device_epoch_not_rotatable"
+                )
+            active_rotation_revocation = None
+            active_rotation_group = _state_get(connection, "sync_group")
             if not revoked:
-                raise HTTPException(status.HTTP_409_CONFLICT, "device_epoch_not_revoked")
-            identity_store = causal_identity_store(session)
+                if active_rotation_group is None:
+                    raise HTTPException(
+                        status.HTTP_409_CONFLICT, "sync_group_not_ready"
+                    )
+                event_id = _state_get(
+                    connection, "pairing_rotation_revocation_event_id"
+                )
+                active_rotation_revocation = queue_management(
+                    connection,
+                    session,
+                    device_management_event.REVOCATION,
+                    {
+                        "target_device_id": local["device_id"],
+                        "target_device_epoch": local["device_epoch"],
+                        "reason": "local_pairing_rotation",
+                    },
+                    event_id=event_id,
+                )
+                _state_set(
+                    connection,
+                    "pairing_rotation_revocation_event_id",
+                    active_rotation_revocation["event"]["event_id"],
+                )
+        if active_rotation_revocation is not None:
+            event_id = active_rotation_revocation["event"]["event_id"]
+            with transaction(db_path) as connection:
+                published = connection.execute(
+                    "SELECT sent_at FROM nostr_management_outbox "
+                    "WHERE event_id = ? AND owner_id = ?",
+                    (event_id, session.owner_id),
+                ).fetchone()
+            if published is None:
+                raise HTTPException(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "pairing_rotation_revocation_unavailable",
+                )
+            if published["sent_at"] is None:
+                sent = host("sync.send", {
+                    "group_id_hex": active_rotation_group,
+                    "payload": json.dumps(
+                        active_rotation_revocation,
+                        separators=(",", ":"),
+                        sort_keys=True,
+                    ),
+                })
+                if not sent.get("published"):
+                    raise HTTPException(
+                        status.HTTP_503_SERVICE_UNAVAILABLE,
+                        "pairing_rotation_revocation_publish_failed",
+                    )
+                with transaction(db_path) as connection:
+                    connection.execute(
+                        "UPDATE nostr_management_outbox SET sent_at = ? "
+                        "WHERE event_id = ? AND owner_id = ?",
+                        (_now(), event_id, session.owner_id),
+                    )
+            with transaction(db_path) as connection:
+                now = _now()
+                event = active_rotation_revocation["event"]
+                event_hash = device_management_event.event_hash(
+                    active_rotation_revocation
+                )
+                connection.execute(
+                    "UPDATE causal_device_approvals "
+                    "SET status = 'revoked', revoked_at = ? "
+                    "WHERE owner_id = ? AND device_id = ? AND device_epoch = ?",
+                    (
+                        now, session.owner_id, event["payload"]["target_device_id"],
+                        event["payload"]["target_device_epoch"],
+                    ),
+                )
+                connection.execute(
+                    "INSERT INTO causal_authorization_tombstones"
+                    "(owner_id, device_id, device_epoch, status, event_id, revoked_at) "
+                    "VALUES (?, ?, ?, 'REVOKED', ?, ?) "
+                    "ON CONFLICT(owner_id, device_id, device_epoch) DO UPDATE SET "
+                    "event_id = excluded.event_id, revoked_at = excluded.revoked_at",
+                    (
+                        session.owner_id,
+                        event["payload"]["target_device_id"],
+                        event["payload"]["target_device_epoch"],
+                        event["event_id"],
+                        now,
+                    ),
+                )
+                persist_revocation_marker(
+                    db_path,
+                    session.owner_id,
+                    event["payload"]["target_device_id"],
+                    event["payload"]["target_device_epoch"],
+                    event["event_id"],
+                    event_hash,
+                    now,
+                )
+                _state_delete(
+                    connection, "pairing_rotation_revocation_event_id"
+                )
+        with transaction(db_path) as connection:
+            local = connection.execute(
+                "SELECT device_id, device_epoch FROM causal_local_device "
+                "WHERE owner_id = ?", (session.owner_id,)
+            ).fetchone()
+            if local is None:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "causal_identity_required"
+                )
             old_path = identity_store.path
             archived_path = Path(f"{old_path}.revoked.{local['device_epoch']}")
             if archived_path.exists():
@@ -1427,6 +1565,7 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                 _state_set(connection, "pairing_rotation_pending", "1")
                 _state_set(connection, "sync_import_status", "awaiting_remote_manifest")
                 _state_set(connection, "sync_import_manifest_id", "")
+                _state_delete(connection, "pairing_resumed_invite")
             except BaseException:
                 old_path.unlink(missing_ok=True)
                 if archived_path.exists():
@@ -3733,6 +3872,8 @@ def install_nostr(app: FastAPI, deps: SimpleNamespace) -> None:
                     and local["device_epoch"] == payload["target_device_epoch"]
                 ):
                     revocation_marker_path(db_path).unlink(missing_ok=True)
+                    _state_set(connection, "pairing_rotation_pending", "0")
+                    _state_delete(connection, "pairing_resumed_invite")
                     diagnostic(
                         "pairing.restore.applied_local",
                         target_device_id=payload["target_device_id"],

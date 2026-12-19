@@ -137,6 +137,13 @@ dieses Gerät abgelehnte Nachrichten werden bei diesem Resume-Lauf ab dem
   liefert dabei die sichtbare Resume-Einladung. Erst deren erfolgreiche
   Annahme setzt die neue Epoch serverseitig auf `approved` und öffnet den
   Workspace wieder.
+  Wiederholtes Klicken nach einer noch offenen Rotation erzeugt keinen
+  zweiten Schlüssel: Der bestehende pending-Schlüssel wird erneut verwendet
+  und nur ein frischer, signierter Pairing-QR angefordert. Wird Rotation von
+  einer aktuell aktiven Epoch gestartet, veröffentlicht das Gerät zuerst
+  seine eigene signierte Revocation. Erst nach bestätigter Veröffentlichung
+  wird die alte Identität archiviert und die neue Epoch angelegt; ein
+  Netzwerkfehler lässt die aktive Epoch und alle lokalen Daten unverändert.
   Nach der Rotation wird der Folge-QR im selben Klick erzeugt; der noch alte
   React-Zustand darf diesen ausdrücklich autorisierten Folgeaufruf nicht wieder
   als widerrufen sperren. Ohne vorherige Rotation bleibt die QR-Erzeugung für

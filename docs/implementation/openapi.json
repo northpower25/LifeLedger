@@ -3252,7 +3252,7 @@
           "NOSTR"
         ],
         "summary": "Pairing Rotate",
-        "description": "Issue a fresh local signing epoch after an authoritative revocation.",
+        "description": "Issue a fresh local signing epoch, or resume an in-progress rotation.",
         "operationId": "pairing_rotate_api_v1_nostr_pairing_rotate_post",
         "requestBody": {
           "content": {
