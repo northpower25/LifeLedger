@@ -1,0 +1,674 @@
+openapi: 3.1.0
+info:
+  title: LifeLedger Shared PIM API Draft
+  version: 0.1.0
+  description: >
+    DRAFT. Illustrative local API contract for Contacts, Calendar and Tasks.
+    This file does not authorize implementation or change the current /api/v1
+    Health API contract.
+tags:
+  - name: Contacts
+  - name: Calendar
+  - name: Tasks
+paths:
+  /platform/contacts/v1/contacts:
+    get:
+      tags: [Contacts]
+      operationId: listContacts
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Field-filtered contact views; denied objects are omitted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ContactPageEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+    post:
+      tags: [Contacts]
+      operationId: createContact
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ContactCreate"
+      responses:
+        "201":
+          $ref: "#/components/responses/Created"
+        "400":
+          $ref: "#/components/responses/Invalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /platform/contacts/v1/contacts/{objectId}:
+    parameters:
+      - $ref: "#/components/parameters/ObjectId"
+    get:
+      tags: [Contacts]
+      operationId: getContact
+      responses:
+        "200":
+          description: Field-filtered view.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericSuccessEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFoundOrDenied"
+    patch:
+      tags: [Contacts]
+      operationId: updateContact
+      parameters:
+        - $ref: "#/components/parameters/IfRevision"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ContactPatch"
+      responses:
+        "200":
+          description: Updated field-filtered view.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericSuccessEnvelope"
+        "403":
+          $ref: "#/components/responses/FieldDenied"
+        "404":
+          $ref: "#/components/responses/NotFoundOrDenied"
+        "409":
+          $ref: "#/components/responses/RevisionConflict"
+  /platform/calendar/v1/events:
+    get:
+      tags: [Calendar]
+      operationId: listEvents
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Field-filtered event views; denied objects are omitted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventPageEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+    post:
+      tags: [Calendar]
+      operationId: createEvent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EventCreate"
+      responses:
+        "201":
+          $ref: "#/components/responses/Created"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /platform/calendar/v1/events/{objectId}:
+    parameters:
+      - $ref: "#/components/parameters/ObjectId"
+    get:
+      tags: [Calendar]
+      operationId: getEvent
+      responses:
+        "200":
+          description: Visibility-class-filtered event view.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericSuccessEnvelope"
+        "404":
+          $ref: "#/components/responses/NotFoundOrDenied"
+    patch:
+      tags: [Calendar]
+      operationId: updateEvent
+      parameters:
+        - $ref: "#/components/parameters/IfRevision"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EventPatch"
+      responses:
+        "200":
+          description: Updated visibility-class-filtered view.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericSuccessEnvelope"
+        "403":
+          $ref: "#/components/responses/FieldDenied"
+        "404":
+          $ref: "#/components/responses/NotFoundOrDenied"
+        "409":
+          $ref: "#/components/responses/RevisionConflict"
+  /platform/tasks/v1/tasks:
+    get:
+      tags: [Tasks]
+      operationId: listTasks
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Field-filtered task views; denied objects are omitted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskPageEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+    post:
+      tags: [Tasks]
+      operationId: createTask
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TaskCreate"
+      responses:
+        "201":
+          $ref: "#/components/responses/Created"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "422":
+          $ref: "#/components/responses/Invalid"
+  /platform/tasks/v1/tasks/{objectId}:
+    parameters:
+      - $ref: "#/components/parameters/ObjectId"
+    get:
+      tags: [Tasks]
+      operationId: getTask
+      responses:
+        "200":
+          description: Field-filtered task view.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericSuccessEnvelope"
+        "404":
+          $ref: "#/components/responses/NotFoundOrDenied"
+    patch:
+      tags: [Tasks]
+      operationId: updateTask
+      parameters:
+        - $ref: "#/components/parameters/IfRevision"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TaskPatch"
+      responses:
+        "200":
+          description: Updated field-filtered task view.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenericSuccessEnvelope"
+        "403":
+          $ref: "#/components/responses/FieldDenied"
+        "404":
+          $ref: "#/components/responses/NotFoundOrDenied"
+        "409":
+          $ref: "#/components/responses/RevisionConflict"
+components:
+  parameters:
+    ObjectId:
+      name: objectId
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: "^[A-Za-z0-9_-]{1,128}$"
+    Cursor:
+      name: cursor
+      in: query
+      schema:
+        type: string
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 25
+    IfRevision:
+      name: If-Match
+      in: header
+      required: true
+      schema:
+        type: string
+  schemas:
+    ZonedStart:
+      type: object
+      additionalProperties: false
+      required: [kind, local, time_zone]
+      properties:
+        kind:
+          const: zoned
+        local:
+          type: string
+          pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}$"
+        time_zone:
+          type: string
+        offset_at_creation:
+          type: string
+          pattern: "^[+-]\\d{2}:\\d{2}$"
+    FloatingStart:
+      type: object
+      additionalProperties: false
+      required: [kind, local]
+      properties:
+        kind:
+          const: floating
+        local:
+          type: string
+          pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}$"
+    AllDayStart:
+      type: object
+      additionalProperties: false
+      required: [kind, date]
+      properties:
+        kind:
+          const: all_day
+        date:
+          type: string
+          format: date
+        time_zone:
+          type: [string, "null"]
+    EventStart:
+      oneOf:
+        - $ref: "#/components/schemas/ZonedStart"
+        - $ref: "#/components/schemas/FloatingStart"
+        - $ref: "#/components/schemas/AllDayStart"
+    OpaqueRef:
+      type: object
+      additionalProperties: false
+      required: [domain_id, object_id, relation_type]
+      properties:
+        domain_id:
+          type: string
+        object_id:
+          type: string
+        relation_type:
+          type: string
+        revision:
+          type: [string, "null"]
+        purpose:
+          type: [string, "null"]
+        visibility_class:
+          type: string
+    EnvelopeBase:
+      type: object
+      required: [object_id, revision, schema, tombstone]
+      properties:
+        object_id:
+          type: string
+        revision:
+          type: string
+        schema:
+          type: string
+        tombstone:
+          type: boolean
+    ContactCreate:
+      type: object
+      additionalProperties: false
+      required: [schema, kind, display_name]
+      properties:
+        schema:
+          const: contacts.contact.v1
+        kind:
+          enum: [person, organization]
+        display_name:
+          type: string
+        contact_methods:
+          type: array
+          items:
+            type: object
+        nostr_identities:
+          type: array
+          items:
+            type: object
+          description: Public npub metadata only; private nsec is forbidden.
+        references:
+          type: array
+          items:
+            $ref: "#/components/schemas/OpaqueRef"
+    ContactPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        display_name:
+          type: string
+        contact_methods:
+          type: array
+        nostr_identities:
+          type: array
+        references:
+          type: array
+          items:
+            $ref: "#/components/schemas/OpaqueRef"
+    EventCreate:
+      type: object
+      additionalProperties: false
+      required: [schema, start, duration_minutes]
+      properties:
+        schema:
+          const: calendar.event.v1
+        title:
+          type: string
+        start:
+          $ref: "#/components/schemas/EventStart"
+        duration_minutes:
+          type: integer
+          minimum: 1
+        visibility:
+          type: object
+        references:
+          type: array
+          items:
+            $ref: "#/components/schemas/OpaqueRef"
+    EventPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+        start:
+          $ref: "#/components/schemas/EventStart"
+        duration_minutes:
+          type: integer
+        visibility:
+          type: object
+        recurrence:
+          type: object
+        references:
+          type: array
+          items:
+            $ref: "#/components/schemas/OpaqueRef"
+    TaskCreate:
+      type: object
+      additionalProperties: false
+      required: [schema, title, origin]
+      properties:
+        schema:
+          const: tasks.task.v1
+        title:
+          type: string
+        description:
+          type: string
+        origin:
+          type: object
+          required: [domain]
+          properties:
+            domain:
+              enum: [general, medical, messenger, document, service, plugin]
+            object_ref:
+              anyOf:
+                - $ref: "#/components/schemas/OpaqueRef"
+                - type: "null"
+        references:
+          type: array
+          items:
+            $ref: "#/components/schemas/OpaqueRef"
+    TaskPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+        description:
+          type: string
+        status:
+          type: string
+        assignee_refs:
+          type: array
+          items:
+            type: string
+        references:
+          type: array
+          items:
+            $ref: "#/components/schemas/OpaqueRef"
+    ContactPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [object_id, revision, schema, tombstone]
+            properties:
+              object_id:
+                type: string
+              revision:
+                type: string
+              schema:
+                const: contacts.contact.v1
+              tombstone:
+                type: boolean
+              kind:
+                enum: [person, organization]
+              display_name:
+                type: string
+              contact_methods:
+                type: array
+              nostr_identities:
+                type: array
+              references:
+                type: array
+                items:
+                  $ref: "#/components/schemas/OpaqueRef"
+        next_cursor:
+          type: [string, "null"]
+    EventPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [object_id, revision, schema, tombstone]
+            properties:
+              object_id:
+                type: string
+              revision:
+                type: string
+              schema:
+                const: calendar.event.v1
+              tombstone:
+                type: boolean
+              title:
+                type: string
+              start:
+                $ref: "#/components/schemas/EventStart"
+              duration_minutes:
+                type: integer
+                minimum: 1
+              visibility:
+                type: object
+              recurrence:
+                type: object
+              references:
+                type: array
+                items:
+                  $ref: "#/components/schemas/OpaqueRef"
+        next_cursor:
+          type: [string, "null"]
+    TaskPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [object_id, revision, schema, tombstone]
+            properties:
+              object_id:
+                type: string
+              revision:
+                type: string
+              schema:
+                const: tasks.task.v1
+              tombstone:
+                type: boolean
+              title:
+                type: string
+              description:
+                type: string
+              origin:
+                type: object
+              status:
+                type: string
+              references:
+                type: array
+                items:
+                  $ref: "#/components/schemas/OpaqueRef"
+        next_cursor:
+          type: [string, "null"]
+    Error:
+      type: object
+      additionalProperties: false
+      required: [success, error, timestamp]
+      properties:
+        success:
+          const: false
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message, request_id]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+            request_id:
+              type: string
+            retryable:
+              type: boolean
+            details:
+              type: object
+              additionalProperties: false
+        timestamp:
+          type: string
+          format: date-time
+    ContactPageEnvelope:
+      type: object
+      additionalProperties: false
+      required: [success, data, metadata, timestamp]
+      properties:
+        success:
+          const: true
+        data:
+          $ref: "#/components/schemas/ContactPage"
+        metadata:
+          type: object
+        timestamp:
+          type: string
+          format: date-time
+    EventPageEnvelope:
+      type: object
+      additionalProperties: false
+      required: [success, data, metadata, timestamp]
+      properties:
+        success:
+          const: true
+        data:
+          $ref: "#/components/schemas/EventPage"
+        metadata:
+          type: object
+        timestamp:
+          type: string
+          format: date-time
+    TaskPageEnvelope:
+      type: object
+      additionalProperties: false
+      required: [success, data, metadata, timestamp]
+      properties:
+        success:
+          const: true
+        data:
+          $ref: "#/components/schemas/TaskPage"
+        metadata:
+          type: object
+        timestamp:
+          type: string
+          format: date-time
+    GenericSuccessEnvelope:
+      type: object
+      additionalProperties: false
+      required: [success, data, metadata, timestamp]
+      properties:
+        success:
+          const: true
+        data:
+          type: object
+        metadata:
+          type: object
+        timestamp:
+          type: string
+          format: date-time
+  responses:
+    Created:
+      description: Created. The Location identifies the opaque object.
+      headers:
+        Location:
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/GenericSuccessEnvelope"
+    Unauthenticated:
+      description: No authenticated session.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Invalid:
+      description: Invalid or forbidden input. Sensitive values are not echoed.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFoundOrDenied:
+      description: Resource is absent or inaccessible; response is indistinguishable.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    FieldDenied:
+      description: Caller can see the resource but lacks this field/operation.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    RevisionConflict:
+      description: Expected revision is stale; no write was applied.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"

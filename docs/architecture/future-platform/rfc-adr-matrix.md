@@ -62,3 +62,23 @@
 
 An ADR proposal is not an accepted decision. Do not update source code or
 contracts on the assumption that one of these alternatives has been accepted.
+
+## 3. Platform 2.0 governance additions
+
+| Record | Status | Scope | Relationship |
+| --- | --- | --- | --- |
+| [ADR-0008 Shared Personal Information Services](../../../adr/0008-proposed-shared-personal-information-services.md) | `proposed` | Contacts/Calendar/Tasks ownership; Office UI boundary | formalizes sponsor direction DEC-004, not a new accepted contract |
+| [PIM contract drafts](../../../specifications/contracts/drafts/) | `draft` | service schemas, APIs, capabilities, events and tests | subordinate to ADR-0008 review; cannot override approved Health/Security/Storage contracts |
+| Threat, storage and process proposals | `proposed` | security, key, backup, service and IPC boundaries | identify changes/dependencies; no automatic RFC or contract change |
+
+No new RFC is allocated by this consolidation. RFC-0020 remains twice allocated
+and must not be silently renumbered. A future RFC number for these proposals must
+be confirmed by Maintainer governance after separate scope review.
+
+ADR-0008 intentionally does not resolve:
+
+- the ADR-0007 Single-DEK/domain-key conflict;
+- database/process topology;
+- invitation key-envelope or sync protocol;
+- Medical Document Safe duplication;
+- API and backup EOL policy.
