@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "source_date_epoch": 1704067200,
+  "python": {
+    "version": "3.12.3",
+    "pip": "24.0",
+    "setuptools": "80.9.0",
+    "wheel": "0.45.1"
+  },
+  "sqlcipher": {
+    "version": "4.17.0",
+    "runtime_version": "4.17.0 community",
+    "sqlite_version": "3.53.3",
+    "commit": "810db22f575ee7cf94ea96a3e91622b5fcece3dc",
+    "archive_url": "https://codeload.github.com/sqlcipher/sqlcipher/tar.gz/810db22f575ee7cf94ea96a3e91622b5fcece3dc",
+    "archive_sha256": "0263d97b99b679d1c538c5ed07397979627bef67441bc0a384729e645d882a65",
+    "compile_temp_store_options": [
+      "TEMP_STORE=2",
+      "TEMP_STORE=3"
+    ],
+    "required_compile_options": [
+      "HAS_CODEC",
+      "THREADSAFE=1",
+      "EXTRA_INIT=sqlcipher_extra_init",
+      "EXTRA_SHUTDOWN=sqlcipher_extra_shutdown"
+    ],
+    "required_linux_compile_options": [
+      "COMPILER=gcc-13.3.0"
+    ]
+  },
+  "openssl": {
+    "version": "3.0.13",
+    "provider": "openssl",
+    "provider_version_prefix": "OpenSSL 3.0.13",
+    "commit": "85cf92f55d9e2ac5aacf92bedd33fb890b9f8b4c",
+    "archive_url": "https://codeload.github.com/openssl/openssl/tar.gz/85cf92f55d9e2ac5aacf92bedd33fb890b9f8b4c",
+    "archive_sha256": "a09b7445c960007827f47b30bc195752b16fbf6007c6b6f641aaaad6f82359e4",
+    "linux_linkage": "static"
+  },
+  "sqlcipher3": {
+    "version": "0.6.3",
+    "archive_url": "https://files.pythonhosted.org/packages/b0/96/9d9e5cf4cde0a0f4b61e4da97ae68670f0ad85802070cb131fb7274d4ceb/sqlcipher3-0.6.3.tar.gz",
+    "archive_sha256": "fcbb784663d21213563f3fbda392ffb5f9d7b84dff03d3d114be6bb54338a1ae"
+  },
+  "strawberry_perl": {
+    "version": "5.40.5.1",
+    "url": "https://github.com/StrawberryPerl/Perl-Dist-Strawberry/releases/download/SP_54051_64bit/strawberry-perl-5.40.5.1-64bit.msi",
+    "sha256": "dcd84b77a0107b6c95eb72cc36287d2bc317e55f6178a9a130e5cdda9d679dbe"
+  },
+  "toolchains": {
+    "linux": {
+      "platform": "ubuntu-24.04",
+      "compiler": "gcc 13.3.0",
+      "minimum_free_space_mib": 2048
+    },
+    "windows": {
+      "platform": "windows-2025",
+      "compiler": "Visual Studio 2022",
+      "openssl_configure": "VC-WIN64A",
+      "linkage": "shared"
+    }
+  }
+}

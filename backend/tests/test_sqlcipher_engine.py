@@ -7,11 +7,17 @@ from pathlib import Path
 import pytest
 
 
+pytestmark = pytest.mark.sqlcipher
+
+
 @pytest.fixture
 def sqlcipher_cli() -> Path:
     configured = os.environ.get("LIFELEDGER_SQLCIPHER_CLI")
     if not configured:
-        pytest.skip("Set LIFELEDGER_SQLCIPHER_CLI to the pinned SQLCipher CLI")
+        pytest.fail(
+            "Set LIFELEDGER_SQLCIPHER_CLI to the pinned SQLCipher CLI; "
+            "the security suite must not silently skip a missing dependency."
+        )
     executable = Path(configured)
     if not executable.is_file():
         pytest.fail("LIFELEDGER_SQLCIPHER_CLI does not point to a file")

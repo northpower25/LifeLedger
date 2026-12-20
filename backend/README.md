@@ -6,26 +6,63 @@ uses SQLite behind the VitaFabric access path and supports only synthetic
 See the [implementation contract](../docs/implementation/first-offline-slice.md)
 for fixed assumptions and security limitations.
 
-From `backend/`, create a virtual environment and install the project:
+## Pinned test environment
+
+The backend test suite requires the repository-owned SQLCipher 4.17.0 build.
+It must not use an unverified wheel or fall back to standard SQLite. From the
+repository root:
 
 ```sh
 python -m venv .venv
 . .venv/bin/activate
-python -m pip install -e ".[test]"
-LIFELEDGER_DEV_MODE=1 PYTHONPATH=. uvicorn lifeledger.app:app --host 127.0.0.1 --port 8765
+python -m pip install \
+  --require-hashes --requirement backend/requirements-build.lock.txt
+python backend/scripts/build_sqlcipher_linux.py \
+  --output "$PWD/.sqlcipher"
+python -m pip install --require-hashes \
+  --requirement backend/requirements-test.lock.txt
+python -m pip install --no-deps --editable "./backend[test]"
+export LIFELEDGER_SQLCIPHER_CLI="$PWD/.sqlcipher/sqlite3"
+export LIFELEDGER_SQLCIPHER_BUILD_INVENTORY="$PWD/.sqlcipher/build-inventory.json"
+python backend/scripts/sqlcipher_preflight.py
 ```
 
-On Windows PowerShell, activate with `.venv\Scripts\Activate.ps1` and set
-`$env:LIFELEDGER_DEV_MODE = "1"`. Without the explicit development flag the
-API rejects all requests unless started by its Tauri host with the private
-IPC secret. The development API binds only to loopback. Do not expose it to a
-network or use real health data.
+The Linux build downloads and SHA-256-verifies the pinned SQLCipher, OpenSSL
+and `sqlcipher3` source archives. It statically links OpenSSL 3.0.13 into the
+CLI and Python extension. The generated `build-inventory.json` records source
+revisions and artifact hashes.
 
-Run backend tests from the repository root with:
+On Windows PowerShell, use `.venv\Scripts\Activate.ps1`, run
+`backend/scripts/build_sqlcipher_windows.ps1`, then set:
+
+```powershell
+$env:LIFELEDGER_SQLCIPHER_CLI = "$env:RUNNER_TEMP\lifeledger-sqlcipher\sqlite3.exe"
+$env:LIFELEDGER_SQLCIPHER_CRYPTO_DLL = "$env:RUNNER_TEMP\lifeledger-sqlcipher\libcrypto-3-x64.dll"
+$env:LIFELEDGER_SQLCIPHER_BUILD_INVENTORY = "$env:RUNNER_TEMP\lifeledger-sqlcipher\build-inventory.json"
+python backend/scripts/sqlcipher_preflight.py
+```
+
+The Windows builder is CI-oriented and requires the Visual Studio C++ tools
+and Strawberry Perl available to `windows-2025`. It writes the same inventory.
+
+Run all backend tests only after preflight succeeds:
 
 ```sh
-PYTHONPATH=backend python -m pytest backend/tests
+python -m pytest backend/tests
 ```
+
+Missing `sqlcipher3`, the CLI or the exact runtime metadata is a test
+environment error with a non-zero exit. It is not a skipped test and must not
+be replaced with standard SQLite. The preflight also requires a build
+inventory and rejects a CLI, binding or Windows crypto DLL whose hash differs
+from that inventory.
+
+For local API development, set `LIFELEDGER_DEV_MODE=1` after the pinned build
+and run `uvicorn lifeledger.app:app --host 127.0.0.1 --port 8765` from
+`backend/`. Without the explicit development flag the API rejects requests
+unless started by its Tauri host with the private IPC secret. The development
+API binds only to loopback. Do not expose it to a network or use real health
+data.
 
 Regenerate the checked-in OpenAPI contract after changing routes or schemas:
 
