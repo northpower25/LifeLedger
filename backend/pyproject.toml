@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools==80.9.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -40,7 +40,7 @@ markers = [
   "sqlcipher: tests requiring the pinned SQLCipher build",
   "unit: deterministic isolated unit tests",
   "contract: API and artifact compatibility tests",
-  "security_negative: fail-closed and tamper regression tests",
+  "security_negative: fail-closed security regression tests",
   "backup_restore: encrypted backup and restore tests",
   "storage: encrypted storage characterization",
   "backup: backup and restore characterization",

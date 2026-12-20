@@ -7,6 +7,7 @@ from lifeledger.database import connect, initialize, verify_integrity
 from lifeledger.sqlcipher_driver import sqlite
 
 
+pytestmark = pytest.mark.sqlcipher
 MARKER = b"SYNTHETIC-SQLCIPHER-ARTIFACT-MARKER-" * 64
 
 
@@ -36,6 +37,12 @@ def test_database_journals_and_temporary_storage_do_not_contain_marker(
         assert not database.read_bytes().startswith(b"SQLite format 3\x00")
     finally:
         db.close()
+        for path in tmp_path.iterdir():
+            if path.is_file():
+                assert MARKER not in path.read_bytes(), path.name
+        assert not Path(f"{database}-wal").exists()
+        assert not Path(f"{database}-shm").exists()
+        assert not Path(f"{database}-journal").exists()
 
 
 def test_product_database_rejects_wrong_key_and_tampered_page(tmp_path):
@@ -64,3 +71,23 @@ def test_product_database_rejects_wrong_key_and_tampered_page(tmp_path):
             verify_integrity(db)
         finally:
             db.close()
+
+
+def test_failed_transaction_has_no_plaintext_or_residual_journal_artifacts(tmp_path):
+    database = tmp_path / "synthetic-failure.sqlite3"
+    key = os.urandom(32)
+    db = initialize(database, key)
+    db.execute("CREATE TABLE rollback_probe(value BLOB)")
+    db.commit()
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("INSERT INTO rollback_probe VALUES (?)", (MARKER,))
+        db.rollback()
+    finally:
+        db.close()
+
+    for path in tmp_path.iterdir():
+        assert not path.is_file() or MARKER not in path.read_bytes(), path.name
+    assert not Path(f"{database}-journal").exists()
+    assert not Path(f"{database}-wal").exists()
+    assert not Path(f"{database}-shm").exists()

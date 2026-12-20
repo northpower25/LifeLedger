@@ -22,6 +22,7 @@ from lifeledger.streaming_backup import (
 import lifeledger.streaming_backup as backup_module
 
 
+pytestmark = pytest.mark.backup_restore
 PASSPHRASE = "synthetic-backup-passphrase"
 
 
