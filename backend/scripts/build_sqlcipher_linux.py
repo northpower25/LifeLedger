@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import importlib
 import urllib.request
 from pathlib import Path
 
@@ -187,6 +188,10 @@ def main() -> None:
         wheel_paths = sorted(output.glob("sqlcipher3-*.whl"))
         if len(wheel_paths) != 1:
             raise RuntimeError("Expected exactly one pinned sqlcipher3 wheel.")
+        importlib.invalidate_caches()
+        from sqlcipher3 import _sqlite3
+
+        native_binding = Path(_sqlite3.__file__).resolve()
         inventory = {
             "inventory_version": 1,
             "platform": sys.platform,
@@ -205,7 +210,11 @@ def main() -> None:
                 "requirements_test_lock": _sha256(
                     BACKEND / "requirements-test.lock.txt"
                 ),
+                "requirements_build_lock": _sha256(
+                    BACKEND / "requirements-build.lock.txt"
+                ),
             },
+            "native_binding_sha256": _sha256(native_binding),
             "artifacts": {
                 str(path.relative_to(output)): {
                     "sha256": _sha256(path),

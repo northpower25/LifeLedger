@@ -16,8 +16,11 @@ permissions:
 jobs:
   build:
     runs-on: windows-2025
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Check out pinned Marmot Development Kit
         if: inputs.include_marmot
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -52,16 +55,15 @@ jobs:
           cache-dependency-path: frontend-desktop/package-lock.json
       - name: Build pinned SQLCipher 4.17.0 for Windows
         run: |
-          python -m pip install --upgrade `
-            "pip==24.0" `
-            "setuptools==80.9.0" `
-            "wheel==0.45.1"
+          python -m pip install --no-cache-dir --require-hashes `
+            --requirement backend/requirements-build.lock.txt
           ./backend/scripts/build_sqlcipher_windows.ps1
       - name: Install locked backend test dependencies
         run: |
-          python -m pip install --require-hashes `
+          python -m pip install --no-cache-dir --require-hashes `
             --requirement backend/requirements-test.lock.txt
-          python -m pip install --no-deps --editable "./backend[test]"
+          python -m pip install --no-cache-dir --no-deps --no-build-isolation `
+            --editable "./backend[test]"
       - name: Verify runtime identity and security options
         run: |
           python backend/scripts/sqlcipher_preflight.py `
@@ -75,7 +77,10 @@ jobs:
           $env:PYTHONPATH = "$PWD/backend"
           python backend/scripts/test_sqlcipher_large_database.py --size-mib 8
       - name: Build Windows API sidecar
-        run: ./backend/scripts/build_windows_sidecar.ps1
+        run: |
+          python -m pip install --no-cache-dir --require-hashes `
+            --requirement backend/requirements-package.lock.txt
+          ./backend/scripts/build_windows_sidecar.ps1
       - name: Stage Marmot host after sidecar build
         if: inputs.include_marmot
         shell: bash

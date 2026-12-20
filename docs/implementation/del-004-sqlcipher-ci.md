@@ -64,13 +64,15 @@ Reproduktion:
 ```sh
 python -m venv .venv
 . .venv/bin/activate
-python -m pip install "pip==24.0" "setuptools==80.9.0" "wheel==0.45.1"
+python -m pip install --no-cache-dir --require-hashes \
+  --requirement backend/requirements-build.lock.txt
 python backend/scripts/build_sqlcipher_linux.py --output "$PWD/.sqlcipher"
 python -m pip install --require-hashes \
   --requirement backend/requirements-test.lock.txt
 python -m pip install --no-deps --editable "./backend[test]"
-LIFELEDGER_SQLCIPHER_CLI="$PWD/.sqlcipher/sqlite3" \
-  python backend/scripts/sqlcipher_preflight.py
+export LIFELEDGER_SQLCIPHER_CLI="$PWD/.sqlcipher/sqlite3"
+export LIFELEDGER_SQLCIPHER_BUILD_INVENTORY="$PWD/.sqlcipher/build-inventory.json"
+python backend/scripts/sqlcipher_preflight.py
 python -m pytest backend/tests -q
 ```
 

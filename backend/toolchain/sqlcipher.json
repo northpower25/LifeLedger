@@ -23,6 +23,9 @@
       "THREADSAFE=1",
       "EXTRA_INIT=sqlcipher_extra_init",
       "EXTRA_SHUTDOWN=sqlcipher_extra_shutdown"
+    ],
+    "required_linux_compile_options": [
+      "COMPILER=gcc-13.3.0"
     ]
   },
   "openssl": {
@@ -38,6 +41,11 @@
     "version": "0.6.3",
     "archive_url": "https://files.pythonhosted.org/packages/b0/96/9d9e5cf4cde0a0f4b61e4da97ae68670f0ad85802070cb131fb7274d4ceb/sqlcipher3-0.6.3.tar.gz",
     "archive_sha256": "fcbb784663d21213563f3fbda392ffb5f9d7b84dff03d3d114be6bb54338a1ae"
+  },
+  "strawberry_perl": {
+    "version": "5.40.5.1",
+    "url": "https://github.com/StrawberryPerl/Perl-Dist-Strawberry/releases/download/SP_54051_64bit/strawberry-perl-5.40.5.1-64bit.msi",
+    "sha256": "dcd84b77a0107b6c95eb72cc36287d2bc317e55f6178a9a130e5cdda9d679dbe"
   },
   "toolchains": {
     "linux": {

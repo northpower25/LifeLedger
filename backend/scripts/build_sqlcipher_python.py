@@ -137,6 +137,7 @@ def main() -> None:
                 "pip",
                 "wheel",
                 "--no-deps",
+                "--no-cache-dir",
                 "--no-build-isolation",
                 "--wheel-dir",
                 str(output),

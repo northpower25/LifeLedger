@@ -111,3 +111,27 @@ Offene Blocker sind Plattformbefunde, nicht abgeschwächte Assertions:
 `ENVIRONMENT_VERIFIED` ist erst zulässig, wenn der commitbezogene Linux- und
 Windows-Workflow erfolgreich ist und die Inventories/Preflightberichte
 bewertet wurden. Historische Windows-Läufe werden dafür nicht wiederverwendet.
+
+## Security-Review-Nachlauf
+
+Der unabhängige Review behob zwei bestätigte HIGH/P0-Findings im bestehenden
+PR: Buildtools/Packaging wurden vollständig hash-gepinnt und
+`--no-build-isolation` verdrahtet; Runtime-Identity wird nun gegen die konkrete
+Build-Inventory inklusive tatsächlich geladener Windows-DLL geprüft. Der
+Windows-Build verwendet zudem die hashverifizierten Archive statt Git-Clones.
+
+Am aktuellen Review-Arbeitsstand wurden zwei vollständig getrennte Clean
+Builds in jeweils eigener venv ausgeführt:
+
+- Build A: 124 s
+- Build B: 124 s
+- CLI und `sqlcipher3`-Wheel: jeweils bytegleich
+- Preflight: `ENVIRONMENT_VERIFIED`
+- vollständige Suite: 307 passed, 5 skipped, 0 failed, 0 errors, 333,43 s
+- fokussierte SQLCipher-/Security-/Backup-Suite: 37 passed
+
+Die erhöhte Gesamtzahl entspricht sechs neuen Negativtests für Inventory-,
+Compiler-, Package-Lock-, DLL- und Binding-Identitätsbindung. Diese fünf
+Linux-Skips bleiben unverändert Windows-DPAPI-/packaged-Sidecar-Fälle. Der
+Arbeitsstand muss nach Commit als neuer PR-HEAD erneut durch den freigegebenen
+GitHub-Actions-Lauf nachgewiesen werden.

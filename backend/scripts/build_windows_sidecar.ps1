@@ -18,8 +18,10 @@ if (-not $sqlcipherCryptoDll -or -not (Test-Path -LiteralPath $sqlcipherCryptoDl
 
 Push-Location $backend
 try {
-    python -m pip install -e ".[package]"
-    if ($LASTEXITCODE -ne 0) { throw "Installing sidecar dependencies failed ($LASTEXITCODE)." }
+    python -m pip check
+    if ($LASTEXITCODE -ne 0) { throw "The pinned sidecar Python environment is inconsistent." }
+    python -c "import PyInstaller; import lifeledger.launcher"
+    if ($LASTEXITCODE -ne 0) { throw "Pinned PyInstaller or the LifeLedger backend is not installed." }
     python -m PyInstaller `
         --clean `
         --noconfirm `

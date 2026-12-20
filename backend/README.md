@@ -16,13 +16,14 @@ repository root:
 python -m venv .venv
 . .venv/bin/activate
 python -m pip install \
-  "pip==24.0" "setuptools==80.9.0" "wheel==0.45.1"
+  --require-hashes --requirement backend/requirements-build.lock.txt
 python backend/scripts/build_sqlcipher_linux.py \
   --output "$PWD/.sqlcipher"
 python -m pip install --require-hashes \
   --requirement backend/requirements-test.lock.txt
 python -m pip install --no-deps --editable "./backend[test]"
 export LIFELEDGER_SQLCIPHER_CLI="$PWD/.sqlcipher/sqlite3"
+export LIFELEDGER_SQLCIPHER_BUILD_INVENTORY="$PWD/.sqlcipher/build-inventory.json"
 python backend/scripts/sqlcipher_preflight.py
 ```
 
@@ -37,6 +38,7 @@ On Windows PowerShell, use `.venv\Scripts\Activate.ps1`, run
 ```powershell
 $env:LIFELEDGER_SQLCIPHER_CLI = "$env:RUNNER_TEMP\lifeledger-sqlcipher\sqlite3.exe"
 $env:LIFELEDGER_SQLCIPHER_CRYPTO_DLL = "$env:RUNNER_TEMP\lifeledger-sqlcipher\libcrypto-3-x64.dll"
+$env:LIFELEDGER_SQLCIPHER_BUILD_INVENTORY = "$env:RUNNER_TEMP\lifeledger-sqlcipher\build-inventory.json"
 python backend/scripts/sqlcipher_preflight.py
 ```
 
@@ -51,7 +53,9 @@ python -m pytest backend/tests
 
 Missing `sqlcipher3`, the CLI or the exact runtime metadata is a test
 environment error with a non-zero exit. It is not a skipped test and must not
-be replaced with standard SQLite.
+be replaced with standard SQLite. The preflight also requires a build
+inventory and rejects a CLI, binding or Windows crypto DLL whose hash differs
+from that inventory.
 
 For local API development, set `LIFELEDGER_DEV_MODE=1` after the pinned build
 and run `uvicorn lifeledger.app:app --host 127.0.0.1 --port 8765` from
