@@ -43,6 +43,17 @@ Test-environment details and Windows IPC/security checks remain open; see the
 Same-user process isolation is not claimed. Do not use the test slice with real
 health data or make medical decisions.
 
+The current code-based implementation baseline is documented in four separate
+German IST documents:
+
+- [NOSTR, Marmot, Pairing und Gerätesync](docs/implementation/ist-stand-nostr-marmot.md)
+- [Authentifizierung und MFA](docs/implementation/ist-stand-authentisierung-mfa.md)
+- [Datenspeicherung und Verschlüsselung](docs/implementation/ist-stand-speicherung-verschluesselung.md)
+- [Aktueller Slice-IST-Stand](docs/implementation/ist-stand-slice.md)
+
+These documents distinguish implemented behavior from drafts, experiments,
+historical contract text and unverified production gates.
+
 The architecture is design intent, not a statement of implemented features.
 The current implementation status, platform gaps and proposed future
 architecture are tracked in the
