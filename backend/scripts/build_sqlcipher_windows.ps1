@@ -15,16 +15,18 @@ $dist = Join-Path $env:RUNNER_TEMP "lifeledger-sqlcipher"
 try {
     New-Item -ItemType Directory -Force -Path $work, $dist | Out-Null
     Get-ChildItem -LiteralPath $dist -Force | Remove-Item -Recurse -Force
-    Invoke-WebRequest -UseBasicParsing -Uri $toolchain.strawberry_perl.url -OutFile $perlMsi
-    if ((Get-FileHash -LiteralPath $perlMsi -Algorithm SHA256).Hash.ToLowerInvariant() -ne $toolchain.strawberry_perl.sha256) {
-        throw "The pinned Strawberry Perl installer failed SHA-256 verification."
-    }
-    Start-Process -FilePath "msiexec.exe" -ArgumentList @(
-        "/i", "`"$perlMsi`"", "/qn", "/norestart"
-    ) -Wait -NoNewWindow -PassThru | ForEach-Object {
-        if ($_.ExitCode -ne 0) { throw "Installing pinned Strawberry Perl failed." }
-    }
     $perl = "C:\Strawberry\perl\bin\perl.exe"
+    if (-not (Test-Path -LiteralPath $perl)) {
+        Invoke-WebRequest -UseBasicParsing -Uri $toolchain.strawberry_perl.url -OutFile $perlMsi
+        if ((Get-FileHash -LiteralPath $perlMsi -Algorithm SHA256).Hash.ToLowerInvariant() -ne $toolchain.strawberry_perl.sha256) {
+            throw "The pinned Strawberry Perl installer failed SHA-256 verification."
+        }
+        $msiLog = Join-Path $work "strawberry-perl-msi.log"
+        & msiexec.exe /i $perlMsi /qn /norestart /l*v $msiLog
+        if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 3010) {
+            throw "Installing pinned Strawberry Perl failed with MSI exit code $LASTEXITCODE."
+        }
+    }
     if (-not (Test-Path -LiteralPath $perl)) { throw "Strawberry Perl was not found." }
     $env:PATH = "C:\Strawberry\perl\bin;$env:PATH"
 
