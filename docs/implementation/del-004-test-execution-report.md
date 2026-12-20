@@ -7,7 +7,7 @@
 | Zeitpunkt | 2026-12-20 |
 | Repository | `northpower25/LifeLedger` |
 | Basis-Commit | `bf4086d1c3cd9570668aa58a4320cc204887c356` |
-| DEL-004-Commit | wird nach dem finalen Commit ergänzt |
+| Geprüfter Implementierungs-Commit | `8c2d4edb847ed4750e8726ca22e6379a375fc532` |
 | Plattform | Linux x86-64, Kernel 6.12 |
 | Python | 3.12.3 |
 | Compiler | GCC 13.3.0 |
@@ -60,7 +60,7 @@ Finale Linux-Artefakthashes:
 | Skipped | 5 |
 | Blocked (Plattform) | Windows-CI/Hardware ausstehend |
 | Builddauer | 124 s |
-| Testdauer | 335,62 s |
+| Testdauer | 333,43 s |
 
 Die fünf Linux-Skips sind:
 
