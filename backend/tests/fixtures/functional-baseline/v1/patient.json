@@ -1,0 +1,22 @@
+{
+  "current_name": "Synthetische Person Alpha",
+  "previous_names": [],
+  "birth_date": "1980-01-02",
+  "gender": "unknown",
+  "telecom": [
+    {
+      "system": "email",
+      "value": "synthetic.alpha@example.invalid",
+      "use": "home"
+    }
+  ],
+  "addresses": [
+    {
+      "line": ["Synthetische Strasse 1"],
+      "city": "Teststadt",
+      "postalCode": "10000",
+      "country": "DE"
+    }
+  ],
+  "synthetic": true
+}

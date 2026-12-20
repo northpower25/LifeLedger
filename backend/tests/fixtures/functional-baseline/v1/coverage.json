@@ -1,0 +1,27 @@
+{
+  "synthetic": true,
+  "resource": {
+    "resourceType": "Coverage",
+    "status": "active",
+    "identifier": [
+      {
+        "system": "urn:lifeledger:coverage:insurance-number",
+        "value": "SYNTHETIC-BASELINE-001"
+      }
+    ],
+    "beneficiary": {
+      "reference": "Patient/00000000-0000-4000-8000-000000000101"
+    },
+    "payor": [
+      {
+        "display": "Synthetischer Kostentraeger"
+      }
+    ],
+    "extension": [
+      {
+        "url": "urn:lifeledger:fhir:StructureDefinition:coverage-country",
+        "valueString": "DE"
+      }
+    ]
+  }
+}

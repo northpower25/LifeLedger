@@ -1,0 +1,32 @@
+# Nostr/Marmot Regression Matrix
+
+Kein Backend-Fake, Desktop-Mock oder einzelner Rust-Test wird als realer
+zwei-Windows-Geräte-Nachweis gewertet.
+
+| Ebene | Abgedeckte Funktion | Testpfad | Ergebnis | Blocker/Interpretation |
+| --- | --- | --- | --- | --- |
+| Backend-Testclient | Pairing, Einladung, Annahme/Ablehnung, FULL/NEW_ONLY, Consent, Capability, Revocation, Causal Replay | `backend/tests/test_nostr_sync.py` | `BLOCKED` | Erfordert `sqlcipher3`; Tests sind vorhanden, aber lokal nicht gesammelt. |
+| Backend-Fake-Marmot | Hostaufrufe, Queue, Retry, Group-ID- und Member-Verhalten | `backend/tests/fake_marmot_host.py`, `test_nostr_sync.py` | `BLOCKED` | Kein Beleg für echten MLS-/MDK-Datentransport. |
+| Causal Event Unit | Signatur, Canonicalisierung, Parent/Sequence, Tombstone, Unicode/Size | `backend/tests/test_causal_patient_event.py` | `PASS` (6 plus Parametrisierungen) | Keine Persistenz- oder Netzwerkebene. |
+| Causal Store | Gap, Duplicate, Collision, Quarantäne, Restart, Replay | `backend/tests/test_causal_patient_store.py` | `BLOCKED` | SQLCipher fehlt. |
+| Frontend | Polling, Retry, Revocation, Host-unavailable, Pairing-/Sync-UX | `frontend-desktop/tests/nostr.test.tsx`, `sync-worker.test.tsx` | `PASS` (Teil der 62 Vitest-Tests) | Mocked Frontend; kein echter Marmot-Prozess. |
+| Rust/Marmot-Host | Zwei Hostidentitäten, LocalRelay, MLS-Mitgliedschaft, Nachrichten, Gerätelink/Sync | `backend/marmot-host/tests/two_devices.rs` | `BLOCKED` | MDK-Checkout am Pin `64d29df981a28d20c9280ecf49edb779ec225d73` fehlt; `build.sh` verlangt diesen externen Workspace. |
+| Reales Zwei-Windows-Geräte-Szenario | Zwei Prozesse/Geräte, Neustart, Reconnect, UI, QR, Vergleichscode, MFA, MLS | keine automatisierte lokale Suite | `BLOCKED` | Erfordert zwei Windows-Laufumgebungen und reale Betriebssystem-/Hardware-Grenzen. |
+
+## Kritische Preservation-Fälle
+
+Vorhandene, aber derzeit blockierte Tests benennen die folgenden Gates:
+
+- getrennte Geräteidentitäten und signierter Offer: `test_pairing_offer_invite_accept_bootstraps_only_pending_authority`;
+- sechseliger Vergleichspfad und Ablehnung: `test_pairing_accepts_real_marmot_group_id_and_declines_stale_invites`;
+- Epoch-Rotation/Widerruf: `test_revoked_device_can_issue_fresh_pairing_epoch_after_explicit_rotation`;
+- Resume/Re-Pair: `test_pairing_resumes_when_marmot_already_has_member`;
+- Gruppenpersistenz und Geräteentfernung: `backend/marmot-host/tests/two_devices.rs`;
+- Replay/Deduplizierung/Kausalität: `backend/tests/test_causal_patient_store.py`;
+- `FULL`/`NEW_ONLY`: `test_new_only_does_not_queue_preexisting_state_and_confirmation_is_idempotent`;
+- historische Dokumente und zielgerichteter Import:
+  `test_full_import_includes_historical_documents`,
+  `test_full_import_targets_only_the_device_that_confirmed_it`.
+
+Nostr-, Marmot-, MLS-, Pairing- und Sync-Protokolle wurden in DEL-003 nicht
+verändert.

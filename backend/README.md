@@ -27,6 +27,14 @@ Run backend tests from the repository root with:
 PYTHONPATH=backend python -m pytest backend/tests
 ```
 
+The database-independent DEL-003 baseline checks and deterministic synthetic
+fixtures can be verified without a SQLCipher driver:
+
+```sh
+PYTHONPATH=backend python backend/scripts/check_functional_baseline.py
+PYTHONPATH=backend python -m pytest backend/tests/test_functional_baseline.py -q
+```
+
 Regenerate the checked-in OpenAPI contract after changing routes or schemas:
 
 ```sh
