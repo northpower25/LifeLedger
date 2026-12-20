@@ -1,11 +1,37 @@
 openapi: 3.1.0
 info:
-  title: LifeLedger Shared PIM API Draft
+  title: LifeLedger Shared PIM CRUD/View API Shape Draft
   version: 0.1.0
   description: >
-    DRAFT. Illustrative local API contract for Contacts, Calendar and Tasks.
-    This file does not authorize implementation or change the current /api/v1
-    Health API contract.
+    DRAFT / NOT IMPLEMENTATION-READY. Illustrative local CRUD and read-view
+    shapes for Contacts, Calendar and Tasks. This shape-only subset does not
+    cover search, delete/tombstone, merge, invitations, accept/revoke,
+    operations, change feeds, capability discovery, backup/export or
+    cross-domain dereference. Those surfaces and their fixtures remain OPEN
+    for DEL-002. This file does not authorize implementation or change the
+    current /api/v1 Health API contract.
+  x-lifeledger-status: PROPOSED
+  x-lifeledger-security-gate: >
+    OPEN_DECISION. LocalActorProof is an OpenAPI placeholder for the required
+    authenticated local actor/session context. Header name, transport binding,
+    peer authentication, purpose and consent proof are not selected by this
+    draft and MUST be decided under RFC-0002/0016/0018 before implementation.
+  x-lifeledger-capability-gate: >
+    OPEN_DECISION. x-lifeledger-capability and x-lifeledger-purpose values are
+    illustrative semantic labels, not an accepted capability vocabulary or
+    grant syntax.
+  x-lifeledger-omitted-surfaces:
+    - search
+    - delete-tombstone
+    - merge
+    - invitations-and-replies
+    - domain-operations
+    - changes-and-subscriptions
+    - capability-discovery
+    - backup-and-export
+    - cross-domain-dereference
+security:
+  - LocalActorProof: []
 tags:
   - name: Contacts
   - name: Calendar
@@ -15,6 +41,8 @@ paths:
     get:
       tags: [Contacts]
       operationId: listContacts
+      x-lifeledger-capability: contacts:list
+      x-lifeledger-purpose: contacts-list
       parameters:
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
@@ -27,9 +55,21 @@ paths:
                 $ref: "#/components/schemas/ContactPageEnvelope"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/PolicyDenied"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalUnavailable"
+        "503":
+          $ref: "#/components/responses/InternalUnavailable"
     post:
       tags: [Contacts]
       operationId: createContact
+      x-lifeledger-capability: contacts:create
+      x-lifeledger-purpose: contacts-create
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -38,11 +78,21 @@ paths:
               $ref: "#/components/schemas/ContactCreate"
       responses:
         "201":
-          $ref: "#/components/responses/Created"
+          $ref: "#/components/responses/ContactCreated"
         "400":
           $ref: "#/components/responses/Invalid"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/PolicyDenied"
+        "409":
+          $ref: "#/components/responses/RevisionConflict"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalUnavailable"
+        "503":
+          $ref: "#/components/responses/InternalUnavailable"
         "422":
           $ref: "#/components/responses/Invalid"
   /platform/contacts/v1/contacts/{objectId}:
@@ -51,20 +101,32 @@ paths:
     get:
       tags: [Contacts]
       operationId: getContact
+      x-lifeledger-capability: contacts:read:object
+      x-lifeledger-purpose: contacts-read
       responses:
         "200":
           description: Field-filtered view.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericSuccessEnvelope"
+                $ref: "#/components/schemas/ContactViewEnvelope"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/FieldDenied"
         "404":
           $ref: "#/components/responses/NotFoundOrDenied"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalUnavailable"
+        "503":
+          $ref: "#/components/responses/InternalUnavailable"
     patch:
       tags: [Contacts]
       operationId: updateContact
+      x-lifeledger-capability: contacts:update:field
+      x-lifeledger-purpose: contacts-update
       parameters:
         - $ref: "#/components/parameters/IfRevision"
       requestBody:
@@ -79,17 +141,27 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericSuccessEnvelope"
+                $ref: "#/components/schemas/ContactViewEnvelope"
         "403":
           $ref: "#/components/responses/FieldDenied"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/NotFoundOrDenied"
         "409":
           $ref: "#/components/responses/RevisionConflict"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalUnavailable"
+        "503":
+          $ref: "#/components/responses/InternalUnavailable"
   /platform/calendar/v1/events:
     get:
       tags: [Calendar]
       operationId: listEvents
+      x-lifeledger-capability: calendar:list
+      x-lifeledger-purpose: calendar-list
       parameters:
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
@@ -102,9 +174,21 @@ paths:
                 $ref: "#/components/schemas/EventPageEnvelope"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/PolicyDenied"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalUnavailable"
+        "503":
+          $ref: "#/components/responses/InternalUnavailable"
     post:
       tags: [Calendar]
       operationId: createEvent
+      x-lifeledger-capability: calendar:create
+      x-lifeledger-purpose: calendar-create
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -113,9 +197,19 @@ paths:
               $ref: "#/components/schemas/EventCreate"
       responses:
         "201":
-          $ref: "#/components/responses/Created"
+          $ref: "#/components/responses/EventCreated"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/PolicyDenied"
+        "409":
+          $ref: "#/components/responses/RevisionConflict"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalUnavailable"
+        "503":
+          $ref: "#/components/responses/InternalUnavailable"
         "422":
           $ref: "#/components/responses/Invalid"
   /platform/calendar/v1/events/{objectId}:
@@ -124,18 +218,32 @@ paths:
     get:
       tags: [Calendar]
       operationId: getEvent
+      x-lifeledger-capability: calendar:read:object
+      x-lifeledger-purpose: calendar-read
       responses:
         "200":
           description: Visibility-class-filtered event view.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericSuccessEnvelope"
+                $ref: "#/components/schemas/EventViewEnvelope"
         "404":
           $ref: "#/components/responses/NotFoundOrDenied"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/PolicyDenied"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalUnavailable"
+        "503":
+          $ref: "#/components/responses/InternalUnavailable"
     patch:
       tags: [Calendar]
       operationId: updateEvent
+      x-lifeledger-capability: calendar:update:field
+      x-lifeledger-purpose: calendar-update
       parameters:
         - $ref: "#/components/parameters/IfRevision"
       requestBody:
@@ -150,17 +258,27 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericSuccessEnvelope"
+                $ref: "#/components/schemas/EventViewEnvelope"
         "403":
           $ref: "#/components/responses/FieldDenied"
         "404":
           $ref: "#/components/responses/NotFoundOrDenied"
         "409":
           $ref: "#/components/responses/RevisionConflict"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalUnavailable"
+        "503":
+          $ref: "#/components/responses/InternalUnavailable"
   /platform/tasks/v1/tasks:
     get:
       tags: [Tasks]
       operationId: listTasks
+      x-lifeledger-capability: tasks:list
+      x-lifeledger-purpose: tasks-list
       parameters:
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Limit"
@@ -173,9 +291,21 @@ paths:
                 $ref: "#/components/schemas/TaskPageEnvelope"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/PolicyDenied"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalUnavailable"
+        "503":
+          $ref: "#/components/responses/InternalUnavailable"
     post:
       tags: [Tasks]
       operationId: createTask
+      x-lifeledger-capability: tasks:create
+      x-lifeledger-purpose: tasks-create
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -184,9 +314,19 @@ paths:
               $ref: "#/components/schemas/TaskCreate"
       responses:
         "201":
-          $ref: "#/components/responses/Created"
+          $ref: "#/components/responses/TaskCreated"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/PolicyDenied"
+        "409":
+          $ref: "#/components/responses/RevisionConflict"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalUnavailable"
+        "503":
+          $ref: "#/components/responses/InternalUnavailable"
         "422":
           $ref: "#/components/responses/Invalid"
   /platform/tasks/v1/tasks/{objectId}:
@@ -195,18 +335,32 @@ paths:
     get:
       tags: [Tasks]
       operationId: getTask
+      x-lifeledger-capability: tasks:read:object
+      x-lifeledger-purpose: tasks-read
       responses:
         "200":
           description: Field-filtered task view.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericSuccessEnvelope"
+                $ref: "#/components/schemas/TaskViewEnvelope"
         "404":
           $ref: "#/components/responses/NotFoundOrDenied"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/PolicyDenied"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalUnavailable"
+        "503":
+          $ref: "#/components/responses/InternalUnavailable"
     patch:
       tags: [Tasks]
       operationId: updateTask
+      x-lifeledger-capability: tasks:update:field
+      x-lifeledger-purpose: tasks-update
       parameters:
         - $ref: "#/components/parameters/IfRevision"
       requestBody:
@@ -221,14 +375,33 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GenericSuccessEnvelope"
+                $ref: "#/components/schemas/TaskViewEnvelope"
         "403":
           $ref: "#/components/responses/FieldDenied"
         "404":
           $ref: "#/components/responses/NotFoundOrDenied"
         "409":
           $ref: "#/components/responses/RevisionConflict"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalUnavailable"
+        "503":
+          $ref: "#/components/responses/InternalUnavailable"
 components:
+  securitySchemes:
+    LocalActorProof:
+      type: apiKey
+      in: header
+      name: X-LifeLedger-Local-Actor-Proof
+      description: >
+        NON-NORMATIVE PLACEHOLDER. The required authenticated local
+        identity/session and peer context exist, but the actual header, cookie,
+        token, IPC binding, peer authentication, lifetime, audience, purpose
+        and consent proof are OPEN_DECISION under RFC-0002/0016/0018.
+        Do not implement this header from the draft.
   parameters:
     ObjectId:
       name: objectId
@@ -256,6 +429,17 @@ components:
       required: true
       schema:
         type: string
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 128
+      description: >
+        Caller-scoped request identifier. Exact lifetime and replay cache are
+        OPEN_DECISION; reuse must return the original result.
   schemas:
     ZonedStart:
       type: object
@@ -299,6 +483,19 @@ components:
         - $ref: "#/components/schemas/ZonedStart"
         - $ref: "#/components/schemas/FloatingStart"
         - $ref: "#/components/schemas/AllDayStart"
+    CalendarParticipant:
+      type: object
+      additionalProperties: false
+      required: [participant_ref, state]
+      properties:
+        participant_ref:
+          type: string
+        state:
+          enum: [invited, accepted, declined, cancelled, expired, revoked]
+        visibility_scope:
+          enum: [none, busy_free, title, details]
+        role:
+          enum: [owner, organizer, required, optional, delegate]
     OpaqueRef:
       type: object
       additionalProperties: false
@@ -328,6 +525,52 @@ components:
           type: string
         tombstone:
           type: boolean
+    ContactMethod:
+      type: object
+      additionalProperties: false
+      required: [method_id, kind, visibility, provenance, verified]
+      properties:
+        method_id:
+          type: string
+        kind:
+          enum: [email, phone, postal, web, other]
+        value:
+          type: string
+          description: Field value is subject to per-field authorization.
+        visibility:
+          enum: [private, shared, public-profile]
+        provenance:
+          type: string
+        verified:
+          enum: [unverified, verified, revoked]
+    NostrPublicIdentity:
+      type: object
+      additionalProperties: false
+      required:
+        [identity_id, npub, verification, revoked]
+      properties:
+        identity_id:
+          type: string
+        npub:
+          type: string
+          pattern: "^npub"
+          description: Public identifier only.
+        label:
+          type: string
+        verification:
+          enum: [unverified, verified, revoked, disputed]
+        messenger_account_ref:
+          type: [string, "null"]
+        relay_profile_ref:
+          type: [string, "null"]
+        valid_from:
+          type: [string, "null"]
+          format: date-time
+        valid_to:
+          type: [string, "null"]
+          format: date-time
+        revoked:
+          type: boolean
     ContactCreate:
       type: object
       additionalProperties: false
@@ -342,12 +585,11 @@ components:
         contact_methods:
           type: array
           items:
-            type: object
+            $ref: "#/components/schemas/ContactMethod"
         nostr_identities:
           type: array
           items:
-            type: object
-          description: Public npub metadata only; private nsec is forbidden.
+            $ref: "#/components/schemas/NostrPublicIdentity"
         references:
           type: array
           items:
@@ -360,8 +602,12 @@ components:
           type: string
         contact_methods:
           type: array
+          items:
+            $ref: "#/components/schemas/ContactMethod"
         nostr_identities:
           type: array
+          items:
+            $ref: "#/components/schemas/NostrPublicIdentity"
         references:
           type: array
           items:
@@ -396,6 +642,7 @@ components:
           $ref: "#/components/schemas/EventStart"
         duration_minutes:
           type: integer
+          minimum: 1
         visibility:
           type: object
         recurrence:
@@ -447,6 +694,151 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/OpaqueRef"
+    ContactView:
+      type: object
+      additionalProperties: false
+      required:
+        [service_id, object_id, revision, schema, capability_epoch, tombstone]
+      properties:
+        service_id:
+          const: contacts
+        object_id:
+          type: string
+        revision:
+          type: string
+        schema:
+          const: contacts.contact.v1
+        owner_id:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        capability_epoch:
+          type: string
+        visibility_class:
+          type: string
+        tombstone:
+          type: boolean
+        kind:
+          enum: [person, organization]
+        display_name:
+          type: string
+        organization_ids:
+          type: array
+          items:
+            type: string
+        contact_methods:
+          type: array
+          items:
+            $ref: "#/components/schemas/ContactMethod"
+        nostr_identities:
+          type: array
+          items:
+            $ref: "#/components/schemas/NostrPublicIdentity"
+        references:
+          type: array
+          items:
+            $ref: "#/components/schemas/OpaqueRef"
+    EventView:
+      type: object
+      additionalProperties: false
+      required:
+        [service_id, object_id, revision, schema, capability_epoch, tombstone]
+      properties:
+        service_id:
+          const: calendar
+        object_id:
+          type: string
+        series_id:
+          type: string
+        revision:
+          type: string
+        schema:
+          const: calendar.event.v1
+        owner_id:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        capability_epoch:
+          type: string
+        visibility_class:
+          type: string
+        tombstone:
+          type: boolean
+        title:
+          type: string
+        description:
+          type: string
+        start:
+          $ref: "#/components/schemas/EventStart"
+        duration_minutes:
+          type: integer
+          minimum: 1
+        recurrence:
+          type: object
+        visibility:
+          type: object
+        participants:
+          type: array
+          items:
+            $ref: "#/components/schemas/CalendarParticipant"
+        references:
+          type: array
+          items:
+            $ref: "#/components/schemas/OpaqueRef"
+    TaskView:
+      type: object
+      additionalProperties: false
+      required:
+        [service_id, object_id, revision, schema, capability_epoch, tombstone]
+      properties:
+        service_id:
+          const: tasks
+        object_id:
+          type: string
+        revision:
+          type: string
+        schema:
+          const: tasks.task.v1
+        owner_id:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        capability_epoch:
+          type: string
+        visibility_class:
+          type: string
+        tombstone:
+          type: boolean
+        title:
+          type: string
+        description:
+          type: string
+        origin:
+          type: object
+        parent_task_id:
+          type: [string, "null"]
+        status:
+          type: string
+        assignee_refs:
+          type: array
+          items:
+            type: string
+        references:
+          type: array
+          items:
+            $ref: "#/components/schemas/OpaqueRef"
     ContactPage:
       type: object
       required: [items]
@@ -454,30 +846,7 @@ components:
         items:
           type: array
           items:
-            type: object
-            additionalProperties: false
-            required: [object_id, revision, schema, tombstone]
-            properties:
-              object_id:
-                type: string
-              revision:
-                type: string
-              schema:
-                const: contacts.contact.v1
-              tombstone:
-                type: boolean
-              kind:
-                enum: [person, organization]
-              display_name:
-                type: string
-              contact_methods:
-                type: array
-              nostr_identities:
-                type: array
-              references:
-                type: array
-                items:
-                  $ref: "#/components/schemas/OpaqueRef"
+            $ref: "#/components/schemas/ContactView"
         next_cursor:
           type: [string, "null"]
     EventPage:
@@ -487,33 +856,7 @@ components:
         items:
           type: array
           items:
-            type: object
-            additionalProperties: false
-            required: [object_id, revision, schema, tombstone]
-            properties:
-              object_id:
-                type: string
-              revision:
-                type: string
-              schema:
-                const: calendar.event.v1
-              tombstone:
-                type: boolean
-              title:
-                type: string
-              start:
-                $ref: "#/components/schemas/EventStart"
-              duration_minutes:
-                type: integer
-                minimum: 1
-              visibility:
-                type: object
-              recurrence:
-                type: object
-              references:
-                type: array
-                items:
-                  $ref: "#/components/schemas/OpaqueRef"
+            $ref: "#/components/schemas/EventView"
         next_cursor:
           type: [string, "null"]
     TaskPage:
@@ -523,30 +866,7 @@ components:
         items:
           type: array
           items:
-            type: object
-            additionalProperties: false
-            required: [object_id, revision, schema, tombstone]
-            properties:
-              object_id:
-                type: string
-              revision:
-                type: string
-              schema:
-                const: tasks.task.v1
-              tombstone:
-                type: boolean
-              title:
-                type: string
-              description:
-                type: string
-              origin:
-                type: object
-              status:
-                type: string
-              references:
-                type: array
-                items:
-                  $ref: "#/components/schemas/OpaqueRef"
+            $ref: "#/components/schemas/TaskView"
         next_cursor:
           type: [string, "null"]
     Error:
@@ -617,7 +937,7 @@ components:
         timestamp:
           type: string
           format: date-time
-    GenericSuccessEnvelope:
+    ContactViewEnvelope:
       type: object
       additionalProperties: false
       required: [success, data, metadata, timestamp]
@@ -625,14 +945,42 @@ components:
         success:
           const: true
         data:
+          $ref: "#/components/schemas/ContactView"
+        metadata:
           type: object
+        timestamp:
+          type: string
+          format: date-time
+    EventViewEnvelope:
+      type: object
+      additionalProperties: false
+      required: [success, data, metadata, timestamp]
+      properties:
+        success:
+          const: true
+        data:
+          $ref: "#/components/schemas/EventView"
+        metadata:
+          type: object
+        timestamp:
+          type: string
+          format: date-time
+    TaskViewEnvelope:
+      type: object
+      additionalProperties: false
+      required: [success, data, metadata, timestamp]
+      properties:
+        success:
+          const: true
+        data:
+          $ref: "#/components/schemas/TaskView"
         metadata:
           type: object
         timestamp:
           type: string
           format: date-time
   responses:
-    Created:
+    ContactCreated:
       description: Created. The Location identifies the opaque object.
       headers:
         Location:
@@ -641,9 +989,49 @@ components:
       content:
         application/json:
           schema:
-            $ref: "#/components/schemas/GenericSuccessEnvelope"
+            $ref: "#/components/schemas/ContactViewEnvelope"
+    EventCreated:
+      description: Created. The Location identifies the opaque object.
+      headers:
+        Location:
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/EventViewEnvelope"
+    TaskCreated:
+      description: Created. The Location identifies the opaque object.
+      headers:
+        Location:
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/TaskViewEnvelope"
     Unauthenticated:
       description: No authenticated session.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    PolicyDenied:
+      description: Session is valid, but consent, purpose, capability or policy is denied.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    RateLimited:
+      description: Domain rate or resource limit reached; no sensitive metadata in details.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    InternalUnavailable:
+      description: >
+        Internal failure or unavailable mandatory policy/audit/service. No
+        sensitive detail or stacktrace is returned.
       content:
         application/json:
           schema:

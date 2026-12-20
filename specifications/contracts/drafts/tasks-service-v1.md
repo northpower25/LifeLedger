@@ -22,6 +22,7 @@ service stores no unreviewed medical payload.
   "schema": "tasks.task.v1",
   "object_id": "tsk_synthetic_001",
   "revision": "r4",
+  "capability_epoch": "epoch_synthetic_001",
   "origin": {
     "domain": "general",
     "object_ref": null
@@ -65,9 +66,13 @@ handling.
 - Messenger reference is resolved only in the relevant account domain.
 - Sharing a task never shares all references.
 
-The task title, note and checklist may contain user-authored general text. A
-medical-origin task must not copy medical diagnosis, medication, document text,
-attachment or sensitive metadata into these fields.
+The task title, note and checklist may contain user-authored general text. The Tasks Service and its callers must not programmatically copy medical
+diagnosis, medication, document text, attachment or sensitive metadata from a
+resolved medical object into these fields. The API can enforce explicit payload
+and reference constraints, but it cannot infer from arbitrary user-authored
+free text whether medical facts were copied. Automatic DLP/content
+classification remains `OPEN_DECISION`; user-entered text is not represented as
+a medical resource by the service.
 
 ## 5. Recurrence and subtasks
 
@@ -120,8 +125,9 @@ contact data.
 }
 ```
 
-Expected: `medical_payload` rejected; only opaque reference and allowed
-coordination text remain.
+Expected: the undeclared `medical_payload` field is rejected; only opaque
+reference and allowed coordination text remain. The example does not claim
+that arbitrary `title` text can be semantically classified as medical content.
 
 ```json
 {

@@ -26,8 +26,10 @@ contracts continue to apply.
 
 Medical semantics and FHIR R4 data remain owned by VitaFabric. A reference to a
 health resource from a contact, appointment or task is not access to the
-resource. The shared services must never copy medical payloads into generic
-personal-information objects.
+resource. The shared services must not programmatically import, dereference or
+copy a medical payload into a generic personal-information object. Arbitrary
+user-authored free text cannot be semantically classified by schema alone;
+medical-content DLP remains a separately reviewable decision.
 
 ## Decision
 
@@ -111,11 +113,15 @@ otherwise.
 Invitations require explicit acceptance, signed or authenticated transitions,
 expiry, scope, recipient and replay protection. Revocation affects future key
 epochs and the next authenticated synchronization. Already decrypted or
-exported copies cannot be recalled.
+exported copies cannot be recalled. Revocation is locally monotonic where a
+current authoritative state is available. During restore without an
+independent revocation/tombstone source, uncertain collaborative and PIM state
+is quarantined rather than activated.
 
 Each service classifies concurrent changes as `auto-mergeable`, `manual`,
 `rejected` or `quarantined`. Last-writer-wins is not a universal default.
-Tombstones and revocations must be monotonic and replay-safe.
+Tombstones and revocations must be monotonic and replay-safe after their
+authoritative state is established.
 
 ### 7. Contract lifecycle
 

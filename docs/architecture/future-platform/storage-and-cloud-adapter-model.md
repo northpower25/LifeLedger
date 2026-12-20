@@ -135,12 +135,21 @@ content before active replacement:
 4. domain and object checksums;
 5. blob presence, size and AAD;
 6. restore authorization/step-up;
-7. capability, tombstone and revocation epoch;
+7. capability, tombstone and revocation epoch against an independently trusted,
+   monotonic source when one is available;
 8. staged database/blob consistency;
 9. atomic publication;
 10. killpoint recovery and rollback.
 
 Current v3 behavior remains unchanged until a reviewed successor is accepted.
+
+The backup manifest and its old capability epoch are not proof that a later
+revocation or tombstone did not occur. During fully offline restore, if the
+restore process has neither an authenticated external revocation journal,
+owner-held recovery receipt nor another authoritative anti-entropy source,
+all collaborative/PIM objects whose delete/share state cannot be proved remain
+quarantined and hidden from normal owner reads. A later authenticated
+reconciliation may activate them; a stale backup must not do so by itself.
 
 ## 9. Remote metadata residual risk
 
@@ -155,7 +164,9 @@ eliminate correlation. Residual risk requires explicit Privacy acceptance.
 - new encryption uses the current domain/epoch key;
 - adapters have no raw key;
 - interrupted rotation preserves a complete prior or new state;
-- a restored stale replica cannot revive revoked access;
+- a restored stale replica with authoritative current state cannot revive
+  revoked access; without that state, uncertain shared or deleted PIM objects
+  remain quarantined rather than owner-visible;
 - domain rotation does not rotate unrelated domains under the proposed
   Domain-KEK alternatives.
 
@@ -167,7 +178,8 @@ eliminate correlation. Residual risk requires explicit Privacy acceptance.
 | Plaintext | scan local remote export and adapter API for forbidden metadata |
 | Tamper | bit flip, truncated blob, wrong AAD, wrong domain/owner/key |
 | Provider loss | local state remains authoritative; recovery report is explicit |
-| Stale replay | old object after revoke/delete cannot become active |
+| Stale replay with authoritative state | old object after revoke/delete cannot become active |
+| Offline stale restore without authoritative state | uncertain PIM/shared objects remain quarantined and hidden |
 | Restore | wrong owner, version, disk full, crash at each publication step |
 | Adapter | malformed cursor, duplicate, oversized object, redirect/rebinding |
 | Password Safe | ordinary share/export flow cannot enumerate vault items |

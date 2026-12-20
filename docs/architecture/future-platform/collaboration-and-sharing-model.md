@@ -123,12 +123,18 @@ Revocation:
 - prevents new reads/writes and new sync material after validation;
 - rotates or splits future object keys where feasible;
 - is repeated idempotently until relevant devices acknowledge;
-- is reapplied after restore from an older backup;
+- is reapplied after restore only when an independently trusted monotonic
+  revocation source is available; otherwise uncertain shared state remains
+  quarantined and hidden;
 - cannot erase files already exported, printed or decrypted.
 
 The user must be warned that a revoked collaborator may retain already
-accessible copies. Tombstones prevent active resurrection but are not a remote
-physical deletion guarantee.
+accessible copies. Tombstones prevent active resurrection when their later
+state is authoritatively known. In fully offline restore without a trusted
+revocation journal, recovery receipt or anti-entropy source, uncertain
+collaborative and PIM state remains quarantined and owner-invisible until
+authenticated reconciliation. Tombstones are not a remote physical deletion
+guarantee.
 
 ## 8. Offline and conflict semantics
 
@@ -142,8 +148,9 @@ actor, epoch and idempotency key. Conflict classification:
 | rejected | current policy/epoch forbids operation |
 | quarantined | malformed/unsigned/unknown schema until review |
 
-No stale write can restore a grant, resurrect a tombstone, or rerun an external
-side effect.
+No stale write can restore a grant, resurrect a known tombstone, or rerun an
+external side effect. If the current tombstone state is unknown during
+restore, the object is withheld from normal access rather than assumed live.
 
 ## 9. Errors and abuse cases
 
@@ -155,7 +162,7 @@ side effect.
 | accepted with old epoch | reject or start explicit re-invite |
 | collaborator edits denied field | reject field operation and do not leak other fields |
 | offline recipient edits after revoke | rejected/quarantined on reconnect by epoch |
-| relay drops revoke and delivers data later | reconnect anti-entropy reconciles authoritative state |
+| relay drops revoke and delivers data later | reconnect anti-entropy reconciles authoritative state; without it restored uncertainty stays quarantined |
 | capability service unavailable | deny protected operation |
 | recipient exports shared data | log allowed operation; irreversible external copy remains residual |
 

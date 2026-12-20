@@ -92,16 +92,36 @@ not a relay product.
 
 | Component / path | Present evidence | Classification | Allowed target reuse | Open proof |
 | --- | --- | --- | --- | --- |
-| Causal event/store `backend/lifeledger/causal_*` | source and focused tests | `REFACTOR` | versioned domain envelope, parents, duplicate/quarantine | genericity and restore integration |
-| Nostr sync `backend/lifeledger/nostr_sync.py` | source + `backend/tests/test_nostr_sync.py` | `REFACTOR` | internal-sync adapter | current SQLCipher run, protocol pins |
-| Device events `device_management_event.py` | FULL/NEW_ONLY/revocation tests present | `REUSE_WITH_ADAPTER` | internal device domain only | multi-device epoch recovery |
-| Marmot bridge `backend/lifeledger/marmot_bridge.py` | wrapper/test path | `REFACTOR` | protocol adapter behind Messenger/Sync roles | interop, protocol version |
-| Rust Marmot host `backend/marmot-host/src/*`, `tests/two_devices.rs` | two-device synthetic test path | `REUSE_WITH_ADAPTER` | cryptographic/protocol transport helper | SDK pin, malicious relay, MLS guarantees |
-| Desktop sync UI `SyncWorker.tsx`, device components, `tests/nostr.test.tsx` | UI tests/build evidence | `REUSE_WITH_ADAPTER` | own-device pairing UX | account/relay UX separation |
-| LocalRelay Rust fixture | local test fixture | `NOT_A_PRODUCT` | protocol integration testing | no production relay claim |
-| Current account Nostr state | installation/account scoped | `REIMPLEMENT_WITH_JUSTIFICATION` | no global Messenger state reuse | migration/reauth design |
-| Multi-account Messenger | no implementation evidence | `NEW_IMPLEMENTATION_REQUIRED` | new account domain after contracts | full P0 profile |
-| Relay server | no production implementation evidence | `NEW_IMPLEMENTATION_REQUIRED` | due diligence or existing relay | operational/security proof |
+| Causal event/store `backend/lifeledger/causal_*` | source; `backend/tests/test_causal_patient_store.py` plus projection/graph/simulator tests | `REFACTOR` | versioned domain envelope, parents, duplicate/quarantine | genericity and restore integration; no Event-Bus authority |
+| Nostr sync `backend/lifeledger/nostr_sync.py` | source; 56 tests in `backend/tests/test_nostr_sync.py` | `REFACTOR` | internal-sync adapter | current SQLCipher run, protocol pins, role/key separation |
+| Device events `backend/lifeledger/device_management_event.py` | event model; FULL/NEW_ONLY/revoke tests reside in `test_nostr_sync.py` | `REUSE_WITH_ADAPTER` | internal device domain only | multi-device epoch recovery and stale-era denial |
+| Marmot bridge `backend/lifeledger/marmot_bridge.py` | Python adapter and focused tests | `REFACTOR` | protocol adapter behind Device Sync and Messenger | protocol/SDK pin, interop, account isolation |
+| Rust Marmot host `backend/marmot-host/src/*`, `tests/two_devices.rs` | synthetic `identity_transfer_link_and_sync_message` async test | `REUSE_WITH_ADAPTER` | cryptographic/protocol transport helper | external MDK workspace, malicious relay, MLS security claims |
+| Desktop sync UI `frontend-desktop/src/SyncWorker.tsx`, `CausalDevices.tsx`, `tests/nostr.test.tsx`, `tests/sync-worker.test.tsx` | desktop handoff verified 74 combined tests/build | `REUSE_WITH_ADAPTER` | own-device pairing/diagnostic UX | account and Relay UX must not reuse the device role |
+| LocalRelay Rust fixture | local integration-test fixture | `NOT_A_PRODUCT` | protocol integration testing only | no production relay classification |
+| Current single-account Nostr state | installation/account-scoped source, no multi-account evidence | `REFACTOR` behind account-store migration facade; do not copy device keys | preserve existing synthetic flow while creating account domain | explicit migration/reauth; absent account isolation remains blocking |
+| Multi-account Messenger | no implementation evidence | `NEW_IMPLEMENTATION_REQUIRED` | per-account store/key/relay/group domain | P0 isolation, backup and interoperability profile |
+| Relay server | no production implementation evidence | `NEW_IMPLEMENTATION_REQUIRED` or adopt an existing relay after due diligence | separate relay deployment/service | operational, quota, abuse, retention and security proof |
+
+### 6.1 Evidence-linked internal sync flows
+
+| Capability | Existing source/test evidence | Status and regression risk | Later target test |
+| --- | --- | --- | --- |
+| signed pairing / compare / MFA | `test_pairing_offer_invite_accept_bootstraps_only_pending_authority`, `test_removing_device_requires_fresh_mfa`, UI `pairing QR invitation uses short security code without nsec export` | test paths exist; current backend baseline unverified | tampered/stale offer, wrong compare code, replay and missing MFA all deny |
+| invitation resume/reapprove | `test_pairing_reinvites_existing_epoch_reapproves_and_replays`, `test_pairing_resumes_when_marmot_already_has_member` | synthetic test paths | idempotent resume does not create an extra authority, leaf or side effect |
+| revoke / wipe ordering | `test_received_revocation_persists_marker_and_only_then_allows_wipe`, `test_revoked_device_restores_when_owner_revokes_the_revocation` | synthetic tests; offline authority limits remain | persisted revocation precedes wipe/restore; stale event cannot reopen access |
+| new epoch / re-pair | `test_revoked_device_can_issue_fresh_pairing_epoch_after_explicit_rotation`, `test_rotated_epoch_exposes_resumed_invite_without_new_marmot_leaf` | synthetic tests | old epoch cannot decrypt/use new authority; explicit new pairing remains possible |
+| FULL / NEW_ONLY | `test_new_only_does_not_queue_preexisting_state_and_confirmation_is_idempotent`, `test_full_import_includes_historical_documents`, `test_pairing_directional_full_import_transfers_history_only_after_decision`, `test_full_import_targets_only_the_device_that_confirmed_it` | implemented test paths; no uniform green DB run | no implicit history broadening; target and decision are preserved |
+| causal/replay/dedupe/conflicts | `test_two_stores_gap_duplicate_restart_and_no_remote_republication`, `test_changed_event_id_and_sequence_reuse_are_quarantined`, `test_sequence_collision_halts_only_affected_epoch_and_quarantines_pending`, `test_pending_policy_is_rechecked_before_projection` | tests present for focused causal store | duplicate/gap/collision/replay is idempotent and cannot project unauthorized data |
+| Patient / Coverage / Medication / Document | `test_patient_changes_sync_between_two_devices`, `test_coverage_and_medication_changes_sync_live`, `test_encrypted_document_syncs_between_approved_causal_devices` | synthetic tests present; no release proof | approved target receives exactly authorized resource/blob; revoked consent/capability blocks publication and consumption |
+| offline/reconnect worker | `frontend-desktop/tests/sync-worker.test.tsx::syncs without the settings view, retries errors and stops on unmount`, `locks immediately when a successful sync run applies revocation` | frontend evidence verified in handoff | reconnect retries pending work but does not bypass session, consent or revocation |
+| Rust/Marmot host | `backend/marmot-host/tests/two_devices.rs::identity_transfer_link_and_sync_message` | experimental; external MDK workspace and independent vectors open | independent MLS/Nostr profile passes lifecycle/recovery/replay tests |
+
+The existence of these test names is not evidence that a current backend,
+Windows or external-MDK run is green. The separate handoff recorded the
+environmental blockers. Multi-account Messenger, independent interop, Forward
+Secrecy, Post-Compromise Security and production Relay behavior remain
+unproven.
 
 ## 7. Preservation and maturity
 

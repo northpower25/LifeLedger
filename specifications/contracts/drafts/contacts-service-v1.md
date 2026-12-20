@@ -22,6 +22,7 @@ consumer. Medical, Messenger and Document Safe resolve only opaque Contact IDs.
   "schema": "contacts.contact.v1",
   "object_id": "ctc_synthetic_001",
   "revision": "r1",
+  "capability_epoch": "epoch_synthetic_001",
   "kind": "person",
   "display_name": "Synthetic Ada Example",
   "organization_ids": [],

@@ -36,10 +36,13 @@ Every mutable object uses a service-owned envelope:
   "updated_at": "RFC3339",
   "capability_epoch": "epoch-ref",
   "visibility_class": "private",
-  "tombstone": false,
-  "fields": {}
+  "tombstone": false
 }
 ```
+
+The service-specific fields defined by each Draft are serialized at the same
+object level. They are omitted independently in partial views. This avoids
+turning the administrative envelope into a second, untyped payload model.
 
 Timestamps describe local/API facts, not causal security authority. Causal
 parents or vector metadata are additive and versioned where the domain needs
@@ -187,7 +190,8 @@ user resolution. Consumers do not silently select the newest wall-clock value.
 | Calendar attendee is accepted | busy/free only unless separately granted |
 | Contact with multiple `npub` values | independent verification/validity states |
 | Private `nsec` in Contact payload | schema rejection and no log echo |
-| Health title copied into Task payload | validation/contract rejection |
+| Medical payload field copied into Task payload | schema/contract rejection of the undeclared or explicit payload |
+| User-authored text appears to contain medical content | not automatically classified or denied; DLP/content policy remains OPEN_DECISION |
 | Concurrent field updates | service rule produces merge or explicit conflict |
 | stale invite after revocation | denied/idempotently replayed |
 | stale backup contains deleted object | authority available: tombstone wins; no authority: restore remains quarantined |

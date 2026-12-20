@@ -23,6 +23,7 @@ receive a Medical, Messenger or Document capability.
   "object_id": "evt_synthetic_001",
   "series_id": "ser_synthetic_001",
   "revision": "r3",
+  "capability_epoch": "epoch_synthetic_001",
   "owner_id": "owner_synthetic",
   "title": "Synthetic review",
   "description": "Synthetic detail",
