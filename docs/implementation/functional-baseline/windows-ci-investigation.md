@@ -69,6 +69,22 @@ installation cannot be reproduced locally.
 
 ## Remaining CI gate
 
-A new PR commit is required to replace the failed run evidence. The current
-required Windows checks must complete successfully on that commit before
-`READY_TO_MERGE` is possible.
+A final commit `56aa513f1a72a9240cf1c24df1475889ae6e1385` replaces the failed
+PR head. GitHub Actions created the following runs for that commit:
+
+- Backend pinned SQLCipher: `50690295999` and `50690290790`
+- Repository checks: `50690295998` and `50690290748`
+- Windows offline slice: `50690295995`
+
+All five runs ended `action_required`; none produced executable job or artifact
+evidence for the final commit. The concrete maintainer action is to approve the
+pending workflow runs. A maintainer must then confirm both Windows jobs on
+`56aa513` without changing SQLCipher or Marmot protocol requirements.
+
+## Final merge verdict
+
+`READY_WITH_DOCUMENTED_CONDITIONS`
+
+The identified Windows Perl/MSI build defect has a scope-conforming fix and the
+DEL-003 characterization tests pass locally. No required check on the final
+commit has been successfully rerun yet, so `READY_TO_MERGE` is not supported.
