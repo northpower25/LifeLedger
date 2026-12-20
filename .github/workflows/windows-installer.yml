@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check out pinned Marmot Development Kit
@@ -44,7 +44,7 @@ jobs:
           ./backend/marmot-host/build.sh marmot-mdk test
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.12"
+          python-version: "3.12.3"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
@@ -52,12 +52,24 @@ jobs:
           cache-dependency-path: frontend-desktop/package-lock.json
       - name: Build pinned SQLCipher 4.17.0 for Windows
         run: |
-          python -m pip install "setuptools==80.9.0" "wheel==0.45.1"
+          python -m pip install --upgrade `
+            "pip==24.0" `
+            "setuptools==80.9.0" `
+            "wheel==0.45.1"
           ./backend/scripts/build_sqlcipher_windows.ps1
-      - name: Install backend test dependencies
-        run: python -m pip install -e "./backend[test]"
+      - name: Install locked backend test dependencies
+        run: |
+          python -m pip install --require-hashes `
+            --requirement backend/requirements-test.lock.txt
+          python -m pip install --no-deps --editable "./backend[test]"
+      - name: Verify runtime identity and security options
+        run: |
+          python backend/scripts/sqlcipher_preflight.py `
+            --output "$env:RUNNER_TEMP/sqlcipher-preflight.json"
       - name: Run backend tests on Windows
-        run: python -m pytest backend/tests -q
+        run: |
+          python -m pytest backend/tests -q `
+            --junitxml="$env:RUNNER_TEMP/backend-tests.xml"
       - name: Smoke test the large-database integrity harness
         run: |
           $env:PYTHONPATH = "$PWD/backend"
@@ -97,6 +109,16 @@ jobs:
           path: |
             frontend-desktop/src-tauri/target/release/bundle/**/*.msi
             frontend-desktop/src-tauri/target/release/bundle/**/*.exe
+      - name: Upload SQLCipher build and test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.include_marmot && 'backend-sqlcipher-windows-marmot-evidence' || 'backend-sqlcipher-windows-evidence' }}
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/lifeledger-sqlcipher/build-inventory.json
+            ${{ runner.temp }}/sqlcipher-preflight.json
+            ${{ runner.temp }}/backend-tests.xml
       - name: Check SQLCipher integrity beyond 4 GiB
         if: inputs.extended_storage
         timeout-minutes: 90

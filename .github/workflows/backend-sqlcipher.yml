@@ -1,0 +1,64 @@
+name: Backend pinned SQLCipher
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux / Python 3.12.3 / SQLCipher 4.17.0
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.3"
+      - name: Install native and pinned Python build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes build-essential libreadline-dev tcl8.6-dev zlib1g-dev
+          python -m pip install --upgrade \
+            "pip==24.0" \
+            "setuptools==80.9.0" \
+            "wheel==0.45.1"
+      - name: Build verified SQLCipher 4.17.0 environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          python backend/scripts/build_sqlcipher_linux.py \
+            --output "$RUNNER_TEMP/lifeledger-sqlcipher"
+          echo "LIFELEDGER_SQLCIPHER_CLI=$RUNNER_TEMP/lifeledger-sqlcipher/sqlite3" >> "$GITHUB_ENV"
+      - name: Install locked backend test environment
+        run: |
+          python -m pip install --require-hashes \
+            --requirement backend/requirements-test.lock.txt
+          python -m pip install --no-deps --editable "./backend[test]"
+      - name: Verify runtime identity and security options
+        run: >-
+          python backend/scripts/sqlcipher_preflight.py
+          --output "$RUNNER_TEMP/sqlcipher-preflight.json"
+      - name: Run complete backend suite
+        run: >-
+          python -m pytest backend/tests -q
+          --junitxml="$RUNNER_TEMP/backend-tests.xml"
+      - name: Run focused security and storage negative suite
+        run: >-
+          python -m pytest backend/tests
+          -m "sqlcipher or security_negative or backup_restore" -q
+          --junitxml="$RUNNER_TEMP/backend-security-tests.xml"
+      - name: Upload build and test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-sqlcipher-linux-evidence
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/lifeledger-sqlcipher/build-inventory.json
+            ${{ runner.temp }}/sqlcipher-preflight.json
+            ${{ runner.temp }}/backend-tests.xml
+            ${{ runner.temp }}/backend-security-tests.xml

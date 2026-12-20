@@ -16,8 +16,14 @@ permissions:
   contents: read
 
 jobs:
-  windows-build-nostr:
+  windows-build-sqlcipher:
+    uses: ./.github/workflows/windows-installer.yml
+    with:
+      include_marmot: false
+      extended_storage: ${{ github.event_name == 'workflow_dispatch' && inputs.extended_storage }}
+  windows-build-marmot:
+    name: Windows Marmot integration (separate gate)
     uses: ./.github/workflows/windows-installer.yml
     with:
       include_marmot: true
-      extended_storage: ${{ github.event_name == 'workflow_dispatch' && inputs.extended_storage }}
+      extended_storage: false

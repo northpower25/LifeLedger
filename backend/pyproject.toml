@@ -32,3 +32,8 @@ lifeledger = ["schema.sql", "migrations/*.sql"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+  "sqlcipher: tests requiring the pinned SQLCipher build",
+  "security_negative: fail-closed security regression tests",
+  "backup_restore: encrypted backup and restore tests",
+]

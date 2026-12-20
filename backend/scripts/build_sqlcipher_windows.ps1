@@ -1,8 +1,9 @@
 $ErrorActionPreference = "Stop"
 
-$sqlcipherCommit = "810db22f575ee7cf94ea96a3e91622b5fcece3dc"
-$opensslTag = "openssl-3.0.13"
-$opensslCommit = "85cf92f55d9e2ac5aacf92bedd33fb890b9f8b4c"
+$toolchain = Get-Content -LiteralPath (Join-Path $PSScriptRoot "../toolchain/sqlcipher.json") -Raw | ConvertFrom-Json
+$sqlcipherCommit = $toolchain.sqlcipher.commit
+$opensslCommit = $toolchain.openssl.commit
+$opensslTag = "openssl-" + $toolchain.openssl.version
 $work = Join-Path $env:RUNNER_TEMP ("lifeledger-sqlcipher-" + [guid]::NewGuid().ToString("N"))
 $opensslSource = Join-Path $work "openssl"
 $opensslInstall = Join-Path $work "openssl-install"
@@ -90,6 +91,33 @@ PRAGMA cipher_version;
     New-Item -ItemType Directory -Force -Path $licenses | Out-Null
     Copy-Item -LiteralPath (Join-Path $sqlcipherSource "LICENSE.md") -Destination (Join-Path $licenses "SQLCipher-LICENSE.txt")
     Copy-Item -LiteralPath (Join-Path $opensslSource "LICENSE.txt") -Destination (Join-Path $licenses "OpenSSL-LICENSE.txt")
+    $inventory = @{
+        inventory_version = 1
+        platform = "windows"
+        python = (python -c "import sys; print(sys.version.split()[0])")
+        source_commits = @{
+            sqlcipher = $sqlcipherCommit
+            openssl = $opensslCommit
+        }
+        source_archives = @{
+            sqlcipher = $toolchain.sqlcipher.archive_sha256
+            openssl = $toolchain.openssl.archive_sha256
+            sqlcipher3 = $toolchain.sqlcipher3.archive_sha256
+        }
+        input_files = @{
+            toolchain = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot "../toolchain/sqlcipher.json") -Algorithm SHA256).Hash.ToLowerInvariant()
+            requirements_test_lock = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot "../requirements-test.lock.txt") -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+        artifacts = @{}
+    }
+    Get-ChildItem -LiteralPath $dist -File -Recurse | ForEach-Object {
+        $relative = $_.FullName.Substring($dist.Length + 1).Replace('\', '/')
+        $inventory.artifacts[$relative] = @{
+            sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            bytes = $_.Length
+        }
+    }
+    $inventory | ConvertTo-Json -Depth 6 | Set-Content -Encoding ascii -LiteralPath (Join-Path $dist "build-inventory.json")
     if ($env:GITHUB_ENV) {
         Add-Content -LiteralPath $env:GITHUB_ENV -Value "LIFELEDGER_SQLCIPHER_CLI=$(Join-Path $dist 'sqlite3.exe')"
         Add-Content -LiteralPath $env:GITHUB_ENV -Value "LIFELEDGER_SQLCIPHER_CRYPTO_DLL=$(Join-Path $dist $cryptoRuntime.Name)"

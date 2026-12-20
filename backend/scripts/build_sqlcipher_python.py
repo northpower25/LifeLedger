@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -9,14 +10,17 @@ import sys
 import tarfile
 import tempfile
 import urllib.request
+import zipfile
 from pathlib import Path
 
-SQLCIPHER3_VERSION = "0.6.3"
-SQLCIPHER3_URL = (
-    "https://files.pythonhosted.org/packages/b0/96/9d9e5cf4cde0a0f4b61e4da97ae68670f0ad85802070cb131fb7274d4ceb/"
-    "sqlcipher3-0.6.3.tar.gz"
+TOOLCHAIN = json.loads(
+    (Path(__file__).parents[1] / "toolchain" / "sqlcipher.json").read_text(
+        encoding="utf-8"
+    )
 )
-SQLCIPHER3_SHA256 = "fcbb784663d21213563f3fbda392ffb5f9d7b84dff03d3d114be6bb54338a1ae"
+SQLCIPHER3_VERSION = TOOLCHAIN["sqlcipher3"]["version"]
+SQLCIPHER3_URL = TOOLCHAIN["sqlcipher3"]["archive_url"]
+SQLCIPHER3_SHA256 = TOOLCHAIN["sqlcipher3"]["archive_sha256"]
 
 
 def _checked_run(command: list[str], *, cwd: Path | None = None) -> None:
@@ -33,7 +37,11 @@ def _download_source(destination: Path) -> Path:
     return destination / f"sqlcipher3-{SQLCIPHER3_VERSION}"
 
 
-def _prepare_source(package: Path, amalgamation: Path) -> None:
+def _prepare_source(
+    package: Path,
+    amalgamation: Path,
+    openssl_static_library: Path | None,
+) -> None:
     for name in ("sqlite3.c", "sqlite3.h"):
         source = amalgamation / name
         if not source.is_file():
@@ -49,7 +57,32 @@ def _prepare_source(package: Path, amalgamation: Path) -> None:
         marker,
         "        ('SQLCIPHER_CRYPTO_OPENSSL', '1'),\n" + marker,
     )
+    if openssl_static_library is not None:
+        marker = "        extra_link_args.extend(['-lm', '-lcrypto'])"
+        replacement = (
+            "        extra_link_args.extend("
+            f"['-lm', {str(openssl_static_library)!r}, '-ldl', '-pthread'])"
+        )
+        if source.count(marker) != 1:
+            raise RuntimeError("Unsupported pinned sqlcipher3 Linux linker layout.")
+        source = source.replace(marker, replacement)
     setup.write_text(source, encoding="utf-8", newline="\n")
+
+
+def _normalize_wheel(wheel: Path) -> None:
+    normalized = wheel.with_suffix(".normalized.whl")
+    with zipfile.ZipFile(wheel, "r") as source, zipfile.ZipFile(
+        normalized, "w"
+    ) as destination:
+        for name in sorted(source.namelist()):
+            original = source.getinfo(name)
+            payload = source.read(name)
+            entry = zipfile.ZipInfo(name, date_time=(2024, 1, 1, 0, 0, 0))
+            entry.compress_type = original.compress_type
+            entry.external_attr = original.external_attr
+            entry.create_system = original.create_system
+            destination.writestr(entry, payload)
+    normalized.replace(wheel)
 
 
 def main() -> None:
@@ -58,14 +91,30 @@ def main() -> None:
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--openssl-include", type=Path)
     parser.add_argument("--openssl-lib", type=Path)
+    parser.add_argument("--openssl-static-library", type=Path)
     args = parser.parse_args()
+
+    if args.openssl_static_library and not args.openssl_static_library.is_file():
+        raise FileNotFoundError("Pinned OpenSSL static library is missing.")
 
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="lifeledger-sqlcipher3-") as directory:
         work = Path(directory)
+        current_cflags = os.environ.get("CFLAGS", "")
+        os.environ["CFLAGS"] = (
+            f"{current_cflags} "
+            f"-ffile-prefix-map={work}=/build/lifeledger-sqlcipher3 "
+            f"-fmacro-prefix-map={work}=/build/lifeledger-sqlcipher3"
+        ).strip()
         package = _download_source(work)
-        _prepare_source(package, args.amalgamation.resolve())
+        _prepare_source(
+            package,
+            args.amalgamation.resolve(),
+            args.openssl_static_library.resolve()
+            if args.openssl_static_library
+            else None,
+        )
         licenses = output / "licenses"
         licenses.mkdir(exist_ok=True)
         shutil.copyfile(package / "LICENSE", licenses / "sqlcipher3-LICENSE.txt")
@@ -97,6 +146,7 @@ def main() -> None:
         wheels = list(output.glob(f"sqlcipher3-{SQLCIPHER3_VERSION}-*.whl"))
         if len(wheels) != 1:
             raise RuntimeError("Building the pinned SQLCipher DB-API wheel failed.")
+        _normalize_wheel(wheels[0])
         _checked_run(
             [
                 sys.executable,
@@ -119,8 +169,12 @@ connection.execute("PRAGMA key = \"x'1111111111111111111111111111111111111111111
 version = connection.execute("PRAGMA cipher_version").fetchone()
 status = connection.execute("PRAGMA cipher_status").fetchone()
 options = {row[0] for row in connection.execute("PRAGMA compile_options")}
-if version != ("4.17.0 community",) or status != ("1",) or "TEMP_STORE=2" not in options:
+provider = connection.execute("PRAGMA cipher_provider").fetchone()
+provider_version = connection.execute("PRAGMA cipher_provider_version").fetchone()
+if version != ("4.17.0 community",) or status != ("1",) or not {"TEMP_STORE=2", "TEMP_STORE=3"} & options:
     raise SystemExit("The SQLCipher DB-API extension failed its pinned-engine smoke test.")
+if provider != ("openssl",) or not provider_version or not provider_version[0].startswith("OpenSSL 3.0.13"):
+    raise SystemExit("The SQLCipher DB-API extension failed its pinned crypto-provider smoke test.")
 connection.execute("CREATE TABLE probe(value TEXT)")
 connection.execute("INSERT INTO probe VALUES ('synthetic')")
 if connection.execute("SELECT value FROM probe").fetchone() != ("synthetic",):
