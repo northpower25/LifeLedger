@@ -6,7 +6,7 @@ Bekannte Abweichungen dürfen nicht als Expected Failure festgeschrieben werden.
 
 | Sicherheitsfall | Konkreter Test | Aktuelles Ergebnis | Gate |
 | --- | --- | --- | --- |
-| Ungültige/abgelaufene Session | `backend/tests/test_api.py::test_sqlcipher_diagnostic_requires_an_authenticated_session`, `test_session_touch_uses_inactivity_timeout_without_refresh_token` | `BLOCKED` | Erfordert SQLCipher |
+| Ungültige/abgelaufene Session | `backend/tests/test_api.py::test_sqlcipher_diagnostic_requires_an_authenticated_session`, `test_session_touch_uses_inactivity_timeout_without_refresh_token`, `test_expired_session_is_rejected_and_removed_from_protected_routes` | `BLOCKED` | Fehlende Credentials, Touch-Lifecycle und gealterter Bearer-Token sind getrennt; Ausführung erfordert SQLCipher |
 | TOTP-Replay / paralleler Verbrauch | `backend/tests/test_identity_store.py::test_totp_state_is_independent_and_replay_protected`, `test_concurrent_totp_consumption_and_write_failure` | `BLOCKED` | Erfordert SQLCipher |
 | Passkey-Challenge wiederverwendet oder Kontext falsch | `backend/tests/test_passkey_challenge.py`, `test_passkey_verification.py` | `PASS` (10 relevante Tests) | verfügbar |
 | MFA-/Faktor-Bypass | `backend/tests/test_identity_store.py::test_passkey_policy_is_persisted_and_totp_cannot_bypass_it`, `test_api.py::test_passkey_policy_cannot_be_bypassed_by_totp_for_restore` | `BLOCKED` | SQLCipher |
@@ -26,14 +26,20 @@ Bekannte Abweichungen dürfen nicht als Expected Failure festgeschrieben werden.
 
 ## Security Finding
 
-**SF-DEL003-001 – Tauri-API-Validierung benötigt stärkere String-Klassifizierung.**
-Die vorhandene Rust-Validierung blockiert Methoden außerhalb GET/POST/PUT/DELETE,
-Pfadbestandteile mit `..` und beliebige Query-Strings. Der aktuelle Testumfang
-charakterisiert jedoch keine kodierte Traversierung, Fragmente,
-malformierte Prozentkodierung oder Header-Steuerzeichen. Dieses negative Verhalten
-wird nicht als erwünscht festgeschrieben. Empfehlung: Nach der Baseline in einem
-separaten Produkt-PR reproduzierbare Negativtests und eine engere URL-Validierung
-ergänzen. Keine Produktänderung erfolgt in DEL-003.
+**SF-DEL003-001 – Tauri-IPC-Testlücke, kein nachgewiesener Host-/Scheme-Bruch.**
+Die Rust-Validierung akzeptiert ausschließlich Pfade mit Präfix `/api/v1/`,
+Methoden GET/POST/PUT/DELETE und nur die Coverage-Query; die Anfrage wird an
+einen gepinnten `https://127.0.0.1:<port>`-Client angehängt und verwendet
+keinen vom WebView wählbaren Host. Request-Authorization erlaubt nur das
+Präfix `Bearer ` und lehnt ASCII-Steuerzeichen ab. Damit ist im Review kein
+SSRF-, Host- oder Header-Injection-Pfad nachweisbar.
+
+Die Unit-Abdeckung charakterisiert jedoch kodierte Traversierung, Fragmente,
+malformierte Prozentkodierung und die resultierende `reqwest`-URL-Boundary
+nicht. Das ist ein P2-Testgap, kein als Regression erwünschtes Verhalten.
+Empfehlung: Tests in einem separaten, produktionsnahen Tauri-/reqwest-PR
+ergänzen und unerwartet akzeptierte Eingaben dort technisch entscheiden.
+Keine Produktänderung erfolgt in DEL-003.
 
 **SF-DEL003-002 – API-Contract-Sicht ist nicht Runtime-Sicht.**
 Der statische Contract-Check kann nicht beweisen, dass Sicherheitsdependencies

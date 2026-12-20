@@ -15,6 +15,7 @@
 | Tauri Rust Unit auf Linux | glib/webkit/pkg-config Systembibliotheken | nein | `BLOCKED` vor Teststart | CI-Image/Entwicklungsumgebung |
 | Marmot Host | MDK Pin `64d29df981a28d20c9280ecf49edb779ec225d73`, Odin, OpenSSL-Native | nein | `BLOCKED` | bestehendes Windows-Workflow |
 | Reale 2-Geräte-Windows-Sync | zwei isolierte Windows-Instanzen, LocalRelay/Netz, MFA | nein | `BLOCKED` | manueller E2E-Gate |
+| Kombinierter DEL-003/DEL-004-Lauf | konfliktfrei zusammengeführter Integrationscommit aus #36 und #37 | nein | `BLOCKED` als nachgelagertes Gate | #37 ist offen; README/pyproject-Konflikt muss kontrolliert gelöst werden |
 
 ## Ausführliche Blockerursachen
 
@@ -26,3 +27,7 @@
   und `build.sh`.
 - Windows: Linux-Ausführung; zwei reine DPAPI-Tests wurden korrekt
   übersprungen, keine Windows-Hardwaresemantik wurde behauptet.
+- PR #37 liefert SQLCipher 4.17.0, `sqlcipher3` 0.6.3, PyYAML im Lock und
+  angepasste Linux-/Windows-CI. Diese Evidenz wird weder in #36 noch in den
+  DEL-003-Testergebnissen vorweggenommen. Ein gemeinsamer Lauf am gemeinsamen
+  Integrations-HEAD ist erforderlich, nachdem #37 reviewt/freigegeben wurde.

@@ -7,10 +7,15 @@ eingecheckten OpenAPI-Artefakte und Frontend-Quellen. Es ändert keine API-Datei
 Der Check prüft:
 
 1. JSON und YAML sind inhaltlich identisch.
-2. 21 eingefrorene Contract-Pfade mit 27 Slice-Operationen und ihren Methoden
-   sind vorhanden.
-3. Geschützte Medical-/Backup-Operationen deklarieren `HTTPBearer`.
-4. Recovery bleibt bewusst eine Recovery-Operation ohne bestehende Session.
+2. Der kanonische SHA-256-Fingerabdruck des **gesamten** OpenAPI-Dokuments ist
+   unverändert. Dadurch werden auch Request-/Response-Modelle, Komponenten,
+   Statuscodes und Fehlerantworten statisch festgehalten.
+3. 21 explizit repräsentative Contract-Pfade mit 27 Slice-Operationen und ihren
+   Methoden sind separat benannt; der Vollfingerabdruck deckt alle 108 Pfade
+   und 121 Operationen des eingecheckten Contracts ab.
+4. Geschützte Medical-/Backup-Operationen sowie Owner-Lock deklarieren
+   `HTTPBearer`; Owner-Status, Unlock und Backup-Recovery bleiben bewusst
+   öffentlich.
 5. Statisch erkennbare `api(...)`-Pfade des Frontends existieren im Contract.
    Für statische Pfade werden zudem die Request-Methoden aus `RequestInit`
    geprüft. Dynamische Pfad-Hilfsfunktionen werden bewusst als Warnung
@@ -28,6 +33,8 @@ Der zugehörige Test ist
 | JSON/YAML-Parität | `PASS` | `check_openapi_pair` in `backend/scripts/check_functional_baseline.py` |
 | Frontend-Pfadmenge | `PASS` | `check_frontend_paths` |
 | Bearer-Semantik repräsentativer geschützter Routen | `PASS` | `check_contract` |
+| Owner-Lock-Bearer und explizit öffentliche Owner-/Recovery-Operationen | `PASS` | `check_contract` |
+| Gesamter OpenAPI-Fingerprint mit Schemas, Status- und Fehlerantworten | `PASS` | `check_openapi_fingerprint` |
 | Öffentliche Recovery-Semantik | `PASS` | `POST /api/v1/backup/recover` bleibt ohne Bearer-Sicherheitsanforderung |
 | FastAPI-Runtime vs. OpenAPI-Dateien | `BLOCKED` | vorhandener `test_api.py::test_checked_in_openapi_contract_matches_fastapi` benötigt SQLCipher |
 | Alt-/Neu-Client-Kompatibilitätsmatrix | `BLOCKED` | keine produktive zweite Clientversion im Scope |

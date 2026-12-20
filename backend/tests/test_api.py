@@ -3310,6 +3310,24 @@ def test_session_touch_uses_inactivity_timeout_without_refresh_token(tmp_path):
     assert token
 
 
+def test_expired_session_is_rejected_and_removed_from_protected_routes(tmp_path):
+    database = tmp_path / "lifeledger.sqlite3"
+    app = create_app(database, dev_api=True)
+    token = app.state.sessions.issue("synthetic-owner", b"synthetic-key")
+    session = app.state.sessions._sessions[token]
+    session.expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+
+    with TestClient(app) as client:
+        client.headers["Authorization"] = f"Bearer {token}"
+        status_response = client.get("/api/v1/owner/session/status")
+        protected_response = client.post("/api/v1/system/sqlcipher-test")
+
+    assert status_response.status_code == 401
+    assert status_response.json()["detail"] == "session_expired"
+    assert protected_response.status_code == 401
+    assert token not in app.state.sessions._sessions
+
+
 def test_windows_first_setup_uses_recovery_secret_as_wrapper(tmp_path):
     client = TestClient(create_app(tmp_path / "lifeledger.sqlite3", dev_api=True))
     setup = client.post("/api/v1/owner/setup/windows", json={"display_name": "Synthetic Owner"})

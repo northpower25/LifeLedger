@@ -46,8 +46,11 @@ Versicherungs-, Dokument- oder Schlüsselwerte sind ausgeschlossen.
 - Vite/TypeScript-Build: `PASS`, mit bestehender Bundle-Größenwarnung.
 - 58 datenbankunabhängige Backend-Tests: `PASS`.
 - 2 Windows-DPAPI-Tests: `SKIP` mit explizitem Grund.
-- 7 neue DEL-003-Contract-/Fixture-Tests: `PASS`.
-- Statische OpenAPI-JSON/YAML- und Frontend-Client-Pfadprüfung: `PASS`.
+- 15 neue DEL-003-Contract-/Fixture-/Mutationstestfälle: `PASS`.
+- Ein neuer DB-abhängiger Security-Regressionstest erzwingt die Ablehnung und
+  Entfernung eines abgelaufenen Bearer-Tokens; Ausführung verbleibt bei DEL-004.
+- Statische OpenAPI-Vollfingerabdruck-, JSON/YAML- und
+  Frontend-Client-Pfad-/Methodenprüfung: `PASS`.
 
 ## Offen und blockierend
 
@@ -62,6 +65,11 @@ Versicherungs-, Dokument- oder Schlüsselwerte sind ausgeschlossen.
 - Der lokale Tauri-Cargo-Lauf scheiterte vor den Tests an fehlendem
   `glib-2.0`/`pkg-config`; selbst nach Einrichtung wären Windows-Pfade darauf
   nicht nachgewiesen.
+
+Ein kontrollierter Testoverlay mit PR #37 erreichte für den kombinierten
+Backend-Stand `323 passed, 5 skipped, 0 failed`. Das ist kein gemeinsamer
+Git-Integrationscommit; der commitbezogene gemeinsame Lauf bleibt ein
+nachgelagertes Gate.
 
 Die vollständige Ergebnislage und die exakten Befehle stehen in
 `test-execution-report.md`.

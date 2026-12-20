@@ -17,7 +17,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["httpx>=0.27,<1", "pytest>=8,<9"]
+test = [
+  "httpx>=0.27,<1",
+  "PyYAML>=6,<7",
+  "pytest>=8,<9",
+]
 package = ["pyinstaller>=6.10,<7"]
 
 [project.scripts]
@@ -33,9 +37,11 @@ lifeledger = ["schema.sql", "migrations/*.sql"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
+  "sqlcipher: tests requiring the pinned SQLCipher build",
   "unit: deterministic isolated unit tests",
   "contract: API and artifact compatibility tests",
   "security_negative: fail-closed and tamper regression tests",
+  "backup_restore: encrypted backup and restore tests",
   "storage: encrypted storage characterization",
   "backup: backup and restore characterization",
   "sync: pairing and synchronization characterization",

@@ -6,6 +6,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import ast
+import base64
+import uuid
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -53,11 +57,20 @@ FIXTURE_SHA256 = {
     "sync-event.json": "466cba9bd995702e87159c0fd76312c01de0f662fe446209fecc0998f14a5d1e",
 }
 
+OPENAPI_CANONICAL_SHA256 = (
+    "ef0178e2362e3cf88ade35d89c1979382b75cacb8b4b2b9aa5accdd561532ee2"
+)
+
+PUBLIC_REQUIRED_OPERATIONS = {
+    ("/api/v1/owner/status", "get"),
+    ("/api/v1/owner/unlock", "post"),
+    ("/api/v1/backup/recover", "post"),
+}
+
 REQUIRED_SECURITY_OPERATIONS = {
     path
     for path in REQUIRED_OPERATIONS
-    if not path.startswith("/api/v1/owner/")
-    and path != "/api/v1/backup/recover"
+    if path not in {path for path, _ in PUBLIC_REQUIRED_OPERATIONS}
 }
 
 API_CALL = re.compile(
@@ -72,6 +85,16 @@ API_DYNAMIC_CALL = re.compile(
 
 def _load_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def canonical_sha256(value: Any) -> str:
+    serialized = json.dumps(
+        value,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    return hashlib.sha256(serialized).hexdigest()
 
 
 def _contract_paths(openapi: dict[str, Any]) -> dict[str, set[str]]:
@@ -143,6 +166,12 @@ def _frontend_method(call: str) -> str:
 
 def check_contract(openapi: dict[str, Any]) -> list[str]:
     errors: list[str] = []
+    if openapi.get("openapi") != "3.1.0":
+        errors.append(f"unexpected OpenAPI version: {openapi.get('openapi')}")
+    if openapi.get("info", {}).get("version") != "1.0.0":
+        errors.append(
+            f"unexpected API version: {openapi.get('info', {}).get('version')}"
+        )
     paths = _contract_paths(openapi)
     for path, required_methods in REQUIRED_OPERATIONS.items():
         operations = paths.get(path)
@@ -152,6 +181,22 @@ def check_contract(openapi: dict[str, Any]) -> list[str]:
         missing = required_methods - operations
         if missing:
             errors.append(f"missing operations for {path}: {sorted(missing)}")
+
+    operation_ids: dict[str, list[str]] = {}
+    for path, operations in openapi.get("paths", {}).items():
+        for method, operation in operations.items():
+            if method not in {"get", "post", "put", "delete"}:
+                continue
+            operation_id = operation.get("operationId")
+            if operation_id:
+                operation_ids.setdefault(operation_id, []).append(
+                    f"{method.upper()} {path}"
+                )
+    for operation_id, locations in operation_ids.items():
+        if len(locations) > 1:
+            errors.append(
+                f"duplicate operationId {operation_id}: {sorted(locations)}"
+            )
 
     security_schemes = openapi.get("components", {}).get("securitySchemes", {})
     bearer_scheme = security_schemes.get("HTTPBearer")
@@ -163,18 +208,36 @@ def check_contract(openapi: dict[str, Any]) -> list[str]:
         errors.append("HTTPBearer must be an HTTP bearer security scheme")
     for path in REQUIRED_SECURITY_OPERATIONS:
         for method in REQUIRED_OPERATIONS[path]:
+            if (path, method) in PUBLIC_REQUIRED_OPERATIONS:
+                continue
             operation = openapi["paths"].get(path, {}).get(method, {})
             if operation.get("security") != [{"HTTPBearer": []}]:
                 errors.append(f"{method.upper()} {path} is not bearer-protected")
-    recovery = openapi["paths"]["/api/v1/backup/recover"]["post"]
     global_security = openapi.get("security")
-    if global_security and recovery.get("security") != []:
-        errors.append(
-            "POST /api/v1/backup/recover needs an explicit public override"
-        )
-    elif not global_security and recovery.get("security") is not None:
-        errors.append("POST /api/v1/backup/recover must remain unauthenticated for recovery")
+    for path, method in PUBLIC_REQUIRED_OPERATIONS:
+        operation = openapi.get("paths", {}).get(path, {}).get(method)
+        if operation is None:
+            errors.append(f"missing public operation: {method.upper()} {path}")
+            continue
+        if global_security and operation.get("security") != []:
+            errors.append(
+                f"{method.upper()} {path} needs an explicit public override"
+            )
+        elif not global_security and operation.get("security") is not None:
+            errors.append(
+                f"{method.upper()} {path} must remain unauthenticated"
+            )
     return errors
+
+
+def check_openapi_fingerprint(openapi: dict[str, Any]) -> list[str]:
+    actual = canonical_sha256(openapi)
+    if actual != OPENAPI_CANONICAL_SHA256:
+        return [
+            "OpenAPI canonical fingerprint changed: "
+            f"expected {OPENAPI_CANONICAL_SHA256}, got {actual}"
+        ]
+    return []
 
 
 def check_openapi_pair(openapi: dict[str, Any]) -> list[str]:
@@ -240,9 +303,24 @@ def unresolved_frontend_calls() -> list[str]:
 
 
 def check_fixtures() -> list[str]:
-    errors: list[str] = []
     requirements = _load_json(REQUIREMENTS_PATH)
-    entries = requirements["requirements"]
+    errors = check_requirements(requirements["requirements"])
+    for fixture in sorted(FIXTURE_ROOT.glob("*.json")):
+        if fixture.name != "requirements.json":
+            expected_hash = FIXTURE_SHA256.get(fixture.name)
+            if expected_hash is None:
+                errors.append(f"{fixture.name}: missing fixed SHA-256")
+            else:
+                errors.extend(check_fixture_sha256(fixture, expected_hash))
+            try:
+                validate_fixture(fixture.stem, _load_json(fixture))
+            except (TypeError, ValueError) as error:
+                errors.append(f"{fixture.name}: {error}")
+    return errors
+
+
+def check_requirements(entries: list[dict[str, Any]]) -> list[str]:
+    errors: list[str] = []
     ids = [entry["id"] for entry in entries]
     expected = {
         *(f"BASE-{number:03}" for number in range(1, 14)),
@@ -256,6 +334,43 @@ def check_fixtures() -> list[str]:
             f"unexpected={sorted(set(ids) - expected)}"
         )
     for entry in entries:
+        required_fields = {
+            "function",
+            "implementation_paths",
+            "existing_tests",
+            "new_test_or_gap",
+            "test_levels",
+            "domain_owner",
+            "runtime",
+            "result",
+            "blocker",
+            "preservation_gate",
+        }
+        missing_fields = required_fields - entry.keys()
+        if missing_fields:
+            errors.append(
+                f"{entry.get('id', '<missing>')}: missing fields "
+                f"{sorted(missing_fields)}"
+            )
+        for key in (
+            "function",
+            "new_test_or_gap",
+            "domain_owner",
+            "runtime",
+            "blocker",
+            "preservation_gate",
+        ):
+            if key == "blocker" and entry.get("result") == "PASS":
+                continue
+            if not isinstance(entry.get(key), str) or not entry.get(key).strip():
+                errors.append(f"{entry.get('id', '<missing>')}: empty {key}")
+        if (
+            not isinstance(entry.get("test_levels"), list)
+            or not entry.get("test_levels")
+        ):
+            errors.append(f"{entry.get('id', '<missing>')}: empty test_levels")
+        if entry.get("result") == "BLOCKED" and not entry.get("blocker", "").strip():
+            errors.append(f"{entry.get('id', '<missing>')}: BLOCKED needs a blocker")
         if entry["result"] not in {"PASS", "FAIL", "SKIP", "BLOCKED"}:
             errors.append(f"{entry['id']}: invalid result {entry['result']}")
         for key in ("implementation_paths", "existing_tests"):
@@ -263,18 +378,48 @@ def check_fixtures() -> list[str]:
                 path = value.split("::", 1)[0]
                 if not (REPOSITORY / path).exists():
                     errors.append(f"{entry['id']}: missing {key} path {path}")
-    for fixture in sorted(FIXTURE_ROOT.glob("*.json")):
-        if fixture.name != "requirements.json":
-            expected_hash = FIXTURE_SHA256.get(fixture.name)
-            if expected_hash is None:
-                errors.append(f"{fixture.name}: missing fixed SHA-256")
-            elif hashlib.sha256(fixture.read_bytes()).hexdigest() != expected_hash:
-                errors.append(f"{fixture.name}: golden fixture hash changed")
-            try:
-                validate_fixture(fixture.stem, _load_json(fixture))
-            except (TypeError, ValueError) as error:
-                errors.append(f"{fixture.name}: {error}")
+                elif "::" in value and path.endswith(".py"):
+                    test_names = python_test_names(REPOSITORY / path)
+                    selector = value.split("::", 1)[1]
+                    if selector not in test_names:
+                        errors.append(
+                            f"{entry['id']}: unknown pytest selector {value}"
+                        )
+        allowed_levels = {
+            "documented",
+            "static",
+            "unit",
+            "contract",
+            "integration",
+            "native",
+            "device_e2e",
+        }
+        unknown_levels = set(entry.get("test_levels", [])) - allowed_levels
+        if unknown_levels:
+            errors.append(
+                f"{entry['id']}: unknown test levels {sorted(unknown_levels)}"
+            )
     return errors
+
+
+def python_test_names(path: Path) -> set[str]:
+    names: set[str] = set()
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if node.name.startswith("test_"):
+                names.add(node.name)
+    return names
+
+
+def check_fixture_sha256(path: Path, expected_sha256: str) -> list[str]:
+    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    if actual != expected_sha256:
+        return [
+            f"{path.name}: golden fixture hash changed: "
+            f"expected {expected_sha256}, got {actual}"
+        ]
+    return []
 
 
 def validate_fixture(name: str, fixture: dict[str, Any]) -> None:
@@ -312,6 +457,25 @@ def validate_fixture(name: str, fixture: dict[str, Any]) -> None:
     missing = required_fields[name] - fixture.keys()
     if missing:
         raise ValueError(f"missing fields: {sorted(missing)}")
+    if name == "patient":
+        date.fromisoformat(fixture["birth_date"])
+        if fixture["gender"] not in {"unknown", "male", "female", "other"}:
+            raise ValueError("invalid patient gender")
+        if not isinstance(fixture["current_name"], str) or not fixture[
+            "current_name"
+        ].strip():
+            raise ValueError("invalid patient name")
+        if not isinstance(fixture["previous_names"], list) or not all(
+            isinstance(value, str) for value in fixture["previous_names"]
+        ):
+            raise ValueError("invalid previous patient names")
+    if name == "medication-statement":
+        uuid.UUID(fixture["patient_id"])
+        datetime.fromisoformat(fixture["effective_datetime"])
+        if not isinstance(fixture["medication_text"], str) or not fixture[
+            "medication_text"
+        ].strip():
+            raise ValueError("invalid medication text")
     if name == "coverage":
         resource = fixture["resource"]
         if (
@@ -319,15 +483,28 @@ def validate_fixture(name: str, fixture: dict[str, Any]) -> None:
             or resource.get("beneficiary", {}).get("reference") is None
         ):
             raise ValueError("coverage must be FHIR-shaped and patient-linked")
+        reference = resource["beneficiary"]["reference"]
+        if not reference.startswith("Patient/"):
+            raise ValueError("coverage beneficiary must reference a Patient")
+        uuid.UUID(reference.removeprefix("Patient/"))
     if name == "document-reference":
         if fixture["content_type"] not in {"text/plain", "application/pdf", "image/png"}:
             raise ValueError("unsupported synthetic document MIME type")
+        uuid.UUID(fixture["patient_id"])
+        decoded = base64.b64decode(fixture["content_base64"], validate=True)
+        if not decoded or len(decoded) > 1024:
+            raise ValueError("document fixture content is empty or too large")
+    if name == "sync-event":
+        from lifeledger.causal_patient_event import canonical_event
+
+        canonical_event(fixture)
 
 
 def main() -> int:
     openapi = _load_json(OPENAPI_PATH)
     errors = [
         *check_contract(openapi),
+        *check_openapi_fingerprint(openapi),
         *check_openapi_pair(openapi),
         *check_frontend_paths(openapi),
         *check_fixtures(),

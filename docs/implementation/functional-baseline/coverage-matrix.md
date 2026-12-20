@@ -5,6 +5,14 @@ Die maschinenlesbare Quelle ist
 beziehen sich auf die tatsächlichen Läufe in `test-execution-report.md`; ein
 vorhandener Test ist nicht automatisch ein `PASS`.
 
+`test_levels` nennt die vorhandenen oder geforderten Nachweisebenen. Die
+zulässigen Ebenen sind `documented`, `static`, `unit`, `contract`,
+`integration`, `native` und `device_e2e`; ihr Auftreten ist kein
+Erfolgsclaim. Der `result`, `blocker` und `preservation_gate` derselben Zeile
+bestimmen den tatsächlichen Freigabestand. `new_test_or_gap` benennt immer
+entweder eine DEL-003-Erweiterung oder die verbleibende Lücke; `domain_owner`
+verankert die spätere Verantwortung.
+
 | ID | Funktion | Implementierung | Bestehender Nachweis | Neuer/erweiterter Nachweis | Laufzeit | Ergebnis | Fehler/Blocker | Preservation-Gate |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | BASE-001 | React/Tauri Shell und Journeys | `frontend-desktop/src/App.tsx` | `frontend-desktop/tests/journey.test.tsx` | DEL-003-Ausführung | Node/Vitest; Windows native separat | PASS | Windows-IPC offen | teilweise |
@@ -40,3 +48,41 @@ vorhandener Test ist nicht automatisch ein `PASS`.
 | PRES-018 | Secret/Health Canary Scans | App/Nostr | Diagnostics Redaction | – | platform-wide | BLOCKED | plattformweite Senken fehlen | offen |
 | PRES-019 | Restore Killpoints preserve active state | App/Backup | Interrupted Replace/Recovery | – | SQLCipher | BLOCKED | Killpoints nicht ausgeführt | offen |
 | PRES-020 | P0 Trace + positive/negative/replay | Requirement Manifest | vorhandene P0 suites | Matrix-Existenz-/Pfadtest | Python/static | PASS | keine Produkt-P0-Änderung in DEL-003 | erfüllt für diesen PR |
+
+## Owner- und Nachweisstufen
+
+| ID | Zukünftiger Domain Owner | Erfasste Testebenen | Neuer Test / expliziter Gap |
+| --- | --- | --- | --- |
+| BASE-001 | App Host / module registry UI | documented, unit, integration | Desktop-Journeys ausgeführt; Windows-IPC bleibt Gap. |
+| BASE-002 | Platform API | documented, static, contract | Statischer API/Client-Check; Sidecar-Runtime ist DEL-004-Gate. |
+| BASE-003 | Storage / Key Broker | documented, unit, integration | Reine Crypto/Blob-Checks; gepinnte SQLCipher-Ausführung Gap. |
+| BASE-004 | Identity Service | documented, integration | Vorhandene Owner-/Sessiontests; Runtime benötigt SQLCipher. |
+| BASE-005 | Identity / Step-up | documented, unit, integration, native | Passkey-Unit ausgeführt; Hello/DPAPI Gap. |
+| BASE-006 | VitaFabric | documented, static, integration | Medizin-Fachdaten-Fixtures; CRUD/FHIR-Runtime Gap. |
+| BASE-007 | Policy / Identity / Platform Audit | documented, integration | Negativmatrix; DB-Fail-Closed-Lauf Gap. |
+| BASE-008 | Storage / Backup | documented, unit, integration | Desktop PASS; Backend-Integrity/Killpoints Gap. |
+| BASE-009 | Domain Sync | documented, unit, integration | Event-Fixture/Unit; persistierter Store Gap. |
+| BASE-010 | Internal Device Sync / Messenger adapters | documented, unit, integration, native, device_e2e | Ebenen strikt getrennt; MDK/Windows/2-Geräte Gap. |
+| BASE-011 | Internal Device Sync | documented, integration | Vorhandene FULL/NEW_ONLY-Tests; Ausführung Gap. |
+| BASE-012 | API Owner | documented, static, contract, integration | Vollfingerprint und Clientcheck; FastAPI-Runtime Gap. |
+| BASE-013 | Release / Service Lifecycle | documented, native | Aktueller Windows-/Installer-Nachweis Gap. |
+| PRES-001 | Identity / Step-up | documented, unit, integration, native | Replay-/Sessionmatrix; DB/Windows Gap. |
+| PRES-002 | Policy / Platform Audit | documented, integration | Fail-Closed-Matrix; Runtime Gap. |
+| PRES-003 | VitaFabric / API Owner | documented, static, contract, integration | Statischer Contract; medizinische Runtime Gap. |
+| PRES-004 | VitaFabric / Document owner | documented, unit, integration | MIME/Viewer/Blob PASS im verfügbaren Umfang. |
+| PRES-005 | Storage / Backup | documented, unit, integration, native | Atomare Killpoints inventarisiert; DB/Power-Loss Gap. |
+| PRES-006 | Storage / Key Broker | documented, integration, native | SQLCipher- und Windows-Gate Gap. |
+| PRES-007 | Internal Device Sync | documented, integration | Device-bound/FULL-Tests; DB-Ausführung Gap. |
+| PRES-008 | Domain Sync | documented, unit, integration | Causal Unit PASS; persistierter Replay Gap. |
+| PRES-009 | Internal Device Sync | documented, integration, native, device_e2e | Pairingmatrix; MDK/Windows/2-Geräte Gap. |
+| PRES-010 | LifeLedger / Local Runtime | documented, integration | Vollständiger Offline-Integrationstest bleibt Gap. |
+| PRES-011 | Test Architecture / Quality | documented, unit, contract | Versionierte Hash-Fixtures und Mutationstests. |
+| PRES-012 | Desktop / Release Lifecycle | documented, unit, native | Frontend von Windows-Lifecycle strikt getrennt. |
+| PRES-013 | API Owner / Client owners | documented, static, contract | OpenAPI/Client statisch; Alt-/Neu-Client-Runtime Gap. |
+| PRES-014 | Client owners / UX | documented, unit, integration | DST/A11y/Responsive Gap. |
+| PRES-015 | Internal Device Sync / Messenger / Relay | documented | Vollständige Cross-Account-/Role-Isolation Gap. |
+| PRES-016 | Document Safe / VitaFabric | documented | Document Safe nicht implementiert; Gap. |
+| PRES-017 | Module Host / Plugin Runtime | documented | Feindlicher WASM-Host nicht implementiert; Gap. |
+| PRES-018 | Platform Security / Observability | documented, integration | Fokussierte Redaction; plattformweiter Canary-Scan Gap. |
+| PRES-019 | Storage / Backup / Security | documented, integration, native | Killpoints inventarisiert; Runtime/Power-Loss Gap. |
+| PRES-020 | Test Architecture / Quality | documented, static, contract | Vollständige 33-ID-Trace und Selektor-/Metadatenprüfung. |
