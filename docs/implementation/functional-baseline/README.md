@@ -2,16 +2,16 @@
 
 Status: `BASELINE_PARTIALLY_VERIFIED`
 
-Dieser Ordner ist der nachvollziehbare Nachweis für DEL-003. Er friert die
-bestehende Slice-Implementierung am Quellstand
-`bf4086d1c3cd9570668aa58a4320cc204887c356` ein. Referenz der historischen
-Functional Baseline ist
-`09c65c3a88a30924a990571317997f622f5be816`.
+Dieser Ordner ist der nachvollziehbare Nachweis für DEL-003. Referenz der
+historischen Functional Baseline ist
+`09c65c3a88a30924a990571317997f622f5be816`. Die integrierte Prüfung basiert
+auf `main` `5cde22bdc8d232f6ac73a587a55d196ac42f5a4c` einschließlich
+DEL-004 und dem Integrationscommit
+`1a8aac4d308825a5a4153f52bd530c44328832fc`.
 
-`BASELINE_VERIFIED` wird ausdrücklich nicht vergeben: Die gepinnte
-SQLCipher-Umgebung, Windows-native Tests und der externe MDK-Workspace fehlen
-in der ausgeführten Umgebung. Fehlende Umgebungsnachweise bleiben `BLOCKED`
-und werden nicht als erfolgreiche Tests gezählt.
+`BASELINE_VERIFIED` wird ausdrücklich nicht vergeben: Windows-native Tests,
+der externe MDK-Workspace und reale Zwei-Geräte-E2E fehlen weiterhin. Die
+verwendete SQLCipher-Umgebung ist dagegen gepinnt und aktuell verifiziert.
 
 ## Artefakte
 
@@ -39,6 +39,6 @@ npm test
 npm run build
 ```
 
-DB-abhängige Läufe erfordern die von DEL-004 bereitzustellende gepinnte
+DB-abhängige Läufe verwenden die von DEL-004 bereitgestellte gepinnte
 SQLCipher-4.17.0-Umgebung. Windows und Marmot/MLS verlangen die jeweils
 dokumentierten Referenzumgebungen.

@@ -1,6 +1,7 @@
 {
   "baseline_commit": "09c65c3a88a30924a990571317997f622f5be816",
-  "current_commit": "bf4086d1c3cd9570668aa58a4320cc204887c356",
+  "main_commit": "5cde22bdc8d232f6ac73a587a55d196ac42f5a4c",
+  "current_commit": "1a8aac4d308825a5a4153f52bd530c44328832fc",
   "requirements": [
     {
       "id": "BASE-001",
@@ -24,9 +25,9 @@
       "test_levels": ["documented", "static", "contract"],
       "domain_owner": "Platform API",
       "runtime": "Python 3.12 with pinned SQLCipher driver",
-      "result": "BLOCKED",
-      "blocker": "sqlcipher3 is absent; DEL-004 owns the pinned clean environment.",
-      "preservation_gate": "OPEN"
+      "result": "PASS",
+      "blocker": "Linux FastAPI runtime passed with pinned SQLCipher; packaged Windows IPC remains BASE-013/PRES-012.",
+      "preservation_gate": "MET on Linux; Windows packaged gate open"
     },
     {
       "id": "BASE-003",
@@ -37,9 +38,9 @@
       "test_levels": ["documented", "unit", "integration"],
       "domain_owner": "Storage / Key Broker",
       "runtime": "Python plus pinned SQLCipher 4.17.0",
-      "result": "BLOCKED",
-      "blocker": "Pure crypto/blob tests pass; pinned engine and DB suite cannot collect without sqlcipher3.",
-      "preservation_gate": "OPEN"
+      "result": "PASS",
+      "blocker": "Pinned Linux SQLCipher, secure temp, wrong-key and tamper suites pass; Windows native key wrapper remains separate.",
+      "preservation_gate": "MET on Linux; native Windows key gate open"
     },
     {
       "id": "BASE-004",
@@ -50,9 +51,9 @@
       "test_levels": ["documented", "integration"],
       "domain_owner": "Identity Service",
       "runtime": "Python with SQLCipher",
-      "result": "BLOCKED",
-      "blocker": "Database-backed session journey requires sqlcipher3.",
-      "preservation_gate": "OPEN"
+      "result": "PASS",
+      "blocker": "Owner, lock/unlock, expiry and session lifecycle passed in the pinned Linux suite.",
+      "preservation_gate": "MET on Linux"
     },
     {
       "id": "BASE-005",
@@ -64,7 +65,7 @@
       "domain_owner": "Identity / Step-up",
       "runtime": "Python; Windows and DPAPI for native evidence",
       "result": "BLOCKED",
-      "blocker": "Cryptographic unit tests pass; Windows DPAPI and DB-backed Windows login are unavailable.",
+      "blocker": "TOTP/passkey and simulated Windows login passed; real Windows Hello/DPAPI remains unavailable.",
       "preservation_gate": "OPEN"
     },
     {
@@ -76,9 +77,9 @@
       "test_levels": ["documented", "static", "integration"],
       "domain_owner": "VitaFabric",
       "runtime": "Python with SQLCipher",
-      "result": "BLOCKED",
-      "blocker": "DB-backed medical CRUD and import/export cannot collect without sqlcipher3.",
-      "preservation_gate": "OPEN"
+      "result": "PASS",
+      "blocker": "Medical CRUD, FHIR import/export, timeline and reference tests passed in pinned Linux environment.",
+      "preservation_gate": "MET on Linux"
     },
     {
       "id": "BASE-007",
@@ -89,9 +90,9 @@
       "test_levels": ["documented", "integration"],
       "domain_owner": "Policy / Identity / Platform Audit",
       "runtime": "Python with SQLCipher",
-      "result": "BLOCKED",
-      "blocker": "Foreground and background fail-closed suites require the database environment.",
-      "preservation_gate": "OPEN"
+      "result": "PASS",
+      "blocker": "Foreground/background consent, capability, audit rollback and outbox suites passed on pinned Linux.",
+      "preservation_gate": "MET on Linux"
     },
     {
       "id": "BASE-008",
@@ -102,9 +103,9 @@
       "test_levels": ["documented", "unit", "integration"],
       "domain_owner": "Storage / Backup",
       "runtime": "Python with SQLCipher; Node",
-      "result": "BLOCKED",
-      "blocker": "Desktop backup tests pass, but backup/restore DB integrity requires DEL-004.",
-      "preservation_gate": "OPEN"
+      "result": "PASS",
+      "blocker": "Backup/restore/replace/recovery, blob integrity and killpoints passed on pinned Linux; Windows dialog/installer remains separate.",
+      "preservation_gate": "MET on Linux; Windows lifecycle gate open"
     },
     {
       "id": "BASE-009",
@@ -115,9 +116,9 @@
       "test_levels": ["documented", "unit", "integration"],
       "domain_owner": "Domain Sync",
       "runtime": "Python; SQLCipher for persisted store",
-      "result": "BLOCKED",
-      "blocker": "Canonical/signature unit tests pass; persisted gap/replay/projection tests require SQLCipher.",
-      "preservation_gate": "OPEN"
+      "result": "PASS",
+      "blocker": "Canonical, persisted gap/replay/projection, collision and quarantine tests passed on pinned Linux.",
+      "preservation_gate": "MET on Linux"
     },
     {
       "id": "BASE-010",
@@ -129,7 +130,7 @@
       "domain_owner": "Internal Device Sync / Messenger adapters",
       "runtime": "Python SQLCipher, frontend Node, and pinned MDK workspace",
       "result": "BLOCKED",
-      "blocker": "Frontend tests pass; backend SQLCipher and external MDK host evidence are blocked.",
+      "blocker": "Backend and frontend tests pass; external MDK/Rust and real Windows device E2E remain blocked.",
       "preservation_gate": "OPEN"
     },
     {
@@ -141,9 +142,9 @@
       "test_levels": ["documented", "integration"],
       "domain_owner": "Internal Device Sync",
       "runtime": "Python with SQLCipher",
-      "result": "BLOCKED",
-      "blocker": "Persistence-dependent import suites cannot collect without sqlcipher3.",
-      "preservation_gate": "OPEN"
+      "result": "PASS",
+      "blocker": "FULL/NEW_ONLY persistence, targeting and idempotency tests passed on pinned Linux.",
+      "preservation_gate": "MET for backend testclient"
     },
     {
       "id": "BASE-012",
@@ -154,9 +155,9 @@
       "test_levels": ["documented", "static", "contract", "integration"],
       "domain_owner": "API Owner",
       "runtime": "Python; stdlib-only artifact check plus SQLCipher runtime generation",
-      "result": "BLOCKED",
-      "blocker": "Static artifact/client check passes; FastAPI-vs-artifact runtime check requires sqlcipher3.",
-      "preservation_gate": "OPEN"
+      "result": "PASS",
+      "blocker": "Static artifact/client checks and FastAPI-vs-checked-in OpenAPI runtime test passed.",
+      "preservation_gate": "MET at current v1 contract"
     },
     {
       "id": "BASE-013",
@@ -181,7 +182,7 @@
       "domain_owner": "Identity / Step-up",
       "runtime": "Python SQLCipher and Windows native",
       "result": "BLOCKED",
-      "blocker": "Pure passkey tests pass; DB and native Windows gates remain blocked.",
+      "blocker": "Linux DB-backed owner/session/MFA tests pass; real Windows Hello/DPAPI remains blocked.",
       "preservation_gate": "OPEN"
     },
     {
@@ -193,9 +194,9 @@
       "test_levels": ["documented", "integration"],
       "domain_owner": "Policy / Platform Audit",
       "runtime": "Python with SQLCipher",
-      "result": "BLOCKED",
-      "blocker": "Fail-closed integration suites require the database environment.",
-      "preservation_gate": "OPEN"
+      "result": "PASS",
+      "blocker": "Fail-closed consent/capability/audit/outbox integration suites passed on pinned Linux.",
+      "preservation_gate": "MET on Linux"
     },
     {
       "id": "PRES-003",
@@ -206,9 +207,9 @@
       "test_levels": ["documented", "static", "contract", "integration"],
       "domain_owner": "VitaFabric / API Owner",
       "runtime": "Python with SQLCipher plus static contract",
-      "result": "BLOCKED",
-      "blocker": "Static contract path evidence passes; runtime response semantics remain blocked.",
-      "preservation_gate": "OPEN"
+      "result": "PASS",
+      "blocker": "Static client compatibility and medical runtime/response semantics passed on pinned Linux.",
+      "preservation_gate": "MET at current v1"
     },
     {
       "id": "PRES-004",
@@ -232,9 +233,9 @@
       "test_levels": ["documented", "unit", "integration", "native"],
       "domain_owner": "Storage / Backup",
       "runtime": "Python with SQLCipher",
-      "result": "BLOCKED",
-      "blocker": "Desktop non-overwrite tests pass; atomic restore killpoints require DEL-004.",
-      "preservation_gate": "OPEN"
+      "result": "PASS",
+      "blocker": "Streaming backup, atomic restore/replace/recovery and desktop non-overwrite suites pass; power-loss hardware remains separate.",
+      "preservation_gate": "MET for available software killpoints"
     },
     {
       "id": "PRES-006",
@@ -246,7 +247,7 @@
       "domain_owner": "Storage / Key Broker",
       "runtime": "Pinned SQLCipher and Windows DPAPI",
       "result": "BLOCKED",
-      "blocker": "DEL-004 and Windows are unavailable.",
+      "blocker": "Pinned Linux SQLCipher/temp/wrong-key/tamper gates pass; real Windows DPAPI remains blocked.",
       "preservation_gate": "OPEN"
     },
     {
@@ -258,9 +259,9 @@
       "test_levels": ["documented", "integration"],
       "domain_owner": "Internal Device Sync",
       "runtime": "Python with SQLCipher",
-      "result": "BLOCKED",
-      "blocker": "Sync integration suite requires sqlcipher3.",
-      "preservation_gate": "OPEN"
+      "result": "PASS",
+      "blocker": "Consent, capability, device targeting and FULL/NEW_ONLY backend suites passed on pinned Linux.",
+      "preservation_gate": "MET for backend testclient"
     },
     {
       "id": "PRES-008",
@@ -271,9 +272,9 @@
       "test_levels": ["documented", "unit", "integration"],
       "domain_owner": "Domain Sync",
       "runtime": "Python; persisted store requires SQLCipher",
-      "result": "BLOCKED",
-      "blocker": "Event-level characterization passes; persisted store tests are blocked.",
-      "preservation_gate": "OPEN"
+      "result": "PASS",
+      "blocker": "Canonical event and persisted replay/dedupe/gap/collision/quarantine suites passed.",
+      "preservation_gate": "MET for causal backend"
     },
     {
       "id": "PRES-009",
@@ -285,7 +286,7 @@
       "domain_owner": "Internal Device Sync",
       "runtime": "Python with SQLCipher and pinned MDK for real host",
       "result": "BLOCKED",
-      "blocker": "Backend and external MDK evidence are unavailable.",
+      "blocker": "Backend pairing/recovery/epoch tests pass; external MDK and real two-Windows-device E2E remain unavailable.",
       "preservation_gate": "OPEN"
     },
     {
@@ -297,9 +298,9 @@
       "test_levels": ["documented", "integration"],
       "domain_owner": "LifeLedger / Local Runtime",
       "runtime": "Python with SQLCipher and disconnected desktop",
-      "result": "BLOCKED",
-      "blocker": "Offline integration suite requires sqlcipher3 and desktop runtime.",
-      "preservation_gate": "OPEN"
+      "result": "PASS",
+      "blocker": "Backend offline CRUD/backup journey and desktop journey tests pass; fully disconnected native Windows remains separate.",
+      "preservation_gate": "MET for available offline software paths"
     },
     {
       "id": "PRES-011",
@@ -337,7 +338,7 @@
       "domain_owner": "API Owner / Client owners",
       "runtime": "Static contract check; FastAPI generation requires SQLCipher",
       "result": "BLOCKED",
-      "blocker": "Static client-path compatibility passes; old/new client and runtime diff remain open.",
+      "blocker": "Static/full fingerprint and FastAPI runtime parity pass; old/new client matrix remains open in DEL-010.",
       "preservation_gate": "OPEN"
     },
     {
@@ -415,7 +416,7 @@
       "domain_owner": "Storage / Backup / Security",
       "runtime": "Python with SQLCipher",
       "result": "BLOCKED",
-      "blocker": "Killpoint tests are present but not runnable without DEL-004.",
+      "blocker": "Software replace/recovery killpoints pass on pinned Linux; domain rotation/power-loss remains outside the current slice.",
       "preservation_gate": "OPEN"
     },
     {
@@ -428,7 +429,7 @@
       "domain_owner": "Test Architecture / Quality",
       "runtime": "Python static trace check",
       "result": "PASS",
-      "blocker": "No P0 product code is changed by DEL-003.",
+      "blocker": "No P0 product code changed; full pinned Linux suite and focused security markers pass.",
       "preservation_gate": "MET for this test-only PR"
     }
   ]

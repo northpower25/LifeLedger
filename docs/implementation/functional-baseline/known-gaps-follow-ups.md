@@ -1,11 +1,9 @@
 # Known Gaps und Folgeaufträge
 
-1. **DEL-004 – SQLCipher/CI-Reproduzierbarkeit**: Pin, Build, Installation
-   und Linux-/Windows-Clean-Run für `sqlcipher3`, CLI, Temp/Journale/WAL sowie
-   die vollständige Backend-Suite. PR #37 stellt diese Infrastruktur vor, ist
-   aber nicht Teil von #36. Beide Branches haben kontrolliert zu lösende
-   Änderungen in `backend/README.md` und `backend/pyproject.toml`; kein
-   gemeinsamer Integrationscommit oder gemeinsamer Lauf ist behauptet.
+1. **DEL-004 – SQLCipher/CI-Reproduzierbarkeit**: PR #37 ist in `main`.
+   Linux-Pin, Build, Preflight und vollständige Backend-Suite wurden am
+   Integrationscommit `1a8aac4` erfolgreich ausgeführt. Der Windows-CI-/Native-
+   Nachweis bleibt als separater Plattformgate offen.
 2. **DEL-010 – API-Kompatibilität**: Runtime-OpenAPI-Diff, bewusste
    Versionsverhandlung, Breaking-Policy und Old-/New-Client-Matrix.
 3. **Windows-native Referenz**: Hello/WebAuthn, DPAPI, Tauri-IPC, Installer,
@@ -32,11 +30,10 @@ Keiner dieser Punkte rechtfertigt eine stillschweigende Änderung der
 Produktsemantik. Security- oder Verhaltensfehler werden über einen separaten,
 reviewpflichtigen Folgeauftrag behoben.
 
-## Nachgelagerter DEL-004-Integrationsschritt
+## Abgeschlossener DEL-004-Integrationsschritt
 
-Erforderlich ist nach Freigabe von PR #37 ein kontrollierter Integrationscommit,
-der die Testmarker, PyYAML-Abhängigkeit und Backend-README-Inhalte beider PRs
-zusammenführt. Auf diesem eindeutig identifizierten Commit sind mindestens
-DEL-003-Baselinecheck, vollständige SQLCipher-Backend-Suite und die getrennten
-Windows-/Marmot-Gates auszuführen. Automatisches Mergen oder Cherry-Picking aus
-#37 wurde für DEL-003 nicht durchgeführt.
+PR #37 wurde kontrolliert per Merge-Commit
+`1a8aac4d308825a5a4153f52bd530c44328832fc` integriert. Nur README und
+pyproject-Konflikte wurden gelöst; DEL-004-Sicherheits- und Builddateien
+blieben unverändert. DEL-003-Check und vollständige SQLCipher-Suite liefen am
+gemeinsamen Commit grün. Windows- und Marmot-Gates bleiben davon getrennt.

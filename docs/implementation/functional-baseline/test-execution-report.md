@@ -1,99 +1,107 @@
-# Test Execution Report
+# Final Integration Test Execution Report
 
-Ausgangs-HEAD: `bf4086d1c3cd9570668aa58a4320cc204887c356`
-Plattform: Linux, Python 3.12.3, Node 26.13.1, npm 11.20.0, Rust 1.100.1.
+## Commit- und Laufidentität
 
-| Kommando | Ergebnis | Tatsächlicher Umfang |
-| --- | --- | --- |
-| `PYTHONPATH=backend python backend/scripts/check_functional_baseline.py` | `PASS` | 21 Contract-Pfade mit 27 Operationen, JSON/YAML, statische Frontendpfade/-methoden, 33 Requirements, 5 Golden-Fixtures; dynamische Client-Hilfsaufrufe werden als Warnungen ausgewiesen |
-| `PYTHONPATH=backend python -m pytest backend/tests/test_functional_baseline.py -q` | `PASS` | 15 Contract-/Fixture-/Mutation-/Negativtests |
-| `cd frontend-desktop && npm ci --no-audit --no-fund && npm test && npm run build` | `PASS` | 12 Node-Tests, 62 Vitest-Tests, TypeScript und Vite-Build |
-| reine Backend-Subset-Suite (neun Dateien, siehe unten) | `PASS`/`SKIP` | 58 `PASS`, 2 Windows-DPAPI-`SKIP`, 17 bekannte fido2-Warnings |
-| `PYTHONPATH=backend python -m pytest backend/tests -q` | `BLOCKED` | Acht Collection-Errors wegen fehlendem `sqlcipher3`; keine vollständige Suite ausgeführt |
-| `cargo test --manifest-path frontend-desktop/src-tauri/Cargo.toml --quiet` | `BLOCKED` | Build stoppt vor Tests, weil `glib-2.0`/pkg-config fehlt |
-| Marmot `backend/marmot-host/build.sh <mdk> test` | `BLOCKED` | kein gepinnter externer MDK-Workspace verfügbar |
-| PR #35 `windows-build-nostr / build` | `CANCELLED` | vorhandener GitHub Actions-Lauf; kein aktueller erfolgreicher Windows-Nachweis |
+| Feld | Wert |
+| --- | --- |
+| Ursprünglicher PR-#36-HEAD | `73a1f5d66d0a94b31e12d2a1c87d7c29ed04b603` |
+| Ausgangsbase | `bf4086d1c3cd9570668aa58a4320cc204887c356` |
+| Aktueller `main`-HEAD / DEL-004-Merge | `5cde22bdc8d232f6ac73a587a55d196ac42f5a4c` |
+| PR-#37-HEAD im Merge | `cb7daa3b1416b136fc015a8bc601bed7d5b9abf7` |
+| Integrationsmethode | `git merge --no-ff origin/main` |
+| Integrationscommit | `1a8aac4d308825a5a4153f52bd530c44328832fc` |
+| Plattform | Linux x86-64, Python 3.12.3, Node 26.13.1, npm 11.20.0, Rust 1.100.1 |
+| SQLCipher | 4.17.0 community / SQLite 3.53.3 / `sqlcipher3` 0.6.3 |
+| Crypto | OpenSSL 3.0.13, statisch im Linux-Binding |
 
-## Erfolgreiches Backend-Subset
+Nur `backend/README.md` und `backend/pyproject.toml` hatten Textüberschneidungen.
+Aufgelöst wurden ausschließlich die DEL-003-Dokumentation und zusätzlichen
+Testabhängigkeiten/-marker. `setuptools==80.9.0`, Lockfiles, SQLCipher-/OpenSSL-
+Pins, Driver, Preflight, Buildscripts und DEL-004-Workflows blieben unverändert.
+
+## SQLCipher-Umgebung
 
 ```sh
-PYTHONPATH=backend python -m pytest -q \
-  backend/tests/test_crypto.py \
-  backend/tests/test_passkey_verification.py \
-  backend/tests/test_passkey_challenge.py \
-  backend/tests/test_hello_challenge.py \
-  backend/tests/test_document_blobs.py \
-  backend/tests/test_windows_key_wrapper.py \
-  backend/tests/test_causal_patient_event.py \
-  backend/tests/test_causal_graph.py \
-  backend/tests/test_causal_device_identity.py
+python -m venv /tmp/lifeledger-final-integration-venv
+.../python -m pip install --require-hashes \
+  --requirement backend/requirements-build.lock.txt
+.../python backend/scripts/build_sqlcipher_linux.py \
+  --output /tmp/lifeledger-final-integration-sqlcipher
+.../python -m pip install --require-hashes \
+  --requirement backend/requirements-test.lock.txt
+.../python -m pip install --no-deps --no-build-isolation \
+  --editable "./backend[test]"
 ```
 
-Ergebnis: `58 passed, 2 skipped`. Die beiden Skips sind ausschließlich:
+Preflight:
 
-- `test_windows_key_wrapper.py`: Requires Windows DPAPI.
-- `test_causal_device_identity.py`: requires real Windows DPAPI.
-
-## Vollständiger Backend-Blocker
-
-```text
-ModuleNotFoundError: No module named 'sqlcipher3'
+```sh
+LIFELEDGER_SQLCIPHER_CLI=/tmp/lifeledger-final-integration-sqlcipher/sqlite3 \
+LIFELEDGER_SQLCIPHER_BUILD_INVENTORY=/tmp/lifeledger-final-integration-sqlcipher/build-inventory.json \
+PYTHONPATH=backend \
+.../python backend/scripts/sqlcipher_preflight.py \
+  --output /tmp/lifeledger-final-preflight.json
 ```
 
-Betroffen sind die Collection-Importe von API, Causal Store, Identity Store,
-Nostr Sync, SQLCipher Storage, Backup und Windows Login. Dieser Befund wird
-DEL-004 zugeordnet. Testdateien wurden nicht entfernt, übersprungen oder als
-Expected Failure markiert.
+Ergebnis: `ENVIRONMENT_VERIFIED`, `cipher_status=1`, `TEMP_STORE=2`,
+SQLCipher 4.17.0, SQLite 3.53.3, Binding 0.6.3, OpenSSL 3.0.13. Binding und
+CLI stimmen mit der Build-Inventory überein; es gibt keinen Standard-SQLite-
+Fallback.
 
-## Reviewer-Mutationsproben
+## Backend- und Baseline-Läufe
 
-Die 15 DEL-003-Testfälle enthalten isolierte In-Memory-/Tempdir-Mutationen. Sie
-weisen nach, dass entferntes `HTTP`-Operationselement, unpassendes Bearer-Schema,
-falsche Owner-Lock-Security, geändertes OpenAPI-Modell, geänderter Fixture-Hash,
-fehlender Domain-Owner und nicht existierender pytest-Selektor zu konkreten
-Fehlern führen. Die Mutationen verändern weder die eingecheckte OpenAPI noch
-Produktdaten oder Verträge.
+| Kommando/Gruppierung | Ergebnis | Dauer |
+| --- | --- | --- |
+| vollständige Suite: `python -m pytest backend/tests -q` | `323 passed, 5 skipped, 0 failed, 0 errors` | 329,12 s |
+| SQLCipher/Security/Backup Marker | `46 passed, 282 deselected, 0 failed` | 9,27 s |
+| Nostr/Causal fokussiert | `100 passed, 0 failed` | 177,90 s |
+| `pytest backend/tests/test_functional_baseline.py -q` | `15 passed` | 8,66 s |
+| `PYTHONPATH=backend python backend/scripts/check_functional_baseline.py` | PASS: 21 Pfade, 27 repräsentative Operationen, 33 Requirements, Vollcontract-Fingerprint | 0,00 s im CI-Timing nicht separat gemessen |
 
-## CI-Status von PR #35
+Die fünf Linux-Skips sind ausschließlich:
 
-Zum Ausgangszeitpunkt war PR #35 gemergt. Die Jobs `bootstrap` liefen erfolgreich.
-`windows-build-nostr / build` endete `CANCELLED` und liefert daher keinen
-Windows-Baseline-Nachweis.
+- Python- und packaged-Sidecar-TLS-Tests: Windows DPAPI;
+- reale Windows Device Identity: Windows DPAPI;
+- Windows Identity Store Protection: Windows DPAPI;
+- Windows Key Wrapper Roundtrip: Windows DPAPI.
 
-## DEL-004 / PR #37
+Sie werden nicht als Linux-Funktionserfolg bewertet. Im Integrationslauf gab
+es keine Collection Errors und keine ungeklärten Skips.
 
-PR #37 ist am Referenzzeitpunkt offen und nicht Teil des geprüften #36-HEADs.
-Sein dokumentierter Arbeitsstand liefert lokal 307 bestandene und 5
-Windows-DPAPI-/Sidecar-Skips im gepinnten Linux-Setup; dieser Lauf wurde nicht
-als DEL-003-Ergebnis übernommen. Beide PRs ändern `backend/README.md` und
-`backend/pyproject.toml`; `git merge-tree` weist dort Konflikte aus. Deshalb ist
-ein nachgelagerter, kontrollierter Integrationscommit mit erneutem
-DEL-003-Contractlauf und vollständiger Backend-Suite erforderlich. Windows
-und Marmot bleiben auch nach DEL-004 eigene Gates.
+## Frontend und Rust
 
-### Kontrollierter DEL-003/DEL-004-Overlay-Lauf
-
-Ohne Merge oder Cherry-Pick wurde ein temporärer Detached-Worktree am
-PR-37-HEAD `cb7daa3b1416b136fc015a8bc601bed7d5b9abf7` verwendet. In diesen
-Worktree wurden nur die DEL-003-Testdateien, Fixtures, der Baseline-Checker
-und der neue Session-Expiry-Test kopiert. `backend/README.md`,
-`backend/pyproject.toml` sowie Produkt- und CI-Dateien von PR #37 blieben im
-PR-37-Stand; die Markerdefinitionen von PR #36 wurden im Overlay deshalb
-nicht übernommen.
+```sh
+cd frontend-desktop
+npm ci --no-audit --no-fund
+npm test
+npm run build
+```
 
 Ergebnis:
 
-- Linux SQLCipher-Preflight: `ENVIRONMENT_VERIFIED`;
-- Baselinechecker + 15 Baselinefälle + Session-Expiry-Test:
-  `16 passed`;
-- vollständige Backend-Suite:
-  `323 passed, 5 skipped, 0 failed, 0 errors`, Dauer `331,61 s`;
-- die fünf Skips waren unverändert Windows-DPAPI-/packaged-Sidecar-Fälle;
-- Pytest meldete nur Overlay-bedingte `UnknownMarkWarning` für PR-36-Marker,
-  weil der absichtlich konfliktbehaftete `pyproject.toml`-Text nicht
-  zusammengeführt wurde. Der finale PR-36-Branch registriert diese Marker.
+- Node: `12 passed, 0 failed`;
+- Vitest: `62 passed, 0 failed`;
+- TypeScript/Vite: PASS, bestehende Bundle-Größenwarnung.
 
-Das ist ein kontrollierter Kompatibilitätsnachweis, aber ausdrücklich kein
-Git-Integrationscommit. Nach Freigabe und kontrollierter Auflösung der
-README-/pyproject-Konflikte muss derselbe vollständige Lauf am tatsächlichen
-gemeinsamen Commit wiederholt werden.
+Der Rust-Lauf
+`cargo test --manifest-path frontend-desktop/src-tauri/Cargo.toml --quiet`
+blieb vor Teststart wegen fehlendem Linux-Systempaket `glib-2.0/pkg-config`
+`BLOCKED`. Er belegt weder Windows Hello/DPAPI noch Installer-/Sidecar-E2E.
+
+## Fehlende Plattformgates
+
+- Windows-DPAPI/Hello und Hardware: `BLOCKED`;
+- Windows Tauri/Sidecar/Installer: `BLOCKED` lokal;
+- Rust/Marmot mit gepinntem MDK: `BLOCKED` lokal;
+- reales Zwei-Windows-Geräte-E2E: `BLOCKED`;
+- Swap/Pagefile/Power-Loss/Crash Dump: separater OS-/Hardware-Nachweis;
+- PRES-015/PRES-016/PRES-017/PRES-018: zukünftige Plattformgates oder
+  unvollständige plattformweite Evidenz.
+
+## Vergleiche
+
+Der frühere Kontrolloverlay meldete `323/5`; dieser aktuelle Integrationslauf
+bestätigt dieselbe Testmenge am echten gemeinsamen Commit. `action_required`,
+`not_run`, `cancelled`, `skipped` und `pending` werden nicht als erfolgreiche
+CI-Ausführung gezählt. GitHub-Run-IDs des finalen Integrations-HEADs werden im
+PR-Review-Kommentar nach dessen Push festgehalten.

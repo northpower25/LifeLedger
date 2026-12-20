@@ -36,14 +36,15 @@ Der zugehörige Test ist
 | Owner-Lock-Bearer und explizit öffentliche Owner-/Recovery-Operationen | `PASS` | `check_contract` |
 | Gesamter OpenAPI-Fingerprint mit Schemas, Status- und Fehlerantworten | `PASS` | `check_openapi_fingerprint` |
 | Öffentliche Recovery-Semantik | `PASS` | `POST /api/v1/backup/recover` bleibt ohne Bearer-Sicherheitsanforderung |
-| FastAPI-Runtime vs. OpenAPI-Dateien | `BLOCKED` | vorhandener `test_api.py::test_checked_in_openapi_contract_matches_fastapi` benötigt SQLCipher |
+| FastAPI-Runtime vs. OpenAPI-Dateien | `PASS` | `test_api.py::test_checked_in_openapi_contract_matches_fastapi` in gepinnter Vollsuite grün |
 | Alt-/Neu-Client-Kompatibilitätsmatrix | `BLOCKED` | keine produktive zweite Clientversion im Scope |
 | Breaking-Diff gegen eine genehmigte Vorgängerversion | `BLOCKED` | diese Baseline friert den aktuellen Stand ein; eine Versionsdiff-Policy ist Folgearbeit DEL-010 |
 
 ## Einordnung
 
-Ein erfolgreicher statischer Check ist kein Lauf des FastAPI-Schemas. Die
-eingecheckte v1-Runtime-Parität bleibt deshalb als offenes Gate dokumentiert,
-bis DEL-004 einen reproduzierbaren Backend-Lauf ermöglicht. Es wurden keine
-Routen, Schemas, Statuscodes oder Fehlerantworten geändert, um den Check grün
-zu machen.
+Ein erfolgreicher statischer Check bleibt kein Ersatz für einen
+FastAPI-Runtime-Lauf. Am aktuellen Integrationscommit wurden daher sowohl
+der statische Check als auch
+`test_api.py::test_checked_in_openapi_contract_matches_fastapi` im gepinnten
+Backend-Lauf ausgeführt. Es wurden keine Routen, Schemas, Statuscodes oder
+Fehlerantworten geändert, um den Check grün zu machen.
