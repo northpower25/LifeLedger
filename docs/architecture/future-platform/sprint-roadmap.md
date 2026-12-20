@@ -325,3 +325,24 @@ access-control and failure cases explicit; measurements use named hardware;
 all internal links valid; status facts separated from assumptions/proposals;
 no security policy is downgraded for timing/performance; changes are reviewed
 by the responsible human owner; no release approval is implied.
+
+## 6. Platform 2.0 consolidation adjustment
+
+This documentation-only proposal refines, but does not cancel, S-026–S-040:
+
+| Consolidation work | Existing sprint | New dependency/gate |
+| --- | --- | --- |
+| ADR-0008 and PIM contract review | S-026/S-028/S-031 | Owner/Security/Privacy review; no PIM implementation before acceptance |
+| Threat model and process boundaries | S-027/S-029 | independent Security review before plugin/privileged/service code |
+| key/backup decision package | S-028/S-033 | resolves Contract conflict before any store migration |
+| PIM implementation facades | S-031/S-033/S-038 | depends on contracts, baseline and version policy |
+| collaboration and sharing | S-028/S-033/S-037 | depends on key epoch, invitation and offline merge decisions |
+| Nostr role separation | S-037 | device sync and account Messenger are independent products |
+| storage/cloud adapter | S-033/S-037 | ciphertext-only metadata and provider-loss proof |
+| API compatibility | S-031/S-033/S-039 | generated diff and old/new client matrix |
+| release evidence (`DEL-012`) | S-040 | human security/restore/platform approvals |
+
+The preferred PIM implementation sequence is Contacts -> Calendar -> Tasks,
+with a domain-only facade before UI changes. This order is a proposal and may
+be changed by Owner review without changing the service ownership decision
+documented in ADR-0008.

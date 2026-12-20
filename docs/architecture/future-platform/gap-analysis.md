@@ -63,3 +63,25 @@ relay/recovery → `GAP-19/20/21/23` update/test/quality/performance gates.
 This is not a strict serial plan: independent spec review, accessibility
 research and performance baselines may proceed in parallel, but implementation
 of a dependent protected flow must wait for its own contract and gate.
+
+## Platform 2.0 consolidation mapping
+
+The Platform 2.0 handoff introduces the stable `GAP-P2-*` register without
+replacing the historical `GAP-*` rows above.
+
+| Gap-P2 ID | Consolidation evidence | Remaining status |
+| --- | --- | --- |
+| `GAP-P2-001` | proposed [ADR-0008](../../../adr/0008-proposed-shared-personal-information-services.md) | Owner/Security/Privacy acceptance open |
+| `GAP-P2-002` | three PIM draft contracts and capability matrices | no accepted schema/OpenAPI |
+| `GAP-P2-003` | [Collaboration and Sharing Model](collaboration-and-sharing-model.md) | key-envelope/protocol/profile open |
+| `GAP-P2-004` | `DEL-004` plan in [Transition Roadmap](architecture-transition-roadmap.md) | reproducible SQLCipher baseline still missing |
+| `GAP-P2-005` | [Threat Model Proposal](threat-model-proposal.md) | independent Security review open |
+| `GAP-P2-006` | [Identity and Cryptographic Domains](identity-and-cryptographic-domains.md) | Single-DEK conflict remains P0 |
+| `GAP-P2-007/008` | [Nostr/Marmot Role Separation](nostr-marmot-role-separation.md) | multi-account/MLS/interop/relay proof missing |
+| `GAP-P2-009` | [API Compatibility Proposal](api-compatibility-proposal.md) | tooling/EOL and Owner approval open |
+| `GAP-P2-010` | DEL-003 plan and [Preservation Matrix](slice-functional-preservation-matrix.md) | baseline artifacts not frozen in this PR |
+| `GAP-P2-011` | [Module Framework](app-and-service-module-framework.md) | WASM spike and runtime proof absent |
+| `GAP-P2-013/014` | [Storage/Cloud/NAS Model](storage-and-cloud-adapter-model.md) | Document and provider-owner decisions open |
+
+All rows above remain proposed documentation. They do not close an
+implementation or security gap merely by adding a file.

@@ -81,3 +81,31 @@ claim.
 - No local, system or cloud network service is mandatory for the local core.
 - The current Status does not meet full platform readiness or release gates.
 - Internal Markdown link validation remains a required final check.
+
+## 5. Platform 2.0 requirement traceability additions
+
+| Req ID | Requirement | Component | Reference | Security/privacy boundary | Proposed phase | Acceptance | Status | Open decision |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `RQ-P2-01` | Contacts/Calendar/Tasks are independent services; Office is UI | PIM | ADR-0008/DEL-001 | domain owner | A/E | Office cannot create schema/store/key policy | `PROPOSED` | Owner acceptance |
+| `RQ-P2-02` | field/object capability and cross-domain dereference | PIM | three draft contracts | target-domain reauthorization | E/F | denied field/count/reference escalation tests | `DRAFT` | capability vocabulary |
+| `RQ-P2-03` | invite/accept/revoke state machine | Collaboration | collaboration model | recipient/epoch | E/J | relation-only/replay/stale epoch denied | `PROPOSED` | key envelope |
+| `RQ-P2-04` | internal Sync/Messenger/Relay separated | Sync/Communication | role separation | key/account/service | H/L | cross-role key/store test fails closed | `PROPOSED` | protocol profile |
+| `RQ-P2-05` | external stores receive ciphertext only | Storage adapters | storage model | provider metadata | G | forbidden metadata scan and provider-loss test | `PROPOSED` | provider contract |
+| `RQ-P2-06` | Key domains selected without silent contract change | Key broker | identity/key package | domain AAD/recovery | D | cross-domain and old backup tests | `BLOCKED` | OAD-PLAT-007 |
+| `RQ-P2-07` | TCB/IPC/OS/service boundaries reviewed | Platform Host | threat model/boundary docs | TB-01..08 | C | every TM threat mapped to test/control | `PROPOSED` | Security owner |
+| `RQ-P2-08` | module/plugin interfaces are capability-bound | Module Host | module framework | untrusted execution | M | escape/DoS/unknown major denied | `PROPOSED` | WASM proof |
+| `RQ-P2-09` | API/schema/event/backup compatibility | API/clients | compatibility proposal | stale/old versions | E/K | generated breaking-diff and old/new matrix | `PROPOSED` | EOL/downgrade |
+| `RQ-P2-10` | function-preserving transition and synthetic fixtures | all | preservation matrix | active state/credentials | B-O | all PRES-001..020 mapped and runnable | `PROPOSED` | baseline/CI |
+
+## 6. PR validation record
+
+For this architecture proposal, validation is documentation-only. It must
+record:
+
+- all changed paths are Markdown documentation or specifications;
+- relative links resolve;
+- `Draft`, `Proposed` and `OPEN_DECISION` labels remain present;
+- no accepted contract or historical review is modified silently;
+- RFC-0020 remains an explicit unresolved collision;
+- handoff and preflight commit references are unchanged;
+- the Git diff contains no application, schema, crypto, sync or test code.

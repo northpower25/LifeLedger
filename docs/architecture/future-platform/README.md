@@ -30,6 +30,38 @@ QUESTION**, bis der vorgesehene Review sie akzeptiert.
    Sprints S-026 bis S-040 ohne Termine.
 7. [Readiness and Traceability](readiness-traceability.md) – messbare Gates,
    Tests und Requirement-to-Acceptance-Zuordnung.
+8. [Platform 2 Handoff](review/platform-2-agent-handoff.md) – verbindliche
+   Preflight-/Readiness- und Requirement-IDs.
+
+## Platform 2.0 consolidation package
+
+The following documents implement the `READY_WITH_CONDITIONS` documentation
+scope. Every item remains `DRAFT` or `PROPOSED`.
+
+1. [Platform Vision 2](platform-vision-2.md)
+2. [Platform and Service Boundaries](platform-service-boundaries.md)
+3. [Threat Model Proposal](threat-model-proposal.md)
+4. [Shared Personal Information Services](shared-personal-information-services.md)
+5. [Collaboration and Sharing Model](collaboration-and-sharing-model.md)
+6. [Identity and Cryptographic Domains](identity-and-cryptographic-domains.md)
+7. [Nostr/Marmot Role Separation](nostr-marmot-role-separation.md)
+8. [Storage and Cloud Adapter Model](storage-and-cloud-adapter-model.md)
+9. [App and Service Module Framework](app-and-service-module-framework.md)
+10. [API Compatibility Proposal](api-compatibility-proposal.md)
+11. [Slice Functional Preservation Matrix](slice-functional-preservation-matrix.md)
+12. [Architecture Transition Roadmap](architecture-transition-roadmap.md)
+13. Draft contracts:
+   [Contacts](../../../specifications/contracts/drafts/contacts-service-v1.md),
+   [Calendar](../../../specifications/contracts/drafts/calendar-service-v1.md),
+   [Tasks](../../../specifications/contracts/drafts/tasks-service-v1.md)
+14. Proposed [ADR-0008](../../../adr/0008-proposed-shared-personal-information-services.md)
+
+## Evidence delta from the preflight
+
+The only repository change between preflight
+`a5e75ccb317d50dfdf7ffd9f2e2df41dc0405868` and current handoff HEAD
+`adc016c4346c0d4fcdb15783584011e83b6759d5` was the addition of the handoff
+itself. No application, test, schema, contract or OpenAPI evidence changed.
 
 ## Statusbegriffe
 
