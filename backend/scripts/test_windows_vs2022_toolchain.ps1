@@ -100,6 +100,36 @@ Assert-Throws "missing vswhere.exe" {
         -VersionRange "[17.0,18.0)" -RequiredComponent $requiredComponent
 }
 
+$mockVswhere = Join-Path ([System.IO.Path]::GetTempPath()) ("vswhere-" + [guid]::NewGuid().ToString("N") + ".ps1")
+try {
+    @'
+$global:LASTEXITCODE = 0
+$candidate = @{
+    installationVersion = "17.14.1"
+    installationPath = "C:\VS\2022"
+    productId = "Microsoft.VisualStudio.Product.Enterprise"
+    isComplete = $true
+}
+if (($args -join " ") -match "(^| )-include packages( |$)") {
+    $candidate.packages = @(
+        @{ id = "Microsoft.VisualStudio.Component.VC.Tools.x86.x64" },
+        @{ id = "Microsoft.VisualStudio.Component.Windows11SDK.26100" }
+    )
+}
+ConvertTo-Json -InputObject @($candidate) -Depth 4
+'@ | Set-Content -LiteralPath $mockVswhere
+    $discovered = @(Get-LifeLedgerVs2022Installations -VsWherePath $mockVswhere `
+        -VersionRange "[17.0,18.0)" -RequiredComponent $requiredComponent)
+    Assert-Equal "discovery includes installed packages" 2 @($discovered[0].packages).Count
+    $selected = Select-LifeLedgerVs2022Installation -Installations $discovered `
+        -AllowedProductIds $allowedProducts -RequiredComponent $requiredComponent `
+        -WindowsSdkComponentPattern $sdkPattern
+    Assert-Equal "discovered installation is selectable" "17.14.1" $selected.installationVersion
+}
+finally {
+    Remove-Item -LiteralPath $mockVswhere -Force -ErrorAction SilentlyContinue
+}
+
 Assert-Throws "explicit invalid installation path" {
     Select-LifeLedgerVs2022Installation -Installations @($single) `
         -RequestedInstallationPath "C:\missing\Visual Studio\2022" `

@@ -91,6 +91,13 @@ commit has been successfully rerun yet, so `READY_TO_MERGE` is not supported.
 
 ## Visual Studio 2022 follow-up
 
+Run `50706430589`, job `156468357735`, failed before compilation because
+`vswhere` JSON omits installed packages unless `-include packages` is requested.
+The discovery command now requests them so the existing C++ and Windows SDK
+checks can run. The missing SQLCipher evidence artifacts were a consequence of
+the early failure. A successful Windows run is still required to verify the fix
+and subsequent build stages.
+
 The next run after the MSI correction, `50690333582`, exposed a separate
 toolchain-selection failure in both Windows jobs:
 

@@ -37,7 +37,7 @@ function Get-LifeLedgerVs2022Installations {
         throw "vswhere.exe was not found at '$VsWherePath'."
     }
 
-    $output = & $VsWherePath -all -products * -format json -utf8 `
+    $output = & $VsWherePath -all -products * -format json -utf8 -include packages `
         -version $VersionRange -requires $RequiredComponent
     if ($LASTEXITCODE -ne 0) {
         throw "vswhere.exe failed with exit code $LASTEXITCODE while searching for Visual Studio 2022."
