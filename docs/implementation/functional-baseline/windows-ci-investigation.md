@@ -88,3 +88,92 @@ pending workflow runs. A maintainer must then confirm both Windows jobs on
 The identified Windows Perl/MSI build defect has a scope-conforming fix and the
 DEL-003 characterization tests pass locally. No required check on the final
 commit has been successfully rerun yet, so `READY_TO_MERGE` is not supported.
+
+## Visual Studio 2022 follow-up
+
+The next run after the MSI correction, `50690333582`, exposed a separate
+toolchain-selection failure in both Windows jobs:
+
+| Job | Job ID | Result | Failed step |
+|---|---:|---|---|
+| windows-build-sqlcipher / build | 156423799532 | FAILURE | Build pinned SQLCipher 4.17.0 for Windows |
+| Windows Marmot integration / build | 156423799170 | FAILURE | Build pinned SQLCipher 4.17.0 for Windows |
+
+The runner log identifies the image as `windows-2025-vs2026`. The script used
+unscoped `vswhere.exe -latest`, selected the Visual Studio 2026 / major-version
+18 installation with the C++ component, and then rejected it with
+`Visual Studio 2022 was not selected.` The Marmot host build and tests had
+completed before the shared SQLCipher phase failed. The failure was therefore a
+toolchain-recognition/configuration error, not an MSVC compiler, SQLCipher
+native-build, product, or Marmot/MLS test failure.
+
+Fix commits:
+
+- `d378b0b fix(ci): select and initialize pinned VS2022 toolchain on Windows`
+- `659380e test(ci): require VS2022 tool paths on Windows`
+
+Changed files:
+
+- `backend/scripts/windows_vs2022_toolchain.ps1`
+- `backend/scripts/test_windows_vs2022_toolchain.ps1`
+- `backend/scripts/build_sqlcipher_windows.ps1`
+- `backend/toolchain/sqlcipher.json`
+- `.github/workflows/windows-installer.yml`
+
+The common workflow now uses explicit `windows-2022`. The manifest restricts
+the toolchain to major version 17 with `vswhere` range `[17.0,18.0)`, the
+x86/x64 C++ tools component, an installed Windows SDK component, and the
+Enterprise, Professional, Community, or Build Tools product IDs. Multiple
+matches are ordered by highest full version and then installation path.
+An optional `LIFELEDGER_VS2022_INSTALLATION_PATH` or script parameter is
+validated against the same constraints.
+
+The selected installation initializes its x64 environment through
+`VsDevCmd.bat`. The build then fails closed unless `cl.exe`, `link.exe`,
+`lib.exe`, and `nmake.exe` resolve, the MSVC and Windows SDK directories exist,
+and the developer environment reports Visual Studio 17 with x64 target
+architecture. No PATH fallback, MinGW, or VS 2026 fallback is accepted.
+
+Toolchain diagnostics are written before the native build to
+`lifeledger-windows-toolchain-diagnostic.json`, including the runner image,
+discovered/selected installations, MSVC/SDK values, resolved tool paths, and
+the primary error. The evidence inventory additionally records the selected
+installation, toolset, SDK, and executable paths. No pin, hash, DLL, temp-store,
+WAL/journal, or runtime-preflight gate was changed.
+
+Local validation:
+
+- PowerShell parser: PASS for helper, build script, and synthetic test script
+- Toolchain selection tests: 11 cases PASS
+- Functional baseline: 15 passed
+- SQLCipher preflight security tests: 18 passed
+- Baseline artifact consistency check: PASS
+- Secret scan: PASS
+- CodeQL Actions scan: 0 alerts
+- `git diff --check`: PASS
+
+The actual MSVC toolset and Windows SDK version remain an integration result to
+be taken from the Windows diagnostics; synthetic test versions are not reported
+as runner evidence.
+
+Runs generated for toolchain fix commit `659380e3adfb3be9f07e0e1d915b7cce0107ef2b`:
+
+- Windows offline slice: `50706225242`
+- Backend pinned SQLCipher: `50706225239` and `50706217551`
+- Repository checks: `50706225219` and `50706217560`
+
+All ended `action_required` before jobs were created. Consequently there is no
+Windows SQLCipher build, runtime preflight, native hash inventory, or Marmot
+integration result for the new toolchain logic yet. A maintainer must approve
+the pending workflows and both Windows jobs must complete successfully before
+an unrestricted merge recommendation is possible.
+
+## Updated final merge verdict
+
+`READY_WITH_DOCUMENTED_CONDITIONS`
+
+The VS2022 selection defect and the earlier MSI defect are corrected in the
+branch, but the required final Windows checks have not executed because of
+GitHub Actions approval gating. SQLCipher, Windows installer, Windows/Hello,
+and Marmot/MLS integration remain explicit required gates rather than being
+inferred from local tests.
