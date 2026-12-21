@@ -128,17 +128,18 @@ def _loaded_windows_modules(api: _WindowsApi | None = None) -> tuple[Path, ...]:
     while True:
         modules = (ctypes.c_void_p * capacity)()
         needed = ctypes.c_uint32()
-        if not api.enum_process_modules(
+        enumerated = api.enum_process_modules(
             process,
             modules,
             capacity * module_size,
             ctypes.byref(needed),
-        ):
+        )
+        if not enumerated and needed.value <= capacity * module_size:
             raise SqlcipherPreflightError(
                 "Loaded Windows modules could not be enumerated.",
                 winerror=_last_win32_error(),
             )
-        if needed.value <= capacity * module_size:
+        if enumerated and needed.value <= capacity * module_size:
             break
         required_capacity = (needed.value + module_size - 1) // module_size
         if required_capacity > maximum_capacity:

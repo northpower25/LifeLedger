@@ -258,7 +258,7 @@ def test_windows_module_enumeration_preserves_64_bit_handles_and_retries():
         calls.append((handle, capacity_bytes))
         if len(calls) == 1:
             needed._obj.value = 300 * preflight.ctypes.sizeof(c_void_p)
-            return 1
+            return 0
         needed._obj.value = len(paths) * preflight.ctypes.sizeof(c_void_p)
         for index, module in enumerate(paths):
             modules[index] = module
