@@ -20,7 +20,9 @@ DEFAULT_MANIFEST = BACKEND / "toolchain" / "sqlcipher.json"
 
 
 class SqlcipherPreflightError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, winerror: int | None = None):
+        super().__init__(message)
+        self.winerror = winerror
 
 
 @dataclass(frozen=True)
@@ -47,6 +49,13 @@ class RuntimeFacts:
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class _WindowsApi:
+    get_current_process: Any
+    enum_process_modules: Any
+    get_module_filename: Any
+
+
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as source:
@@ -62,33 +71,124 @@ def _single_value(database, pragma: str) -> str | None:
     return str(value[0])
 
 
-def _loaded_windows_modules() -> tuple[Path, ...]:
-    if os.name != "nt":
+def _last_win32_error() -> int | None:
+    get_last_error = getattr(ctypes, "get_last_error", None)
+    if get_last_error is None:
+        return None
+    error = int(get_last_error())
+    return error or None
+
+
+def _load_windows_api() -> _WindowsApi:
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    psapi = ctypes.WinDLL("psapi", use_last_error=True)  # type: ignore[attr-defined]
+
+    get_current_process = kernel32.GetCurrentProcess
+    get_current_process.argtypes = []
+    get_current_process.restype = ctypes.c_void_p
+
+    enum_process_modules = psapi.EnumProcessModules
+    enum_process_modules.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.c_uint32,
+        ctypes.POINTER(ctypes.c_uint32),
+    ]
+    enum_process_modules.restype = ctypes.c_int
+
+    get_module_filename = kernel32.GetModuleFileNameW
+    get_module_filename.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_wchar_p,
+        ctypes.c_uint32,
+    ]
+    get_module_filename.restype = ctypes.c_uint32
+
+    return _WindowsApi(
+        get_current_process=get_current_process,
+        enum_process_modules=enum_process_modules,
+        get_module_filename=get_module_filename,
+    )
+
+
+def _loaded_windows_modules(api: _WindowsApi | None = None) -> tuple[Path, ...]:
+    if api is None and os.name != "nt":
         return ()
-    process = ctypes.windll.kernel32.GetCurrentProcess()
-    module_size = ctypes.sizeof(ctypes.c_void_p)
-    capacity = 4096
-    modules = (ctypes.c_void_p * capacity)()
-    needed = ctypes.c_ulong()
-    if not ctypes.windll.psapi.EnumProcessModules(
-        process,
-        ctypes.byref(modules),
-        capacity * module_size,
-        ctypes.byref(needed),
-    ):
+    api = api or _load_windows_api()
+    process = api.get_current_process()
+    if not process:
         raise SqlcipherPreflightError(
-            "Loaded Windows modules could not be enumerated."
+            "The current Windows process handle could not be obtained.",
+            winerror=_last_win32_error(),
         )
-    count = min(needed.value // module_size, capacity)
+
+    module_size = ctypes.sizeof(ctypes.c_void_p)
+    capacity = 256
+    maximum_capacity = 1024 * 1024
+    while True:
+        modules = (ctypes.c_void_p * capacity)()
+        needed = ctypes.c_uint32()
+        enumerated = api.enum_process_modules(
+            process,
+            modules,
+            capacity * module_size,
+            ctypes.byref(needed),
+        )
+        if not enumerated and needed.value <= capacity * module_size:
+            raise SqlcipherPreflightError(
+                "Loaded Windows modules could not be enumerated.",
+                winerror=_last_win32_error(),
+            )
+        if enumerated and needed.value <= capacity * module_size:
+            break
+        required_capacity = (needed.value + module_size - 1) // module_size
+        if required_capacity > maximum_capacity:
+            raise SqlcipherPreflightError(
+                "Windows reported an unreasonably large loaded-module list."
+            )
+        capacity = max(required_capacity, capacity * 2)
+
+    count = needed.value // module_size
     loaded = []
     for index in range(count):
         buffer = ctypes.create_unicode_buffer(32768)
-        length = ctypes.windll.kernel32.GetModuleFileNameW(
+        length = api.get_module_filename(
             modules[index], buffer, len(buffer)
         )
-        if length:
-            loaded.append(Path(buffer.value).resolve())
+        if length == 0:
+            raise SqlcipherPreflightError(
+                "A loaded Windows module path could not be resolved.",
+                winerror=_last_win32_error(),
+            )
+        if length >= len(buffer):
+            raise SqlcipherPreflightError(
+                "A loaded Windows module path exceeded the supported path buffer."
+            )
+        loaded.append(Path(buffer.value).resolve())
     return tuple(loaded)
+
+
+def _select_windows_crypto_runtime(
+    configured_path: Path, loaded_modules: tuple[Path, ...] | None = None
+) -> Path:
+    configured_path = configured_path.resolve()
+    loaded_modules = (
+        _loaded_windows_modules() if loaded_modules is None else loaded_modules
+    )
+    loaded_crypto = tuple(
+        path
+        for path in loaded_modules
+        if path.name.lower() == configured_path.name.lower()
+    )
+    if len(loaded_crypto) != 1:
+        raise SqlcipherPreflightError(
+            "The configured SQLCipher crypto runtime is not uniquely loaded."
+        )
+    if loaded_crypto[0].resolve() != configured_path:
+        raise SqlcipherPreflightError(
+            "Windows loaded a different crypto runtime than the configured DLL."
+        )
+    return configured_path
 
 
 def collect_runtime_facts() -> RuntimeFacts:
@@ -170,21 +270,9 @@ def collect_runtime_facts() -> RuntimeFacts:
             raise SqlcipherPreflightError(
                 "The configured SQLCipher crypto runtime is missing."
             )
-        loaded_crypto = tuple(
-            path
-            for path in _loaded_windows_modules()
-            if path.name.lower() == configured_path.name.lower()
-        )
-        if len(loaded_crypto) != 1:
-            raise SqlcipherPreflightError(
-                "The configured SQLCipher crypto runtime is not uniquely loaded."
-            )
-        if loaded_crypto[0] != configured_path:
-            raise SqlcipherPreflightError(
-                "Windows loaded a different crypto runtime than the configured DLL."
-            )
-        crypto_runtime = str(loaded_crypto[0])
-        crypto_runtime_sha256 = _sha256(loaded_crypto[0])
+        crypto_path = _select_windows_crypto_runtime(configured_path)
+        crypto_runtime = str(crypto_path)
+        crypto_runtime_sha256 = _sha256(crypto_path)
 
     return RuntimeFacts(
         python_version=platform.python_version(),

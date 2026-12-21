@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "stream": "synthetic.patient.v1",
+  "event_id": "00000000-0000-4000-8000-000000000201",
+  "resource_id": "00000000-0000-4000-8000-000000000101",
+  "device_id": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+  "device_epoch": "00000000-0000-4000-8000-000000000202",
+  "device_sequence": 1,
+  "parents": [],
+  "operation": "create",
+  "changes": {
+    "current_name": "Synthetische Person Alpha",
+    "previous_names": [],
+    "birth_date": "1980-01-02",
+    "gender": "unknown",
+    "telecom": [],
+    "addresses": []
+  },
+  "synthetic": true
+}
