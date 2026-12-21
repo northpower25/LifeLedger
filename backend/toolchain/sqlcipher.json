@@ -54,8 +54,18 @@
       "minimum_free_space_mib": 2048
     },
     "windows": {
-      "platform": "windows-2025",
+      "platform": "windows-2022",
       "compiler": "Visual Studio 2022",
+      "major_version": 17,
+      "vswhere_version_range": "[17.0,18.0)",
+      "required_component": "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+      "windows_sdk_component_pattern": "^Microsoft\\.VisualStudio\\.Component\\.Windows(10|11)SDK",
+      "allowed_products": [
+        "Microsoft.VisualStudio.Product.Enterprise",
+        "Microsoft.VisualStudio.Product.Professional",
+        "Microsoft.VisualStudio.Product.Community",
+        "Microsoft.VisualStudio.Product.BuildTools"
+      ],
       "openssl_configure": "VC-WIN64A",
       "linkage": "shared"
     }
