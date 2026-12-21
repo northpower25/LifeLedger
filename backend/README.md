@@ -42,8 +42,8 @@ $env:LIFELEDGER_SQLCIPHER_BUILD_INVENTORY = "$env:RUNNER_TEMP\lifeledger-sqlciph
 python backend/scripts/sqlcipher_preflight.py
 ```
 
-The Windows builder is CI-oriented and requires the Visual Studio C++ tools
-and Strawberry Perl available to `windows-2025`. It writes the same inventory.
+The Windows builder is CI-oriented and requires the pinned Visual Studio 2022
+C++ tools and Strawberry Perl on `windows-2022`. It writes the same inventory.
 
 Run all backend tests only after preflight succeeds:
 
@@ -55,7 +55,11 @@ Missing `sqlcipher3`, the CLI or the exact runtime metadata is a test
 environment error with a non-zero exit. It is not a skipped test and must not
 be replaced with standard SQLite. The preflight also requires a build
 inventory and rejects a CLI, binding or Windows crypto DLL whose hash differs
-from that inventory.
+from that inventory. On Windows it enumerates the Python process's loaded
+modules with typed Win32 signatures and retries if the module list grows.
+Failures identify the platform and machine and include a Win32 error code when
+the operating system provides one; the output path still receives a rejected
+environment report for CI diagnostics.
 
 For local API development, set `LIFELEDGER_DEV_MODE=1` after the pinned build
 and run `uvicorn lifeledger.app:app --host 127.0.0.1 --port 8765` from
