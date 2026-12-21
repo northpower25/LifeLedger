@@ -133,7 +133,8 @@ function Assert-LifeLedgerVs2022DeveloperEnvironment {
         [Parameter(Mandatory = $true)]
         [hashtable]$Environment,
         [Parameter(Mandatory = $true)]
-        [hashtable]$Tools
+        [hashtable]$Tools,
+        [switch]$RequirePathsOnDisk
     )
 
     $requiredEnvironment = @("VisualStudioVersion", "VCToolsInstallDir", "WindowsSdkDir", "WindowsSDKVersion")
@@ -152,6 +153,16 @@ function Assert-LifeLedgerVs2022DeveloperEnvironment {
     foreach ($name in @("cl", "link", "lib", "nmake")) {
         if (-not $Tools.ContainsKey($name) -or -not [string]$Tools[$name]) {
             throw "Required MSVC tool '$name.exe' did not resolve after developer environment initialization."
+        }
+        if ($RequirePathsOnDisk -and -not (Test-Path -LiteralPath ([string]$Tools[$name]) -PathType Leaf)) {
+            throw "Required MSVC tool '$name.exe' resolved to missing path '$($Tools[$name])'."
+        }
+    }
+    if ($RequirePathsOnDisk) {
+        foreach ($name in @("VCToolsInstallDir", "WindowsSdkDir")) {
+            if (-not (Test-Path -LiteralPath ([string]$Environment[$name]) -PathType Container)) {
+                throw "Developer environment path '$name' does not exist at '$($Environment[$name])'."
+            }
         }
     }
 }

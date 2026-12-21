@@ -82,7 +82,8 @@ try {
     }
     Assert-LifeLedgerVs2022DeveloperEnvironment `
         -Environment $developerEnvironment `
-        -Tools $resolvedTools
+        -Tools $resolvedTools `
+        -RequirePathsOnDisk
     $vsVersion = [string]$selectedVs.installationVersion
     $vsPath = [string]$selectedVs.installationPath
     $diagnostic.selected_installation = @{

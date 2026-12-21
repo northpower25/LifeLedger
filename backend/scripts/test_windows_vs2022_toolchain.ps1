@@ -131,5 +131,10 @@ Assert-Throws "missing compiler or linker tools" {
     Assert-LifeLedgerVs2022DeveloperEnvironment -Environment $validEnvironment -Tools $missingTools
 }
 
+Assert-Throws "toolchain paths are not present on disk" {
+    Assert-LifeLedgerVs2022DeveloperEnvironment -Environment $validEnvironment `
+        -Tools $validTools -RequirePathsOnDisk
+}
+
 Assert-LifeLedgerVs2022DeveloperEnvironment -Environment $validEnvironment -Tools $validTools
 Write-Host "PASS successful VS2022 toolchain environment"
