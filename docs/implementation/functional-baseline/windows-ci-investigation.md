@@ -144,7 +144,7 @@ WAL/journal, or runtime-preflight gate was changed.
 Local validation:
 
 - PowerShell parser: PASS for helper, build script, and synthetic test script
-- Toolchain selection tests: 11 cases PASS
+- Toolchain selection tests: 12 cases PASS
 - Functional baseline: 15 passed
 - SQLCipher preflight security tests: 18 passed
 - Baseline artifact consistency check: PASS

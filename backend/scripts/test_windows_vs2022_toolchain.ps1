@@ -121,6 +121,10 @@ $validTools = @{
     nmake = "C:\VS\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64\nmake.exe"
 }
 
+Assert-Throws "failed VsDevCmd process exit" {
+    Import-LifeLedgerDeveloperEnvironment -Output @("compiler setup failed") -ExitCode 1
+}
+
 Assert-Throws "failed developer environment initialization" {
     Assert-LifeLedgerVs2022DeveloperEnvironment -Environment @{} -Tools $validTools
 }

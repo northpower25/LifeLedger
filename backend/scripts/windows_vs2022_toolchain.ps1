@@ -115,6 +115,17 @@ function Initialize-LifeLedgerVs2022DeveloperEnvironment {
 
     $output = & cmd.exe /d /s /c "call `"$vsDevCmd`" -no_logo -arch=x64 -host_arch=x64 >nul && set" 2>&1
     $exitCode = $LASTEXITCODE
+    Import-LifeLedgerDeveloperEnvironment -Output $output -ExitCode $exitCode
+}
+
+function Import-LifeLedgerDeveloperEnvironment {
+    param(
+        [AllowNull()]
+        [object[]]$Output,
+        [Parameter(Mandatory = $true)]
+        [int]$ExitCode
+    )
+
     if ($exitCode -ne 0) {
         $detail = ($output | ForEach-Object { [string]$_ } | Where-Object { $_ }) -join [Environment]::NewLine
         throw "VsDevCmd.bat failed with exit code $exitCode. Output: $detail"
