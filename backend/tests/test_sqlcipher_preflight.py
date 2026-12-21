@@ -25,11 +25,14 @@ MANIFEST = json.loads(
 )
 
 
-def _valid_facts() -> RuntimeFacts:
-    windows = os.name == "nt"
+def _valid_facts(platform_name: str | None = None) -> RuntimeFacts:
+    platform_name = platform_name or (
+        "win32/AMD64" if os.name == "nt" else "linux/x86_64"
+    )
+    windows = platform_name.startswith("win32")
     return RuntimeFacts(
         python_version="3.12.3",
-        platform="win32/AMD64" if windows else "linux/x86_64",
+        platform=platform_name,
         binding_version="0.6.3",
         native_library="/synthetic/sqlcipher3/_sqlite3.so",
         native_library_sha256="a" * 64,
@@ -55,8 +58,8 @@ def _valid_facts() -> RuntimeFacts:
     )
 
 
-def _valid_inventory() -> dict:
-    facts = _valid_facts()
+def _valid_inventory(facts: RuntimeFacts | None = None) -> dict:
+    facts = facts or _valid_facts()
     platform = facts.platform.split("/", 1)[0]
     artifacts = {
         Path(facts.cli_library).name: {"sha256": facts.cli_library_sha256},
@@ -139,26 +142,25 @@ def test_preflight_rejects_missing_secure_compile_options():
 
 def test_preflight_rejects_wrong_linux_compiler_identity():
     facts = replace(
-        _valid_facts(),
+        _valid_facts("linux/x86_64"),
         compile_options=tuple(
             option.replace("gcc-13.3.0", "gcc-14.2.0")
-            for option in _valid_facts().compile_options
+            for option in _valid_facts("linux/x86_64").compile_options
         ),
     )
     with pytest.raises(SqlcipherPreflightError, match="compiler identity"):
-        verify_runtime_facts(facts, MANIFEST, _valid_inventory())
+        verify_runtime_facts(facts, MANIFEST, _valid_inventory(facts))
 
 
 def test_preflight_rejects_an_unpinned_dynamic_linux_crypto_library():
     facts = replace(
-        _valid_facts(),
-        platform="linux/x86_64",
+        _valid_facts("linux/x86_64"),
         native_dependencies=(
             "libcrypto.so.3 => /unverified/system/libcrypto.so.3",
         ),
     )
     with pytest.raises(SqlcipherPreflightError, match="dynamically linked"):
-        verify_runtime_facts(facts, MANIFEST, _valid_inventory())
+        verify_runtime_facts(facts, MANIFEST, _valid_inventory(facts))
 
 
 def test_preflight_does_not_accept_an_unidentified_native_binary():
